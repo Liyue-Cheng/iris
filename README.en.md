@@ -22,15 +22,20 @@ Your project state stays in ordinary Markdown under `.iris/`. External agents ru
 
 ## Why Iris
 
-Agentic development changes the bottleneck. Producing code is faster, but the surrounding work is still fragmented:
+If you have been coding with agents for a while, some of this probably sounds familiar:
 
-- Context is repeatedly copied into short-lived chats and terminals.
-- Progress is hidden inside several concurrent sessions.
-- An agent waiting for input looks the same as one still working.
-- Decisions and results often remain in conversation history instead of the project.
-- Traditional project managers describe work but do not share state with local agents.
+- You come back the next day and have to dig through chat logs and terminal history to remember where you left off and why.
+- You switch agents, or your company switches AI subscriptions, and the old conversations stay behind. You explain the background all over again.
+- You run several sessions for several tasks, lose track of which terminal is doing what, and the contexts start to bleed into each other.
+- Decisions and conclusions an agent reached live in a conversation, and they are gone once the session closes.
 
-Iris treats those as one coordination problem. Documents are long-term memory. Terminal sessions are working memory. The filesystem is the contract between humans, agents, editors, and Git.
+Iris takes a simple approach: anything worth keeping goes into documents inside the project, not into conversations. In practice it feels like this:
+
+**Open the app and pick up where you left off.** Open a project and the issues you are following, the reports you wrote, the current status, and the project's constraints are already listed in the left pane. You can see where the project stands at a glance, without reconstructing it from memory. What you see in the left pane is what the agent reads.
+
+**Switch agents and keep going.** Issues, reports, and constraints are plain Markdown files in your repository. They do not belong to any AI service. Use Claude Code today and Codex tomorrow. If your company drops a subscription, connect a new tool the next day, and a new session can continue from the same issue.
+
+**Run sessions side by side without mixing them up.** Each session starts from a document, carries that task's context from the first turn, and writes its plan and results back to that document. Several sessions can work on several tasks without crossing wires. Status dots in the left pane show which session may be waiting for you, and when a session closes, its conclusions stay in the document.
 
 ## The Design Bet
 

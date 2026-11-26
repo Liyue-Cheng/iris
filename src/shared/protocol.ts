@@ -122,6 +122,10 @@ export const CHANNELS = {
   EXTERNAL_LIST: 'external:list',
   EXTERNAL_ADD: 'external:add',
   EXTERNAL_REMOVE: 'external:remove',
+  /** Reorder entry lines; comments and blank lines keep their positions. */
+  EXTERNAL_MOVE: 'external:move',
+  /** One level of a directory entry (or a directory below it). Query only. */
+  EXTERNAL_LIST_DIR: 'external:list-dir',
   EXTERNAL_OPEN: 'external:open',
   EXTERNAL_REVEAL: 'external:reveal',
   /** UI helper: native folder picker (returns a path or null; no side effect). */

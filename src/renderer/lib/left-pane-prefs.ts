@@ -16,6 +16,8 @@ export interface LeftPaneProjectPrefs {
   workspaces: Readonly<Record<string, boolean>>;
   types: Readonly<Record<string, boolean>>;
   directories: Readonly<Record<string, boolean>>;
+  /** Expanded External directories, keyed by externalDirKey(). Open-only. */
+  external: Readonly<Record<string, boolean>>;
 }
 
 interface StoredProjectPrefs {
@@ -23,6 +25,7 @@ interface StoredProjectPrefs {
   workspaces?: Record<string, boolean>;
   types?: Record<string, boolean>;
   directories?: Record<string, boolean>;
+  external?: Record<string, boolean>;
 }
 
 interface StorageLike {
@@ -36,6 +39,7 @@ const EMPTY_PROJECT_PREFS: LeftPaneProjectPrefs = Object.freeze({
   workspaces: Object.freeze({}),
   types: Object.freeze({}),
   directories: Object.freeze({}),
+  external: Object.freeze({}),
 });
 
 function browserStorage(): StorageLike | undefined {
@@ -72,6 +76,7 @@ function load(storage: StorageLike | undefined): Record<string, StoredProjectPre
           workspaces: booleanRecord(candidate.workspaces),
           types: booleanRecord(candidate.types),
           directories: booleanRecord(candidate.directories),
+          external: booleanRecord(candidate.external),
         } satisfies StoredProjectPrefs]];
       }),
     );
@@ -84,11 +89,18 @@ export function leftPaneTypeKey(workspacePath: string, type: DocType): string {
   return `${workspacePath}\u0000${type}`;
 }
 
+/** Project is implied by the per-project record; workspace + external.txt
+ *  line text + portable child path ('' for the entry itself). */
+export function externalDirKey(workspacePath: string, storedPath: string, childPath: string): string {
+  return `${workspacePath}\u0000${storedPath}\u0000${childPath}`;
+}
+
 function hasStoredValues(prefs: StoredProjectPrefs): boolean {
   return prefs.mode !== undefined ||
     Object.keys(prefs.workspaces ?? {}).length > 0 ||
     Object.keys(prefs.types ?? {}).length > 0 ||
-    Object.keys(prefs.directories ?? {}).length > 0;
+    Object.keys(prefs.directories ?? {}).length > 0 ||
+    Object.keys(prefs.external ?? {}).length > 0;
 }
 
 function pruneRecord(
@@ -137,6 +149,22 @@ export class LeftPanePrefsStore {
 
   directoryOpen(projectRoot: string, path: string, isRoot: boolean): boolean {
     return this.getProject(projectRoot).directories[path] ?? isRoot;
+  }
+
+  externalDirOpen(projectRoot: string, key: string): boolean {
+    return this.getProject(projectRoot).external[key] ?? false;
+  }
+
+  setExternalDirOpen(projectRoot: string, key: string, open: boolean): void {
+    const current = this.projects[projectRoot] ?? {};
+    const external = { ...(current.external ?? {}) };
+    delete external[key];
+    if (open) external[key] = true;
+    const keys = Object.keys(external);
+    for (const stale of keys.slice(0, Math.max(0, keys.length - MAX_DIRECTORY_OVERRIDES))) {
+      delete external[stale];
+    }
+    this.replace(projectRoot, { ...current, external });
   }
 
   setMode(projectRoot: string, mode: LeftPaneMode): void {
@@ -221,6 +249,7 @@ export class LeftPanePrefsStore {
       workspaces: prefs.workspaces ?? {},
       types: prefs.types ?? {},
       directories: prefs.directories ?? {},
+      external: prefs.external ?? {},
     };
     const next = { ...this.projects };
     if (hasStoredValues(normalized)) next[projectRoot] = normalized;

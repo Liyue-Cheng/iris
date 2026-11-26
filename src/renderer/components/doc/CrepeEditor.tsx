@@ -20,7 +20,7 @@ import { useTranslation } from 'react-i18next';
 import { Crepe } from '@milkdown/crepe';
 import { editorViewCtx } from '@milkdown/kit/core';
 import { linkPreviewTooltip } from '@milkdown/kit/component/link-tooltip';
-import { TextSelection } from '@milkdown/kit/prose/state';
+import { Selection, TextSelection } from '@milkdown/kit/prose/state';
 import { languages } from '@codemirror/language-data';
 import { rosePineCodeMirror } from '@renderer/styles/codemirror-theme';
 import { editorStore } from '@renderer/stores/editor-store';
@@ -42,10 +42,54 @@ import {
   stableCodeBlockView,
 } from '@renderer/lib/stable-code-block';
 import { safeHtmlDecorations, safeHtmlView } from '@renderer/lib/safe-html';
-import type { EditorAdapter } from '@renderer/lib/doc-drag';
+import {
+  resolveDropFallback,
+  type EditorAdapter,
+  type EditorDropPoint,
+} from '@renderer/lib/doc-drag';
+import type { EditorView } from '@milkdown/kit/prose/view';
 
 import '@milkdown/crepe/theme/common/style.css';
 import '@milkdown/crepe/theme/frame.css';
+
+/** Put the selection where a dropped path should go. Points outside the
+ *  editable box (side gutters, blank space under a short doc) fall back
+ *  instead of failing — see resolveDropFallback. */
+function placeDropSelection(view: EditorView, point: EditorDropPoint): boolean {
+  const at = (p: EditorDropPoint): number | null =>
+    view.posAtCoords({ left: p.x, top: p.y })?.pos ?? null;
+
+  let pos = at(point);
+  if (pos === null) {
+    const fallback = resolveDropFallback(point, view.dom.getBoundingClientRect());
+    if (fallback.kind !== 'point') return placeInEdgeParagraph(view, fallback.kind);
+    pos = at(fallback.point);
+  }
+  if (pos === null) return false;
+  view.dispatch(
+    view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(pos))),
+  );
+  return true;
+}
+
+/** Select an empty paragraph at the document start/end, creating one unless
+ *  the edge block already is one, so the paste lands as its own paragraph. */
+function placeInEdgeParagraph(view: EditorView, edge: 'start' | 'end'): boolean {
+  const { doc, schema } = view.state;
+  const edgeNode = edge === 'start' ? doc.firstChild : doc.lastChild;
+  const tr = view.state.tr;
+  if (edgeNode?.type.name === 'paragraph' && edgeNode.content.size === 0) {
+    tr.setSelection(edge === 'start' ? Selection.atStart(doc) : Selection.atEnd(doc));
+  } else {
+    const paragraph = schema.nodes['paragraph'];
+    if (!paragraph) return false;
+    const insertAt = edge === 'start' ? 0 : doc.content.size;
+    tr.insert(insertAt, paragraph.create());
+    tr.setSelection(TextSelection.create(tr.doc, insertAt + 1));
+  }
+  view.dispatch(tr);
+  return true;
+}
 
 export function CrepeEditor({
   path,
@@ -150,13 +194,7 @@ export function CrepeEditor({
         onEditorAdapterChange({
           focus: () => view.focus(),
           insertTextAtPoint: (text, point) => {
-            const position = view.posAtCoords({ left: point.x, top: point.y });
-            if (!position) return false;
-            view.dispatch(
-              view.state.tr.setSelection(
-                TextSelection.near(view.state.doc.resolve(position.pos)),
-              ),
-            );
+            if (!placeDropSelection(view, point)) return false;
             const inserted = view.pasteText(text);
             if (inserted) view.focus();
             return inserted;

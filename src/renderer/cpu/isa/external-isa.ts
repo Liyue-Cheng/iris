@@ -33,4 +33,19 @@ export const externalISA: Record<string, InstructionDefinition> = {
     executor: 'ipc',
     config: { channel: CHANNELS.EXTERNAL_REMOVE, projectScoped: true },
   },
+  'external.move': {
+    meta: {
+      description: 'Reorder one workspace external.txt reference; comments and blank lines stay in place',
+      category: 'task',
+      resourceIdentifier: (p: { source: { workspacePath: string } }) => [
+        projectScopeRead(),
+        `external:${p.source.workspacePath}`,
+      ],
+      schedulingStrategy: 'serial',
+      priority: 5,
+      timeout: 10000,
+    },
+    executor: 'ipc',
+    config: { channel: CHANNELS.EXTERNAL_MOVE, projectScoped: true },
+  },
 };

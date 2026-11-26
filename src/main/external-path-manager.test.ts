@@ -108,4 +108,127 @@ describe('ExternalPathManager', () => {
     await manager.remove(root, { workspacePath: '.iris', storedPath: file.storedPath, line: file.line });
     expect(await fs.readFile(target, 'utf8')).toBe('reference');
   });
+
+  describe('move', () => {
+    const manifest = (): string => join(root, '.iris', 'external.txt');
+    const id = (storedPath: string, line: number) => ({ workspacePath: '.iris', storedPath, line });
+
+    it('moves entry lines only, keeping comments, blanks, BOM, CRLF and the final newline', async () => {
+      await fs.writeFile(
+        manifest(),
+        '﻿# header\r\na.txt\r\n\r\n# group\r\nb.txt\r\nc.txt\r\n',
+        'utf8',
+      );
+
+      await manager.move(root, { source: id('c.txt', 5), target: id('a.txt', 1), placement: 'before' });
+
+      expect(await fs.readFile(manifest(), 'utf8')).toBe(
+        '﻿# header\r\nc.txt\r\n\r\n# group\r\na.txt\r\nb.txt\r\n',
+      );
+    });
+
+    it('moves an entry after the anchor and keeps a missing final newline', async () => {
+      await fs.writeFile(manifest(), 'a.txt\nmissing.txt\nb.txt', 'utf8');
+
+      await manager.move(root, { source: id('a.txt', 0), target: id('b.txt', 2), placement: 'after' });
+
+      expect(await fs.readFile(manifest(), 'utf8')).toBe('missing.txt\nb.txt\na.txt');
+    });
+
+    it('does not rewrite the file for a no-op move', async () => {
+      await fs.writeFile(manifest(), 'a.txt\r\nb.txt\n', 'utf8');
+
+      await manager.move(root, { source: id('a.txt', 0), target: id('b.txt', 1), placement: 'before' });
+
+      expect(await fs.readFile(manifest(), 'utf8')).toBe('a.txt\r\nb.txt\n');
+    });
+
+    it('refuses stale source or anchor identities without writing', async () => {
+      await fs.writeFile(manifest(), 'a.txt\nb.txt\n', 'utf8');
+      const before = await fs.readFile(manifest(), 'utf8');
+
+      await expect(
+        manager.move(root, { source: id('a.txt', 1), target: id('b.txt', 0), placement: 'after' }),
+      ).rejects.toMatchObject({ code: 'WriteConflict' });
+      await expect(
+        manager.move(root, { source: id('a.txt', 0), target: id('# b.txt', 1), placement: 'after' }),
+      ).rejects.toMatchObject({ code: 'WriteConflict' });
+      expect(await fs.readFile(manifest(), 'utf8')).toBe(before);
+    });
+  });
+
+  describe('listDir', () => {
+    let shared: string;
+    let entry: { workspacePath: string; storedPath: string; line: number };
+
+    beforeEach(async () => {
+      shared = join(root, 'shared');
+      await fs.mkdir(join(shared, 'zeta'), { recursive: true });
+      await fs.mkdir(join(shared, 'Alpha'));
+      await fs.writeFile(join(shared, 'file10.txt'), '', 'utf8');
+      await fs.writeFile(join(shared, 'file2.txt'), '', 'utf8');
+      await fs.writeFile(join(shared, 'zeta', 'inner.md'), '', 'utf8');
+      await fs.writeFile(join(root, 'secret.txt'), 'secret', 'utf8');
+      const added = await manager.add(root, '.iris', shared);
+      entry = { workspacePath: '.iris', storedPath: added.storedPath, line: added.line };
+    });
+
+    it('lists one level, directories first in natural name order', async () => {
+      const listing = await manager.listDir(root, { ...entry, childPath: '' });
+
+      expect(listing.children.map((child) => [child.name, child.kind])).toEqual([
+        ['Alpha', 'directory'],
+        ['zeta', 'directory'],
+        ['file2.txt', 'file'],
+        ['file10.txt', 'file'],
+      ]);
+      expect(listing).toMatchObject({ total: 4, truncated: false });
+
+      const nested = await manager.listDir(root, { ...entry, childPath: 'zeta' });
+      expect(nested.children).toEqual([
+        expect.objectContaining({ name: 'inner.md', childPath: 'zeta/inner.md', kind: 'file' }),
+      ]);
+    });
+
+    it('truncates large levels and reports the full count', async () => {
+      const listing = await manager.listDir(root, { ...entry, childPath: '' }, 3);
+
+      expect(listing.children).toHaveLength(3);
+      expect(listing).toMatchObject({ total: 4, truncated: true });
+    });
+
+    it('refuses paths outside the registered directory', async () => {
+      for (const childPath of ['..', '../secret.txt', 'zeta/../..', 'C:', '/etc', 'zeta\\..\\..', 'a//b']) {
+        await expect(manager.listDir(root, { ...entry, childPath })).rejects.toMatchObject({
+          code: 'InvalidPayload',
+        });
+      }
+      await expect(
+        manager.listDir(root, { ...entry, storedPath: '../elsewhere', childPath: '' }),
+      ).rejects.toMatchObject({ code: 'WriteConflict' });
+    });
+
+    it('refuses symlinks that leave the registered directory', async () => {
+      const outside = join(root, 'outside');
+      await fs.mkdir(outside);
+      try {
+        await fs.symlink(outside, join(shared, 'escape'), 'junction');
+      } catch {
+        return; // Symlink creation can be unavailable on locked-down Windows hosts.
+      }
+
+      await expect(manager.listDir(root, { ...entry, childPath: 'escape' })).rejects.toMatchObject({
+        code: 'InvalidPayload',
+      });
+    });
+
+    it('reports unreadable or deleted folders as errors', async () => {
+      await expect(manager.listDir(root, { ...entry, childPath: 'gone' })).rejects.toMatchObject({
+        code: 'NotFound',
+      });
+      await expect(manager.listDir(root, { ...entry, childPath: 'file2.txt' })).rejects.toMatchObject({
+        code: 'InvalidPayload',
+      });
+    });
+  });
 });

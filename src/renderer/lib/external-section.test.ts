@@ -6,7 +6,8 @@ import type { WorkspaceExternalPaths } from '@shared/types';
 import { ExternalSection } from '@renderer/components/lens/ExternalSection';
 import { projectScopeState } from '@renderer/stores/project-scope-state';
 import { lensPrefs } from '@renderer/stores/lens-prefs';
-import { addExternalPath, listExternalPaths } from './external-actions';
+import { addExternalPath, listExternalPaths, moveExternalPath } from './external-actions';
+import { externalDirKey, leftPanePrefs } from './left-pane-prefs';
 import { clearNotifications, notify } from '@renderer/stores/notification-store';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -17,9 +18,16 @@ vi.mock('@renderer/stores/notification-store', async (importOriginal) => {
 });
 vi.mock('@renderer/stores/editor-store', () => ({ editorStore: {} }));
 vi.mock('./external-actions', () => ({
-  addExternalPath: vi.fn(), listExternalPaths: vi.fn(), externalIdentity: vi.fn(),
+  addExternalPath: vi.fn(), listExternalPaths: vi.fn(),
+  externalIdentity: vi.fn((workspacePath: string, entry: { storedPath: string; line: number }) => ({
+    workspacePath, storedPath: entry.storedPath, line: entry.line,
+  })),
   openExternalPath: vi.fn(), pickExternalPath: vi.fn(), removeExternalPath: vi.fn(),
-  revealExternalPath: vi.fn(),
+  revealExternalPath: vi.fn(), moveExternalPath: vi.fn(),
+  listExternalDir: vi.fn(async () => ({
+    childPath: '', total: 1, truncated: false,
+    children: [{ name: 'inner.md', childPath: 'inner.md', absolutePath: 'C:/dir/inner.md', kind: 'file' }],
+  })),
 }));
 
 const empty: WorkspaceExternalPaths = {
@@ -178,5 +186,71 @@ describe('External section and native file drops', () => {
     await act(async () => { drag('drop', transfer(['file.txt', 'folder'])); });
     expect(addExternalPath).toHaveBeenCalledTimes(1);
     expect(listExternalPaths).not.toHaveBeenCalled();
+  });
+});
+
+describe('External reorder over an expanded directory', () => {
+  const withDir: WorkspaceExternalPaths = {
+    ...empty, exists: true,
+    entries: [
+      { name: 'dir', storedPath: 'C:/dir', absolutePath: 'C:/dir', kind: 'directory', exists: true, line: 0, error: null },
+      { name: 'a.txt', storedPath: 'C:/a.txt', absolutePath: 'C:/a.txt', kind: 'file', exists: true, line: 1, error: null },
+      { name: 'file.txt', storedPath: 'C:/file.txt', absolutePath: 'C:/file.txt', kind: 'file', exists: true, line: 2, error: null },
+    ],
+  };
+
+  function orderTransfer(): DataTransfer {
+    const data = new Map<string, string>();
+    return {
+      get types() { return [...data.keys()]; },
+      files: [], dropEffect: 'none', effectAllowed: 'all',
+      setData: (type: string, value: string) => { data.set(type, value); },
+      getData: (type: string) => data.get(type) ?? '',
+    } as unknown as DataTransfer;
+  }
+
+  beforeEach(async () => {
+    leftPanePrefs.setExternalDirOpen('C:/project', externalDirKey('.iris/child', 'C:/dir', ''), true);
+    await act(async () => root.render(createElement(ExternalSection, { external: withDir })));
+  });
+
+  afterEach(() => {
+    leftPanePrefs.setExternalDirOpen('C:/project', externalDirKey('.iris/child', 'C:/dir', ''), false);
+  });
+
+  it('never draws a slot between a directory header and its own children', async () => {
+    const header = host.querySelector<HTMLElement>('[aria-label="C:/dir"]')!;
+    const child = host.querySelector<HTMLElement>('[aria-label="C:/dir/inner.md"]')!;
+    const source = host.querySelector<HTMLElement>('[aria-label="C:/file.txt"]')!;
+    expect(child).not.toBeNull();
+    const dt = orderTransfer();
+    await act(async () => { drag('dragstart', dt, source); });
+
+    // Lower half of the expanded header used to draw an 'after' line right
+    // under the header, above the children.
+    vi.spyOn(header, 'getBoundingClientRect').mockReturnValue({ top: 0, height: 20 } as DOMRect);
+    const lowerHalf = new Event('dragover', { bubbles: true, cancelable: true });
+    Object.defineProperties(lowerHalf, { dataTransfer: { value: dt }, clientY: { value: 18 } });
+    await act(async () => { header.dispatchEvent(lowerHalf); });
+    expect(lowerHalf.defaultPrevented).toBe(true);
+    expect(host.querySelectorAll('[data-drop-indicator]')).toHaveLength(1);
+    expect(host.querySelector('[data-drop-indicator]')!.getAttribute('data-drop-indicator')).toBe('before');
+
+    // Over the children, the only slot is below the whole block.
+    await act(async () => { drag('dragover', dt, child); });
+    const line = host.querySelector('[data-drop-indicator]')!;
+    expect(line.getAttribute('data-drop-indicator')).toBe('after');
+    expect(line.parentElement!.contains(child)).toBe(true);
+
+    // Leaving entry blocks (a gap in the section) clears the line.
+    await act(async () => { drag('dragover', dt, region()); });
+    expect(host.querySelector('[data-drop-indicator]')).toBeNull();
+
+    await act(async () => { drag('drop', dt, child); });
+    expect(moveExternalPath).toHaveBeenCalledWith({
+      source: { workspacePath: '.iris/child', storedPath: 'C:/file.txt', line: 2 },
+      target: { line: 0, storedPath: 'C:/dir' },
+      placement: 'after',
+    });
   });
 });

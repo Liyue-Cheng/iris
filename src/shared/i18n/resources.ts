@@ -158,6 +158,11 @@ export const enUS = {
       connectTo: 'Connect to {{workspace}}',
       disconnectFrom: 'Disconnect from {{workspace}}',
       addFailed: 'Could not add external path',
+      moveFailed: 'Could not reorder external references',
+      moveConflict: 'external.txt was changed outside Iris. The list has been refreshed; try again.',
+      listDirFailed: 'Could not read this folder: {{message}}',
+      emptyDir: 'Empty folder',
+      moreItems: '{{count}} more items — open in File Explorer',
       removeFailed: 'Could not remove external reference',
     },
     project: {
@@ -941,6 +946,11 @@ export const zhCN = {
       connectTo: '连接到 {{workspace}}',
       disconnectFrom: '从 {{workspace}} 删除连接',
       addFailed: '无法添加外部路径',
+      moveFailed: '无法调整外部引用顺序',
+      moveConflict: 'external.txt 已在 Iris 之外被修改，列表已刷新，请重试。',
+      listDirFailed: '无法读取此文件夹：{{message}}',
+      emptyDir: '空文件夹',
+      moreItems: '还有 {{count}} 项，在文件管理器中打开',
       removeFailed: '无法移除外部引用',
     },
     project: {

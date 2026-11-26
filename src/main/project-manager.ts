@@ -23,6 +23,9 @@ import type {
   AssetInventory,
   AssociatedPathEntry,
   ContextPreview,
+  ExternalChildIdentity,
+  ExternalDirListing,
+  ExternalMoveRequest,
   ExternalPathEntry,
   ExternalPathIdentity,
   WorkspaceExternalPaths,
@@ -350,6 +353,18 @@ export class ProjectManager extends EventEmitter {
 
   resolveExternalPath(identity: ExternalPathIdentity): Promise<ExternalPathEntry> {
     return this.externalPathManager.resolve(this.requireRoot(), identity);
+  }
+
+  moveExternalPath(request: ExternalMoveRequest): Promise<void> {
+    return this.externalPathManager.move(this.requireRoot(), request);
+  }
+
+  resolveExternalChild(identity: ExternalChildIdentity): ReturnType<ExternalPathManager['resolveChild']> {
+    return this.externalPathManager.resolveChild(this.requireRoot(), identity);
+  }
+
+  listExternalDir(identity: ExternalChildIdentity): Promise<ExternalDirListing> {
+    return this.externalPathManager.listDir(this.requireRoot(), identity);
   }
 
   /** Compare-and-swap a document. expectedContent is the renderer's baseline;

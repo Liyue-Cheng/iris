@@ -8,7 +8,8 @@
  * outer panel group (autoSaveId
  * "iris-shell") that never remounts on a view switch — otherwise每切一次
  * view.kind 就换一整个 PanelGroup，左栏被迫套用那个组自己的宽度，点终端条
- * （root 视图）左宽就会跳。Only the RIGHT area's content swaps by view:
+ * （root 视图）左宽就会跳（react-resizable-panels 按「autoSaveId + 面板集合」
+ * 分别存布局，同名 autoSaveId 也不共享；issue 2026-11-25-左右栏bug）。Only the RIGHT area's content swaps by view:
  * full-width terminal (root), editor+terminal split (doc), or a full-width
  * manager (todos). A document collection is a separate two-pane shell
  * so the global tree and terminal do not compete with its list and editor.
@@ -108,35 +109,57 @@ function seamClass(paneStyle: PaneStyle, bothFlat: boolean): string {
 }
 
 /** The right area — its content depends on the view, but the left pane's
- *  width never does (the left lives in the stable outer group above). */
-function RightArea({ view }: { view: MiddleView }): JSX.Element {
-  // Collection / todo views keep the manager at full width.
-  if (view.kind === 'collection' || view.kind === 'todos') {
-    return <MiddlePane />;
+ *  width never does (the left lives in the stable outer group).
+ *
+ *  The outer "shell-right" panel draws NO frame of its own: every visible
+ *  column inside it gets its own PaneFrame, sitting directly on the same
+ *  backdrop as the left pane. (Wrapping the whole right area in one card — as
+ *  the pre-2026-09 nesting did — made the left|middle gap the outer backdrop
+ *  but the middle|right gap the inner card's colour; see issue
+ *  2026-09-11-卡片式UI.) So nesting the editor/terminal split here looks the
+ *  same as one flat three-column group while keeping one left-pane width. */
+function RightArea({
+  view,
+  paneStyle,
+}: {
+  view: MiddleView;
+  paneStyle: PaneStyle;
+}): JSX.Element {
+  // The todo manager stays flat on the sheet like any other list.
+  if (view.kind === 'todos') {
+    return (
+      <PaneFrame paneStyle={paneStyle} role="flat">
+        <MiddlePane />
+      </PaneFrame>
+    );
   }
 
   // Doc (editor + terminal split) and hub (terminal-only) views share ONE
-  // panel group with a STABLE RightPane panel. If RightPane changed tree
-  // position/type between views (as it used to — wrapped in a group for doc,
-  // bare for hub), React would unmount+remount it on every cross-view switch,
-  // needlessly tearing down the live xterm and re-replaying even when the same
-  // session stays anchored. The editor panel only renders for doc view;
-  // RightPane keeps the same id/position either way, so its terminal survives a
-  // doc↔hub switch. (Same philosophy as the LeftPane staying in the stable
-  // outer group.)
+  // panel group with a STABLE terminal panel. The editor panel only renders
+  // for doc view and comes BEFORE the terminal in the child list, so the
+  // terminal panel (and the PaneFrame + RightPane inside it) keeps the same
+  // tree position either way: a doc↔hub switch never tears down the live
+  // xterm. Both panels carry an explicit id/order because the editor is
+  // conditionally rendered; react-resizable-panels then remembers the
+  // editor:terminal ratio under "iris-doc-split" separately from the
+  // terminal-only layout.
   const isDoc = view.kind === 'doc';
   return (
     <ResizablePanelGroup direction="horizontal" autoSaveId="iris-doc-split">
       {isDoc && (
         <>
-          <ResizablePanel id="doc-editor" order={1} defaultSize={64} minSize={30}>
-            <MiddlePane />
+          <ResizablePanel id="doc-editor" order={1} defaultSize={64} minSize={30} className="p-0">
+            <PaneFrame paneStyle={paneStyle} role="flat">
+              <MiddlePane />
+            </PaneFrame>
           </ResizablePanel>
-          <ResizableHandle />
+          <ResizableHandle className={seamClass(paneStyle, false)} />
         </>
       )}
-      <ResizablePanel id="doc-terminal" order={2} defaultSize={isDoc ? 36 : 100} minSize={20}>
-        <RightPane />
+      <ResizablePanel id="doc-terminal" order={2} defaultSize={isDoc ? 36 : 100} minSize={24} className="p-0">
+        <PaneFrame paneStyle={paneStyle} role="raised">
+          <RightPane />
+        </PaneFrame>
       </ResizablePanel>
     </ResizablePanelGroup>
   );
@@ -215,45 +238,22 @@ export function ThreePane(): JSX.Element {
     return <DocumentCollectionShell paneStyle={paneStyle} />;
   }
 
-  if (view.kind === 'doc') {
-    return (
-      <ResizablePanelGroup direction="horizontal" autoSaveId="iris-shell" className={backdropClass(paneStyle)}>
-        <ResizablePanel defaultSize={25} minSize={12} maxSize={40} className="p-0">
-          <PaneFrame paneStyle={paneStyle} role="flat">
-            <LeftPane />
-          </PaneFrame>
-        </ResizablePanel>
-        <ResizableHandle className={seamClass(paneStyle, true)} />
-        <ResizablePanel id="doc-editor" order={2} defaultSize={48} minSize={24} className="p-0">
-          <PaneFrame paneStyle={paneStyle} role="flat">
-            <MiddlePane />
-          </PaneFrame>
-        </ResizablePanel>
-        <ResizableHandle className={seamClass(paneStyle, false)} />
-        <ResizablePanel id="doc-terminal" order={3} defaultSize={27} minSize={18} className="p-0">
-          <PaneFrame paneStyle={paneStyle} role="raised">
-            <RightPane />
-          </PaneFrame>
-        </ResizablePanel>
-      </ResizablePanelGroup>
-    );
-  }
-
-  // Hub views lift their full-width terminal; the todo manager stays flat on
-  // the sheet like any other list.
-  const rightRole = view.kind === 'todos' ? 'flat' : 'raised';
+  // ONE outer group for every main view (doc / hub / todos): the left panel
+  // keeps its tree position and its single saved width across view switches
+  // (issue 2026-11-25-左右栏bug). In the layered style the seam next to the
+  // left pane is a hairline when the first right-hand column is flat (the doc
+  // editor or the todo list) and plain when it is the raised hub terminal.
+  const leftSeamFlat = view.kind === 'doc' || view.kind === 'todos';
   return (
     <ResizablePanelGroup direction="horizontal" autoSaveId="iris-shell" className={backdropClass(paneStyle)}>
-      <ResizablePanel defaultSize={25} minSize={12} maxSize={40} className="p-0">
+      <ResizablePanel id="shell-left" order={1} defaultSize={25} minSize={12} maxSize={40} className="p-0">
         <PaneFrame paneStyle={paneStyle} role="flat">
           <LeftPane />
         </PaneFrame>
       </ResizablePanel>
-      <ResizableHandle className={seamClass(paneStyle, rightRole === 'flat')} />
-      <ResizablePanel defaultSize={75} minSize={30} className="p-0">
-        <PaneFrame paneStyle={paneStyle} role={rightRole}>
-          <RightArea view={view} />
-        </PaneFrame>
+      <ResizableHandle className={seamClass(paneStyle, leftSeamFlat)} />
+      <ResizablePanel id="shell-right" order={2} defaultSize={75} minSize={30} className="p-0">
+        <RightArea view={view} paneStyle={paneStyle} />
       </ResizablePanel>
     </ResizablePanelGroup>
   );

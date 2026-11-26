@@ -1,4 +1,7 @@
 import type {
+  ExternalChildIdentity,
+  ExternalDirListing,
+  ExternalMoveRequest,
   ExternalPathEntry,
   ExternalPathIdentity,
   WorkspaceExternalPaths,
@@ -40,16 +43,33 @@ export async function removeExternalPath(identity: ExternalPathIdentity): Promis
   await pipeline.dispatch('external.remove', identity);
 }
 
-export async function openExternalPath(identity: ExternalPathIdentity): Promise<void> {
+export async function moveExternalPath(request: ExternalMoveRequest): Promise<void> {
+  await pipeline.dispatch('external.move', request);
+}
+
+export async function listExternalDir(identity: ExternalChildIdentity): Promise<ExternalDirListing> {
+  const scope = projectScopeState.get();
+  if (!scope) throw new Error('[external:list-dir] no active project scope');
+  const result = await window.api.invoke<
+    ExternalChildIdentity & { expectedScope: typeof scope },
+    ExternalDirListing
+  >(CHANNELS.EXTERNAL_LIST_DIR, { ...identity, expectedScope: scope });
+  if (!sameProjectScope(scope, projectScopeState.get())) {
+    throw new Error('[external:list-dir] stale project response');
+  }
+  return result;
+}
+
+export async function openExternalPath(identity: ExternalPathIdentity | ExternalChildIdentity): Promise<void> {
   await runProjectAction(
-    { title: translate('errors.shellOpenFailed'), dedupeKey: `external:open:${identity.workspacePath}:${identity.line}` },
+    { title: translate('errors.shellOpenFailed'), dedupeKey: `external:open:${identity.workspacePath}:${identity.line}:${'childPath' in identity ? identity.childPath : ''}` },
     () => pipeline.dispatch('shell.open-workspace-external', identity),
   );
 }
 
-export async function revealExternalPath(identity: ExternalPathIdentity): Promise<void> {
+export async function revealExternalPath(identity: ExternalPathIdentity | ExternalChildIdentity): Promise<void> {
   await runProjectAction(
-    { title: translate('errors.shellRevealFailed'), dedupeKey: `external:reveal:${identity.workspacePath}:${identity.line}` },
+    { title: translate('errors.shellRevealFailed'), dedupeKey: `external:reveal:${identity.workspacePath}:${identity.line}:${'childPath' in identity ? identity.childPath : ''}` },
     () => pipeline.dispatch('shell.reveal-workspace-external', identity),
   );
 }

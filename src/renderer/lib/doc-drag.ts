@@ -28,7 +28,41 @@ export interface EditorPathDrop {
 }
 
 export type FilePathResolver = (file: File) => string;
-export type EditorPathDropResult = 'ignored' | 'path-unavailable' | 'insert-failed' | 'inserted';
+export type EditorPathDropResult =
+  | 'ignored'
+  | 'no-editor'
+  | 'path-unavailable'
+  | 'insert-failed'
+  | 'inserted';
+
+export interface DropRect {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+/** Where a drop outside the editable box should land instead. */
+export type DropFallback =
+  | { kind: 'start' }
+  | { kind: 'end' }
+  | { kind: 'point'; point: EditorDropPoint };
+
+/**
+ * The drop zone (whole editor pane) is larger than the editable box: the
+ * WYSIWYG column is width-capped and centered, and only as tall as its
+ * content. Map a point outside that box to a sensible target — above it →
+ * document start, below it → document end, beside it → the same row,
+ * clamped 1px inside the box.
+ */
+export function resolveDropFallback(point: EditorDropPoint, rect: DropRect): DropFallback {
+  if (point.y < rect.top) return { kind: 'start' };
+  if (point.y >= rect.bottom) return { kind: 'end' };
+  const min = rect.left + 1;
+  const max = rect.right - 1;
+  const x = min <= max ? Math.min(Math.max(point.x, min), max) : (rect.left + rect.right) / 2;
+  return { kind: 'point', point: { x, y: point.y } };
+}
 
 export interface EditorPathDropEvent {
   dataTransfer: DataTransfer;
@@ -125,11 +159,15 @@ export function governEditorPathDrop(
   const drop = resolveEditorPathDrop(event.dataTransfer, resolvePath);
   if (!drop) return 'ignored';
 
+  // Always cancel: an uncancelled file drop would make Electron navigate to it.
   event.preventDefault();
+  // No mounted editor (Crepe still creating, HTML preview loading/failed):
+  // dragover already advertised 'none', so this is a silent no-op.
+  if (!adapter) return 'no-editor';
   if (drop.paths.length === 0) return 'path-unavailable';
 
   try {
-    return adapter?.insertTextAtPoint(formatDroppedPaths(drop.paths), {
+    return adapter.insertTextAtPoint(formatDroppedPaths(drop.paths), {
       x: event.clientX,
       y: event.clientY,
     })

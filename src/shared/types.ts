@@ -425,6 +425,38 @@ export interface ExternalPathIdentity {
   line: number;
 }
 
+/** Drop placement relative to another external.txt entry. */
+export type ExternalMovePlacement = 'before' | 'after';
+
+export interface ExternalMoveRequest {
+  source: ExternalPathIdentity;
+  /** Anchor entry in the same workspace; both lines are compare-and-swap checked. */
+  target: Pick<ExternalPathIdentity, 'storedPath' | 'line'>;
+  placement: ExternalMovePlacement;
+}
+
+/** A path inside a directory entry. `childPath` is portable ('/'-separated)
+ *  and relative to the entry; '' addresses the entry itself. */
+export interface ExternalChildIdentity extends ExternalPathIdentity {
+  childPath: string;
+}
+
+export interface ExternalDirChild {
+  name: string;
+  /** Portable path relative to the external directory entry. */
+  childPath: string;
+  absolutePath: string;
+  kind: 'file' | 'directory' | 'other';
+}
+
+export interface ExternalDirListing {
+  childPath: string;
+  children: ExternalDirChild[];
+  /** Number of directory items before truncation. */
+  total: number;
+  truncated: boolean;
+}
+
 export interface IrisWorkspace {
   /** Relative dir path, e.g. ".iris" or ".iris/spike-auth". */
   path: string;

@@ -79,7 +79,8 @@ export function DocView(): JSX.Element {
   const handlePathDragOver = useCallback((event: ReactDragEvent<HTMLDivElement>): void => {
     if (!isEditorPathDrag(event.dataTransfer)) return;
     event.preventDefault();
-    event.dataTransfer.dropEffect = 'copy';
+    // Only advertise a drop target when an editor can actually take it.
+    event.dataTransfer.dropEffect = editorAdapterRef.current ? 'copy' : 'none';
   }, []);
 
   const handlePathDrop = useCallback((event: ReactDragEvent<HTMLDivElement>): void => {
@@ -88,7 +89,7 @@ export function DocView(): JSX.Element {
       window.api.getPathForFile,
       editorAdapterRef.current,
     );
-    if (result === 'ignored' || result === 'inserted') {
+    if (result === 'ignored' || result === 'no-editor' || result === 'inserted') {
       if (result === 'inserted') setDropError(null);
       return;
     }

@@ -35,6 +35,9 @@ import type {
   DocContent,
   DocumentSessionTarget,
   ExternalPathEntry,
+  ExternalChildIdentity,
+  ExternalDirListing,
+  ExternalMoveRequest,
   ExternalPathIdentity,
   FsIrisChangedEvent,
   GitChangedEvent,
@@ -917,27 +920,48 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
   );
 
   ipcMain.handle(
+    CHANNELS.EXTERNAL_MOVE,
+    async (event, payload: ExternalMoveRequest & ProjectScopedPayload): Promise<void> => {
+      const ctx = requireContext(event);
+      requireProjectScope(ctx, payload, CHANNELS.EXTERNAL_MOVE);
+      await ctx.projectManager.moveExternalPath(payload);
+    },
+  );
+
+  ipcMain.handle(
+    CHANNELS.EXTERNAL_LIST_DIR,
+    (event, payload: ExternalChildIdentity & ProjectScopedPayload): Promise<ExternalDirListing> => {
+      const ctx = requireContext(event);
+      requireProjectScope(ctx, payload, CHANNELS.EXTERNAL_LIST_DIR);
+      return ctx.projectManager.listExternalDir(payload);
+    },
+  );
+
+  // An optional childPath addresses an item inside a directory entry; the
+  // manager confines it to that entry before anything is opened.
+  ipcMain.handle(
     CHANNELS.EXTERNAL_OPEN,
-    async (event, payload: ExternalPathIdentity & ProjectScopedPayload): Promise<void> => {
+    async (event, payload: ExternalPathIdentity & { childPath?: string } & ProjectScopedPayload): Promise<void> => {
       const ctx = requireContext(event);
       requireProjectScope(ctx, payload, CHANNELS.EXTERNAL_OPEN);
-      const entry = await ctx.projectManager.resolveExternalPath(payload);
-      const error = await shell.openPath(entry.absolutePath!);
+      const target = await ctx.projectManager.resolveExternalChild({ ...payload, childPath: payload.childPath ?? '' });
+      const error = await shell.openPath(target.absolutePath);
       if (error) throw new Error(`[${CHANNELS.EXTERNAL_OPEN}] ${error}`);
     },
   );
 
   ipcMain.handle(
     CHANNELS.EXTERNAL_REVEAL,
-    async (event, payload: ExternalPathIdentity & ProjectScopedPayload): Promise<void> => {
+    async (event, payload: ExternalPathIdentity & { childPath?: string } & ProjectScopedPayload): Promise<void> => {
       const ctx = requireContext(event);
       requireProjectScope(ctx, payload, CHANNELS.EXTERNAL_REVEAL);
-      const entry = await ctx.projectManager.resolveExternalPath(payload);
-      if (entry.kind === 'directory') {
-        const error = await shell.openPath(entry.absolutePath!);
+      const childPath = payload.childPath ?? '';
+      const target = await ctx.projectManager.resolveExternalChild({ ...payload, childPath });
+      if (childPath === '' && target.kind === 'directory') {
+        const error = await shell.openPath(target.absolutePath);
         if (error) throw new Error(`[${CHANNELS.EXTERNAL_REVEAL}] ${error}`);
       } else {
-        shell.showItemInFolder(entry.absolutePath!);
+        shell.showItemInFolder(target.absolutePath);
       }
     },
   );

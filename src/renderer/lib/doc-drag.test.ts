@@ -5,6 +5,7 @@ import {
   formatDroppedPaths,
   governEditorPathDrop,
   isEditorPathDrag,
+  resolveDropFallback,
   resolveEditorPathDrop,
   resolveSystemFilePaths,
 } from './doc-drag';
@@ -142,6 +143,72 @@ describe('editor path drop governance', () => {
     expect(insertTextAtPoint).toHaveBeenCalledWith('.iris/issue/drop.md', {
       x: 120,
       y: 240,
+    });
+  });
+
+  it('cancels the drop silently when no editor is mounted', () => {
+    const preventDefault = vi.fn();
+    const event = {
+      dataTransfer: dataTransfer({
+        types: [IRIS_DOC_MIME],
+        data: { [IRIS_DOC_MIME]: '.iris/issue/drop.md' },
+      }),
+      clientX: 0,
+      clientY: 0,
+      preventDefault,
+    };
+
+    expect(governEditorPathDrop(event, vi.fn(), null)).toBe('no-editor');
+    expect(preventDefault).toHaveBeenCalledOnce();
+  });
+
+  it('reports an insert failure when the editor rejects the point', () => {
+    const event = {
+      dataTransfer: dataTransfer({
+        types: [IRIS_DOC_MIME],
+        data: { [IRIS_DOC_MIME]: '.iris/issue/drop.md' },
+      }),
+      clientX: 0,
+      clientY: 0,
+      preventDefault: vi.fn(),
+    };
+
+    expect(
+      governEditorPathDrop(event, vi.fn(), {
+        focus: vi.fn(),
+        insertTextAtPoint: () => false,
+      }),
+    ).toBe('insert-failed');
+  });
+});
+
+describe('drop fallback outside the editable box', () => {
+  const rect = { left: 100, right: 500, top: 50, bottom: 300 };
+
+  it('sends drops below a short document to its end', () => {
+    expect(resolveDropFallback({ x: 300, y: 300 }, rect)).toEqual({ kind: 'end' });
+    expect(resolveDropFallback({ x: 20, y: 900 }, rect)).toEqual({ kind: 'end' });
+  });
+
+  it('sends drops above the box to the document start', () => {
+    expect(resolveDropFallback({ x: 300, y: 10 }, rect)).toEqual({ kind: 'start' });
+  });
+
+  it('clamps side-gutter drops into the box on the same row', () => {
+    expect(resolveDropFallback({ x: 20, y: 120 }, rect)).toEqual({
+      kind: 'point',
+      point: { x: 101, y: 120 },
+    });
+    expect(resolveDropFallback({ x: 900, y: 120 }, rect)).toEqual({
+      kind: 'point',
+      point: { x: 499, y: 120 },
+    });
+  });
+
+  it('uses the center of a degenerate box', () => {
+    expect(resolveDropFallback({ x: 0, y: 60 }, { ...rect, right: 101 })).toEqual({
+      kind: 'point',
+      point: { x: 100.5, y: 60 },
     });
   });
 });
