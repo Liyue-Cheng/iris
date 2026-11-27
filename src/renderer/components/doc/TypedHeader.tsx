@@ -240,7 +240,7 @@ export function TypedHeader({
           {showConflict && (
             <Tooltip>
               <TooltipTrigger asChild>
-                <span className="flex shrink-0 items-center gap-1 rounded bg-[var(--rp-gold)]/20 px-1.5 py-0.5 text-xs text-[var(--rp-gold)]">
+                <span className="flex shrink-0 items-center gap-1 rounded bg-rp-gold/20 px-1.5 py-0.5 text-xs text-[var(--rp-gold)]">
                   <TriangleAlert className="h-3 w-3" />
                   {t('editor.externallyModified')}
                 </span>

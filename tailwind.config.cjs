@@ -6,6 +6,14 @@
  */
 const path = require('path');
 
+/** A theme token that still honours Tailwind's opacity modifier
+ *  (`bg-card/30`, `after:bg-border/40`). A bare token('x') string gives
+ *  Tailwind no channels to splice alpha into, so every `/NN` utility was
+ *  silently dropped; color-mix keeps the raw-hex tokens and adds alpha.
+ *  Without a modifier Tailwind substitutes 1 → plain 100% mix. */
+const token = (name) =>
+  `color-mix(in srgb, var(--${name}) calc(<alpha-value> * 100%), transparent)`;
+
 /** @type {import('tailwindcss').Config} */
 module.exports = {
   darkMode: [
@@ -16,43 +24,53 @@ module.exports = {
   theme: {
     extend: {
       colors: {
-        background: 'var(--background)',
-        foreground: 'var(--foreground)',
+        background: token('background'),
+        foreground: token('foreground'),
         // Base sheet under the title bar / tree / document column.
-        shell: 'var(--shell)',
+        shell: token('shell'),
         card: {
-          DEFAULT: 'var(--card)',
-          foreground: 'var(--card-foreground)',
+          DEFAULT: token('card'),
+          foreground: token('card-foreground'),
         },
         popover: {
-          DEFAULT: 'var(--popover)',
-          foreground: 'var(--popover-foreground)',
+          DEFAULT: token('popover'),
+          foreground: token('popover-foreground'),
         },
         primary: {
-          DEFAULT: 'var(--primary)',
-          foreground: 'var(--primary-foreground)',
+          DEFAULT: token('primary'),
+          foreground: token('primary-foreground'),
         },
         secondary: {
-          DEFAULT: 'var(--secondary)',
-          foreground: 'var(--secondary-foreground)',
+          DEFAULT: token('secondary'),
+          foreground: token('secondary-foreground'),
         },
         muted: {
-          DEFAULT: 'var(--muted)',
-          foreground: 'var(--muted-foreground)',
+          DEFAULT: token('muted'),
+          foreground: token('muted-foreground'),
         },
         accent: {
-          DEFAULT: 'var(--accent)',
-          foreground: 'var(--accent-foreground)',
+          DEFAULT: token('accent'),
+          foreground: token('accent-foreground'),
         },
         destructive: {
-          DEFAULT: 'var(--destructive)',
-          foreground: 'var(--destructive-foreground)',
+          DEFAULT: token('destructive'),
+          foreground: token('destructive-foreground'),
         },
-        border: 'var(--border)',
+        border: token('border'),
         // Second (and only second) border tier — list rows / indent guides.
-        subtle: 'var(--border-subtle)',
-        input: 'var(--input)',
-        ring: 'var(--ring)',
+        subtle: token('border-subtle'),
+        input: token('input'),
+        ring: token('ring'),
+        // Status / accent palette (Rosé Pine names, aliased per theme) —
+        // `bg-rp-gold/20` etc. so tinted chips honour the opacity modifier.
+        rp: {
+          love: token('rp-love'),
+          gold: token('rp-gold'),
+          rose: token('rp-rose'),
+          pine: token('rp-pine'),
+          foam: token('rp-foam'),
+          iris: token('rp-iris'),
+        },
       },
       borderRadius: {
         lg: 'var(--radius)',

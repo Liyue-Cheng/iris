@@ -88,6 +88,9 @@ function PaneFrame({
           'h-full min-h-0 min-w-0 overflow-hidden',
           !layered && cn(cardClassName, 'bg-background shadow-sm'),
           raised && 'iris-raised-pane',
+          // Flat columns sit on the base sheet: re-scope hover / selection /
+          // inset-surface tokens to it (global.css .iris-on-shell).
+          layered && !raised && 'iris-on-shell',
         )}
       >
         {children}

@@ -204,12 +204,12 @@ describe('recent project settings', () => {
     expect(() => validateSettings(invalid)).toThrow(/terminalDocDrop=.*path or content/);
   });
 
-  it('defaults older settings to the card pane style and accepts only known styles', () => {
+  it('defaults older settings to the layered pane style and accepts only known styles', () => {
     const { paneStyle: _omitted, ...olderAppearance } = DEFAULT_SETTINGS.appearance;
     const merged = deepMerge(DEFAULT_SETTINGS, {
       appearance: olderAppearance,
     } as DeepPartial<Settings>);
-    expect(merged.appearance.paneStyle).toBe('cards');
+    expect(merged.appearance.paneStyle).toBe('layered');
 
     for (const style of ['cards', 'layered'] as const) {
       const settings = structuredClone(DEFAULT_SETTINGS);

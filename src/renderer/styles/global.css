@@ -881,7 +881,7 @@ button:focus-visible .iris-status-badge {
   --color-bg-strong: #545862;
   --color-text-primary: #abb2bf;
   --color-text-secondary: #828997;
-  --color-text-muted: #5c6370;
+  --color-text-muted: #7f848e; /* One Dark Pro UI muted; #5c6370 is the comment colour (2.3:1) */
   --color-danger: #e06c75;
   --color-warning: #e5c07b;
   --color-success: #98c379;
@@ -919,7 +919,7 @@ button:focus-visible .iris-status-badge {
   --color-bg-strong: #414868;
   --color-text-primary: #c0caf5;
   --color-text-secondary: #737aa2;
-  --color-text-muted: #565f89;
+  --color-text-muted: #5f6996; /* lifted from comment #565f89 (2.8:1) */
   --color-danger: #f7768e;
   --color-warning: #e0af68;
   --color-success: #9ece6a;
@@ -989,6 +989,30 @@ button:focus-visible .iris-status-badge {
   color-scheme: light;
 }
 
+/* Drenched Blossoms — 沁芳, the light palette of the HTML 文档规范 2.0
+ * (E:/projects/html/HTML文档规范-2.0, 色卡-沁芳.html): 宣纸 ground, 黛 text,
+ * 胭脂 as the interactive colour (海棠红 is too pale for white button text,
+ * 2.8:1, so it stays the secondary accent), and each status hue from the
+ * garden: 朱砂 error, 缃色 warning, 石绿 done, 天水碧 info. */
+[data-theme='drenched-blossoms'] {
+  --color-bg-primary: #fdfaf6; /* 宣纸 */
+  --color-bg-secondary: #faf2f1; /* 藕荷 */
+  --color-bg-elevated: #f4e8e8; /* 藕色 */
+  --color-bg-hover: #f7eff0; /* 粉笺 */
+  --color-bg-active: #e8d6d9;
+  --color-bg-strong: #d2bcc1;
+  --color-text-primary: #3a3142; /* 黛 */
+  --color-text-secondary: #5c5060;
+  --color-text-muted: #6f6370; /* 苍烟 */
+  --color-danger: #a8361f; /* 朱砂 */
+  --color-warning: #87510c; /* 缃色 */
+  --color-success: #2f6e57; /* 石绿 */
+  --color-info: #2f6b7c; /* 天水碧 */
+  --color-accent-secondary: #e07a8c; /* 海棠红 */
+  --color-accent-special: #a63b58; /* 胭脂 */
+  color-scheme: light;
+}
+
 /* Shared Iris token adapter for the semantic-token palettes above. */
 [data-theme='saas-light'],
 [data-theme='saas-dark'],
@@ -1001,7 +1025,8 @@ button:focus-visible .iris-status-badge {
 [data-theme='tokyo-night'],
 [data-theme='catppuccin-mocha'],
 [data-theme='catppuccin-latte'],
-[data-theme='paper'] {
+[data-theme='paper'],
+[data-theme='drenched-blossoms'] {
   --background: var(--color-bg-primary);
   --foreground: var(--color-text-primary);
   --card: var(--color-bg-secondary);
@@ -1048,13 +1073,23 @@ button:focus-visible .iris-status-badge {
  * only by hairlines; the detail column (terminal / collection document) is
  * the single raised pane. The raised pane keeps --background so xterm's
  * per-theme background (xterm-themes.ts) still matches without changes.
- * Light sheets sit a shade below their white; dark sheets sink further so
- * the raised pane reads lighter, per the usual dark elevation convention.
+ *
+ * Every theme layers the Paper way (issue 2026-11-26-优化颜色): the raised
+ * pane stays on --background and the base sheet steps DOWN. Each --shell is
+ * picked per theme — the palette's own deeper step where it has one (One
+ * Dark sidebar, Catppuccin mantle, Tokyo Night sidebar…), otherwise a hand-
+ * tuned darker shade of the same hue; near-black themes use pure black.
+ * Never derive it by mixing in black: that greys out tinted palettes.
+ * Floor checked by theme-layering.test.ts: raised/shell contrast ≥ 1.04.
  * ────────────────────────────────────────────────────────────────── */
 [data-theme] {
-  --shell: color-mix(in srgb, var(--background) 97%, black);
   --border-raised: color-mix(in srgb, var(--foreground) 12%, transparent);
   --shadow-raised: 0 1px 2px rgb(0 0 0 / 0.04), 0 2px 8px -2px rgb(0 0 0 / 0.06);
+  /* Captured HERE (on the theme root) so the on-shell scope below can
+   * redeclare --card / --muted / --accent without referencing itself. */
+  --raised: var(--background);
+  --shell-hover: color-mix(in srgb, var(--accent) 45%, var(--shell));
+  --shell-active: var(--accent);
 }
 
 [data-theme='rose-pine'],
@@ -1067,14 +1102,56 @@ button:focus-visible .iris-status-badge {
 [data-theme='dracula'],
 [data-theme='tokyo-night'],
 [data-theme='catppuccin-mocha'] {
-  --shell: color-mix(in srgb, var(--background) 84%, black);
   --border-raised: color-mix(in srgb, var(--foreground) 10%, transparent);
   --shadow-raised: 0 1px 3px rgb(0 0 0 / 0.35);
 }
 
+/* Per-theme base sheet. */
+[data-theme='rose-pine'] { --shell: #12111b; }
+[data-theme='rose-pine-moon'] { --shell: #191724; } /* Rosé Pine main base */
+[data-theme='rose-pine-dawn'] {
+  --shell: #f2e9e1; /* Dawn overlay */
+  /* Dawn's highlight-med barely registers on its own overlay; step up to
+   * highlight-high for hover / selection on the sheet. */
+  --shell-hover: color-mix(in srgb, #cecacd 35%, var(--shell));
+  --shell-active: color-mix(in srgb, #cecacd 80%, var(--shell));
+}
+[data-theme='saas-light'] { --shell: #f7f7f8; }
+[data-theme='saas-dark'] { --shell: #000000; }
+[data-theme='cutie'] { --shell: #ffeef4; } /* cutie bg-secondary */
+[data-theme='business'] { --shell: #161e28; }
+[data-theme='ubuntu'] { --shell: #25071b; }
+[data-theme='windows-terminal'] { --shell: #000000; }
+[data-theme='one-dark-pro'] { --shell: #21252b; } /* One Dark sidebar */
+[data-theme='dracula'] { --shell: #21222c; } /* Dracula sidebar */
+[data-theme='tokyo-night'] { --shell: #16161e; } /* Tokyo Night sidebar */
+[data-theme='catppuccin-mocha'] { --shell: #181825; } /* mantle */
+[data-theme='catppuccin-latte'] { --shell: #e6e9ef; } /* mantle */
 [data-theme='paper'] {
   --shell: #fafaf8;
   --border-raised: #e5e4df;
+}
+[data-theme='drenched-blossoms'] {
+  --shell: #faf2f1; /* 藕荷 */
+  --border-raised: #e2cfd2; /* 粉线 */
+  --shadow-raised: 0 1px 2px rgb(120 60 80 / 0.05), 0 2px 8px -2px rgb(120 60 80 / 0.08);
+  /* The spec's own hairlines: 浅分隔线 for structure, a lighter tier below. */
+  --border: #efe2e3;
+  --border-subtle: color-mix(in srgb, #efe2e3 60%, transparent);
+}
+
+/* Layered style: everything that sits directly ON the base sheet (flat
+ * columns, the title bar). Hover / selection were tuned against the card
+ * fill, so re-derive them against the sheet; inset surfaces (code blocks,
+ * table heads, kbd, details) take the raised fill so they read as small
+ * sheets of the raised paper instead of vanishing into the base. */
+.iris-on-shell {
+  --muted: var(--shell-hover);
+  --accent: var(--shell-active);
+  --card: var(--raised);
+  --rp-highlight-low: var(--shell-hover);
+  --rp-highlight-med: var(--shell-active);
+  --rp-surface: var(--raised);
 }
 
 .iris-raised-pane {

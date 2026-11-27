@@ -73,6 +73,7 @@ import {
   type ThemeId,
   type LocalePreference,
 } from '@shared/types';
+import { DEFAULT_THEME, THEME_GROUPS } from '@shared/theme-catalog';
 import { CHANNELS, EVENTS } from '@shared/protocol';
 import { pipeline } from '@renderer/cpu';
 import { useSettings } from '@renderer/stores/settings-store';
@@ -516,23 +517,32 @@ function NumberCommitInput({
 // 外观
 // ──────────────────────────────────────────────────────────────────
 
-const THEMES: Array<{ id: ThemeId; label: string; icon: typeof Moon; toneKey: 'settings.darkDefault' | 'settings.dark' | 'settings.light' | 'settings.darkKawaii' | 'settings.lightKawaii' }> = [
-  { id: 'rose-pine', label: 'Rosé Pine', icon: Moon, toneKey: 'settings.darkDefault' },
-  { id: 'rose-pine-dawn', label: 'Rosé Pine Dawn', icon: Sun, toneKey: 'settings.light' },
-  { id: 'rose-pine-moon', label: 'Rosé Pine Moon', icon: MoonStar, toneKey: 'settings.dark' },
-  { id: 'saas-light', label: 'SaaS Light', icon: Sun, toneKey: 'settings.light' },
-  { id: 'saas-dark', label: 'SaaS Dark', icon: Moon, toneKey: 'settings.dark' },
-  { id: 'cutie', label: 'Cutie', icon: Sun, toneKey: 'settings.lightKawaii' },
-  { id: 'business', label: 'Business', icon: Moon, toneKey: 'settings.dark' },
-  { id: 'ubuntu', label: 'Ubuntu', icon: Moon, toneKey: 'settings.dark' },
-  { id: 'windows-terminal', label: 'Windows Terminal', icon: Moon, toneKey: 'settings.dark' },
-  { id: 'one-dark-pro', label: 'One Dark Pro', icon: Moon, toneKey: 'settings.dark' },
-  { id: 'dracula', label: 'Dracula', icon: Moon, toneKey: 'settings.dark' },
-  { id: 'tokyo-night', label: 'Tokyo Night', icon: Moon, toneKey: 'settings.dark' },
-  { id: 'catppuccin-mocha', label: 'Catppuccin Mocha', icon: Moon, toneKey: 'settings.dark' },
-  { id: 'catppuccin-latte', label: 'Catppuccin Latte', icon: Sun, toneKey: 'settings.light' },
-  { id: 'paper', label: 'Paper', icon: Sun, toneKey: 'settings.light' },
-];
+type ThemeToneKey =
+  | 'settings.lightDefault'
+  | 'settings.dark'
+  | 'settings.light'
+  | 'settings.darkKawaii'
+  | 'settings.lightKawaii';
+
+// Display order and grouping come from @shared/theme-catalog.
+const THEME_META: Record<ThemeId, { label: string; icon: typeof Moon; toneKey: ThemeToneKey }> = {
+  'rose-pine': { label: 'Rosé Pine', icon: Moon, toneKey: 'settings.dark' },
+  'rose-pine-dawn': { label: 'Rosé Pine Dawn', icon: Sun, toneKey: 'settings.light' },
+  'rose-pine-moon': { label: 'Rosé Pine Moon', icon: MoonStar, toneKey: 'settings.dark' },
+  'saas-light': { label: 'SaaS Light', icon: Sun, toneKey: 'settings.lightDefault' },
+  'saas-dark': { label: 'SaaS Dark', icon: Moon, toneKey: 'settings.dark' },
+  'cutie': { label: 'Cutie', icon: Sun, toneKey: 'settings.lightKawaii' },
+  'business': { label: 'Business', icon: Moon, toneKey: 'settings.dark' },
+  'ubuntu': { label: 'Ubuntu', icon: Moon, toneKey: 'settings.dark' },
+  'windows-terminal': { label: 'Windows Terminal', icon: Moon, toneKey: 'settings.dark' },
+  'one-dark-pro': { label: 'One Dark Pro', icon: Moon, toneKey: 'settings.dark' },
+  'dracula': { label: 'Dracula', icon: Moon, toneKey: 'settings.dark' },
+  'tokyo-night': { label: 'Tokyo Night', icon: Moon, toneKey: 'settings.dark' },
+  'catppuccin-mocha': { label: 'Catppuccin Mocha', icon: Moon, toneKey: 'settings.dark' },
+  'catppuccin-latte': { label: 'Catppuccin Latte', icon: Sun, toneKey: 'settings.light' },
+  'paper': { label: 'Paper', icon: Sun, toneKey: 'settings.light' },
+  'drenched-blossoms': { label: 'Drenched Blossoms', icon: Sun, toneKey: 'settings.light' },
+};
 
 // Hardcoded hex values for inactive-theme color previews (CSS vars only resolve
 // for the active theme). Sourced from global.css [data-theme] blocks.
@@ -553,12 +563,13 @@ const THEME_COLORS: Record<ThemeId, [string, string, string, string, string]> = 
   'catppuccin-mocha': ['#1e1e2e', '#181825', '#cba6f7', '#94e2d5', '#fab387'],
   'catppuccin-latte': ['#eff1f5', '#e6e9ef', '#8839ef', '#179299', '#fe640b'],
   'paper':            ['#ffffff', '#fafaf8', '#b9573a', '#2f6f8f', '#d97757'],
+  'drenched-blossoms': ['#fdfaf6', '#faf2f1', '#a63b58', '#2f6b7c', '#e07a8c'],
 };
 
 function AppearancePanel({ setError }: { setError: (m: string | null) => void }): JSX.Element {
   const { t } = useTranslation();
   const settings = useSettings();
-  const theme = settings?.appearance.theme ?? 'rose-pine';
+  const theme = settings?.appearance.theme ?? DEFAULT_THEME;
 
   return (
     <section>
@@ -566,8 +577,12 @@ function AppearancePanel({ setError }: { setError: (m: string | null) => void })
 
       <SettingGroup title={t('settings.themeGroup')}>
         <SettingRow label={t('settings.theme')} hint={t('settings.themeHint')}>
+          <div className="space-y-3">
+          {THEME_GROUPS.map((group) => (
+          <div key={group.tone} role="group" aria-label={t(`settings.${group.tone}`)}>
+          <div className="mb-1.5 text-[11px] text-muted-foreground">{t(`settings.${group.tone}`)}</div>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            {THEMES.map((themeOption) => (
+            {group.themes.map((id) => ({ id, ...THEME_META[id] })).map((themeOption) => (
               <button
                 key={themeOption.id}
                 type="button"
@@ -596,11 +611,14 @@ function AppearancePanel({ setError }: { setError: (m: string | null) => void })
               </button>
             ))}
           </div>
+          </div>
+          ))}
+          </div>
         </SettingRow>
 
         <SettingRow label={t('settings.paneStyle')} hint={t('settings.paneStyleHint')}>
           <Segmented
-            value={settings?.appearance.paneStyle ?? 'cards'}
+            value={settings?.appearance.paneStyle ?? 'layered'}
             options={[
               { value: 'cards', label: t('settings.paneStyleCards') },
               { value: 'layered', label: t('settings.paneStyleLayered') },
@@ -855,9 +873,9 @@ const HOOK_STATE_META: Record<
   HookCliInfo['state'],
   { labelKey: 'settings.configured' | 'settings.stale' | 'settings.hookMissing' | 'settings.cliMissing'; cls: string }
 > = {
-  configured: { labelKey: 'settings.configured', cls: 'bg-[var(--rp-pine)]/20 text-[var(--rp-pine)]' },
-  stale: { labelKey: 'settings.stale', cls: 'bg-[var(--rp-gold)]/20 text-[var(--rp-gold)]' },
-  'not-configured': { labelKey: 'settings.hookMissing', cls: 'bg-[var(--rp-gold)]/20 text-[var(--rp-gold)]' },
+  configured: { labelKey: 'settings.configured', cls: 'bg-rp-pine/20 text-[var(--rp-pine)]' },
+  stale: { labelKey: 'settings.stale', cls: 'bg-rp-gold/20 text-[var(--rp-gold)]' },
+  'not-configured': { labelKey: 'settings.hookMissing', cls: 'bg-rp-gold/20 text-[var(--rp-gold)]' },
   'cli-not-found': { labelKey: 'settings.cliMissing', cls: 'bg-muted text-muted-foreground' },
 };
 
@@ -1686,7 +1704,7 @@ function AgentsPanel({ setError }: { setError: (m: string | null) => void }): JS
       </div>
 
       {inj && inj.script.state !== 'current' && (
-        <div className="mb-5 rounded-lg border border-[var(--rp-gold)]/30 bg-[var(--rp-gold)]/10 px-4 py-3 text-[13px] text-muted-foreground">
+        <div className="mb-5 rounded-lg border border-rp-gold/30 bg-rp-gold/10 px-4 py-3 text-[13px] text-muted-foreground">
           <div className="font-medium text-[var(--rp-gold)]">
             {inj.script.state === 'stale'
               ? t('settings.staleSyncFailed')
@@ -1955,7 +1973,7 @@ function ProjectSettingsPanel({
         </div>
       )}
       {snapshot && snapshot.diagnostics.length > 0 && (
-        <div className="mb-6 rounded-lg border border-[var(--rp-gold)]/30 bg-[var(--rp-gold)]/10 px-4 py-3 text-[13px] text-muted-foreground">
+        <div className="mb-6 rounded-lg border border-rp-gold/30 bg-rp-gold/10 px-4 py-3 text-[13px] text-muted-foreground">
           {snapshot.diagnostics.join('\n')}
         </div>
       )}
@@ -2099,21 +2117,21 @@ function ProjectSettingsPanel({
 // ──────────────────────────────────────────────────────────────────
 
 const SW_STATE_META: Record<SoftwareBlockStateUi, { labelKey: string; cls: string }> = {
-  ok: { labelKey: 'settings.stateOk', cls: 'bg-[var(--rp-pine)]/20 text-[var(--rp-pine)]' },
-  drifted: { labelKey: 'settings.stateDrifted', cls: 'bg-[var(--rp-love)]/20 text-[var(--rp-love)]' },
-  missing: { labelKey: 'settings.stateMissing', cls: 'bg-[var(--rp-gold)]/20 text-[var(--rp-gold)]' },
-  duplicate: { labelKey: 'settings.stateDuplicate', cls: 'bg-[var(--rp-love)]/20 text-[var(--rp-love)]' },
-  'write-failed': { labelKey: 'settings.stateWriteFailed', cls: 'bg-[var(--rp-love)]/20 text-[var(--rp-love)]' },
+  ok: { labelKey: 'settings.stateOk', cls: 'bg-rp-pine/20 text-[var(--rp-pine)]' },
+  drifted: { labelKey: 'settings.stateDrifted', cls: 'bg-rp-love/20 text-[var(--rp-love)]' },
+  missing: { labelKey: 'settings.stateMissing', cls: 'bg-rp-gold/20 text-[var(--rp-gold)]' },
+  duplicate: { labelKey: 'settings.stateDuplicate', cls: 'bg-rp-love/20 text-[var(--rp-love)]' },
+  'write-failed': { labelKey: 'settings.stateWriteFailed', cls: 'bg-rp-love/20 text-[var(--rp-love)]' },
   'no-entry': { labelKey: 'settings.stateNoEntry', cls: 'bg-muted text-muted-foreground' },
 };
 
 const PROJECT_STATE_META: Record<ProjectPromptStateUi, { labelKey: string; cls: string }> = {
-  synced: { labelKey: 'settings.projectSynced', cls: 'bg-[var(--rp-pine)]/20 text-[var(--rp-pine)]' },
-  conflict: { labelKey: 'settings.projectConflictState', cls: 'bg-[var(--rp-love)]/20 text-[var(--rp-love)]' },
+  synced: { labelKey: 'settings.projectSynced', cls: 'bg-rp-pine/20 text-[var(--rp-pine)]' },
+  conflict: { labelKey: 'settings.projectConflictState', cls: 'bg-rp-love/20 text-[var(--rp-love)]' },
   missing: { labelKey: 'settings.projectUnset', cls: 'bg-muted text-muted-foreground' },
-  drifted: { labelKey: 'settings.projectDrifted', cls: 'bg-[var(--rp-gold)]/20 text-[var(--rp-gold)]' },
-  partial: { labelKey: 'settings.projectPartial', cls: 'bg-[var(--rp-love)]/20 text-[var(--rp-love)]' },
-  'invalid-settings': { labelKey: 'settings.projectInvalid', cls: 'bg-[var(--rp-love)]/20 text-[var(--rp-love)]' },
+  drifted: { labelKey: 'settings.projectDrifted', cls: 'bg-rp-gold/20 text-[var(--rp-gold)]' },
+  partial: { labelKey: 'settings.projectPartial', cls: 'bg-rp-love/20 text-[var(--rp-love)]' },
+  'invalid-settings': { labelKey: 'settings.projectInvalid', cls: 'bg-rp-love/20 text-[var(--rp-love)]' },
 };
 
 /**
@@ -2295,7 +2313,7 @@ function PromptsPanel({ setError }: { setError: (m: string | null) => void }): J
         </div>
       )}
       {state?.project.state === 'conflict' && (
-        <div className="mb-5 space-y-3 rounded-lg border border-[var(--rp-love)]/40 bg-[var(--rp-love)]/5 p-4">
+        <div className="mb-5 space-y-3 rounded-lg border border-rp-love/40 bg-rp-love/5 p-4">
           <p className="text-[13px] font-medium text-[var(--rp-love)]">
             {t('settings.projectConflict')}
           </p>
@@ -2333,7 +2351,7 @@ function PromptsPanel({ setError }: { setError: (m: string | null) => void }): J
       {projectDraftDirty &&
         projectSettingsSnapshot &&
         projectDraftRevision !== projectSettingsSnapshot.revision && (
-          <div role="alert" className="mt-2 flex items-center justify-between gap-3 rounded-lg border border-[var(--rp-gold)]/30 bg-[var(--rp-gold)]/10 px-4 py-2.5 text-[13px] text-muted-foreground">
+          <div role="alert" className="mt-2 flex items-center justify-between gap-3 rounded-lg border border-rp-gold/30 bg-rp-gold/10 px-4 py-2.5 text-[13px] text-muted-foreground">
             <span>{t('settings.projectDraftStale')}</span>
             <Button
               size="sm"
@@ -2406,8 +2424,8 @@ function PromptsPanel({ setError }: { setError: (m: string | null) => void }): J
                     <span className={cn(
                       'rounded-md px-2 py-0.5 text-xs font-medium',
                       projectEntry.state === 'synced'
-                        ? 'bg-[var(--rp-pine)]/20 text-[var(--rp-pine)]'
-                        : 'bg-[var(--rp-love)]/20 text-[var(--rp-love)]',
+                        ? 'bg-rp-pine/20 text-[var(--rp-pine)]'
+                        : 'bg-rp-love/20 text-[var(--rp-love)]',
                     )}>
                       {t('settings.projectStatus', { status: t(`settings.projectEntry.${projectEntry.state}`) })}
                     </span>

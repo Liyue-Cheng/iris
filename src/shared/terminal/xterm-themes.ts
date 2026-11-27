@@ -12,6 +12,7 @@
  * dependency lands in M3.
  */
 import type { ThemeId } from '@shared/types';
+import { DEFAULT_THEME } from '@shared/theme-catalog';
 
 export interface XtermTheme {
   background: string;
@@ -488,10 +489,40 @@ export const XTERM_THEMES: Record<ThemeId, XtermTheme> = {
     brightWhite: '#2a2925',
     extendedAnsi: LIGHT_EXTENDED_ANSI,
   },
+  // 沁芳 (HTML 文档规范 2.0): rice-paper ground, dai-ink text, rouge cursor;
+  // ANSI hues taken from the garden palette (竹青 / 藤萝 / 秋香 / 天水碧 / 青黛).
+  'drenched-blossoms': {
+    background: '#fdfaf6',
+    foreground: '#3a3142',
+    cursor: '#a63b58',
+    cursorAccent: '#fdfaf6',
+    selectionBackground: '#e8d6d9',
+    scrollbarSliderBackground: '#e8d6d9',
+    scrollbarSliderHoverBackground: '#d2bcc1',
+    scrollbarSliderActiveBackground: '#6f6370',
+    overviewRulerBorder: '#fdfaf6',
+    black: '#4a3d50',
+    red: '#a8361f',
+    green: '#2f6e57',
+    yellow: '#87510c',
+    blue: '#4f4470',
+    magenta: '#a63b58',
+    cyan: '#2f6b7c',
+    white: '#d2bcc1',
+    brightBlack: '#6f6370',
+    brightRed: '#8f2c18',
+    brightGreen: '#4c6b33',
+    brightYellow: '#73661a',
+    brightBlue: '#6a52a3',
+    brightMagenta: '#8a3f5c',
+    brightCyan: '#255c6b',
+    brightWhite: '#3a3142',
+    extendedAnsi: LIGHT_EXTENDED_ANSI,
+  },
 };
 
 export function getXtermTheme(themeId: ThemeId | undefined): XtermTheme {
-  return XTERM_THEMES[themeId ?? 'rose-pine'] ?? XTERM_THEMES['rose-pine'];
+  return XTERM_THEMES[themeId ?? DEFAULT_THEME] ?? XTERM_THEMES[DEFAULT_THEME];
 }
 
 /**

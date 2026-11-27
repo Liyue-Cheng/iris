@@ -293,7 +293,7 @@ export function RightPane(): JSX.Element {
                           </Tooltip>
                         )}
                         {item.kind === 'terminal' && item.subtitle !== item.title && (
-                          <span className="min-w-0 truncate text-[11px] text-muted-foreground/70">
+                          <span className="min-w-0 truncate text-[11px] text-muted-foreground">
                             {item.subtitle}
                           </span>
                         )}
@@ -467,14 +467,14 @@ export function RightPane(): JSX.Element {
                 <p className="py-4 text-xs text-muted-foreground">{t('common.noMatches')}</p>
               )}
             </div>
-            <p className="max-w-64 text-xs text-muted-foreground/70">
+            <p className="max-w-64 text-xs text-muted-foreground">
               {t('layout.anchorHelp')}
             </p>
           </div>
           ) : (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center text-sm text-muted-foreground">
               <p>{t('layout.noSessions')}</p>
-              <p className="max-w-56 text-xs text-muted-foreground/70">{t('layout.openProjectFirst')}</p>
+              <p className="max-w-56 text-xs text-muted-foreground">{t('layout.openProjectFirst')}</p>
             </div>
           ))}
       </div>

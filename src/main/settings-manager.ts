@@ -20,6 +20,7 @@ import {
   type Settings,
   type ThemeId,
 } from '@shared/types';
+import { DEFAULT_THEME } from '@shared/theme-catalog';
 import { JsonStore } from './persistence';
 export { appDataDir, irisHomeDir, settingsFilePath } from './platform/paths';
 
@@ -43,8 +44,8 @@ export const DEFAULT_SETTINGS: Settings = {
   version: 1,
   locale: 'system',
   appearance: {
-    theme: 'rose-pine',
-    paneStyle: 'cards',
+    theme: DEFAULT_THEME,
+    paneStyle: 'layered',
     uiFontFamily: "'LXGW WenKai', system-ui, sans-serif",
     terminalFontFamily:
       "'Cascadia Mono', 'JetBrains Mono', 'Consolas', 'LXGW WenKai Mono', monospace",
@@ -109,6 +110,7 @@ const VALID_THEMES: ThemeId[] = [
   'catppuccin-mocha',
   'catppuccin-latte',
   'paper',
+  'drenched-blossoms',
 ];
 
 /** Themes removed after they shipped, mapped to their closest survivor. A

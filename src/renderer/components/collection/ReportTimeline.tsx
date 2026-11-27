@@ -212,7 +212,7 @@ export function ReportTimeline({
                     )}
                   >
                     <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--rp-foam)]/70" />
+                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-rp-foam/70" />
                       {docDate(item.doc) || '—'}
                     </span>
                     <span className="flex min-w-0 items-center gap-1.5">

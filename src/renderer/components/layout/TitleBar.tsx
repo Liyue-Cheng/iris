@@ -18,10 +18,13 @@ import { HealthBanner } from '@renderer/components/ui/health-banner';
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@renderer/components/ui/dropdown-menu';
+import { DEFAULT_THEME, THEME_GROUPS } from '@shared/theme-catalog';
 import {
   Tooltip,
   TooltipContent,
@@ -45,6 +48,7 @@ const THEME_LABELS: Record<ThemeId, { label: string; icon: typeof Moon }> = {
   'catppuccin-mocha': { label: 'Catppuccin Mocha', icon: Moon },
   'catppuccin-latte': { label: 'Catppuccin Latte', icon: Sun },
   paper: { label: 'Paper', icon: Sun },
+  'drenched-blossoms': { label: 'Drenched Blossoms', icon: Sun },
 };
 
 function ProjectCrumb(): JSX.Element | null {
@@ -123,7 +127,7 @@ export function TitleBar(): JSX.Element {
   const { t } = useTranslation();
   const settings = useSettings();
 
-  const theme = settings?.appearance.theme ?? 'rose-pine';
+  const theme = settings?.appearance.theme ?? DEFAULT_THEME;
   // The title bar shares the backdrop of the pane shell below it (ThreePane).
   const layered = settings?.appearance.paneStyle === 'layered';
 
@@ -141,7 +145,7 @@ export function TitleBar(): JSX.Element {
     <div
       className={cn(
         'app-region-drag flex h-10 shrink-0 items-center gap-2 pl-3',
-        layered ? 'bg-shell' : 'bg-card',
+        layered ? 'iris-on-shell bg-shell' : 'bg-card',
       )}
     >
       <span className="text-sm font-semibold tracking-wide text-primary">Iris</span>
@@ -164,15 +168,23 @@ export function TitleBar(): JSX.Element {
           </Tooltip>
           <DropdownMenuContent align="end" className="max-h-[70vh] overflow-y-auto">
             <DropdownMenuRadioGroup value={theme} onValueChange={switchTheme}>
-              {(Object.keys(THEME_LABELS) as ThemeId[]).map((id) => {
-                const { label, icon: Icon } = THEME_LABELS[id];
-                return (
-                  <DropdownMenuRadioItem key={id} value={id}>
-                    <Icon className="mr-2 h-4 w-4" />
-                    {label}
-                  </DropdownMenuRadioItem>
-                );
-              })}
+              {THEME_GROUPS.map((group, gi) => (
+                <div key={group.tone} role="group" aria-label={t(`settings.${group.tone}`)}>
+                  {gi > 0 && <DropdownMenuSeparator />}
+                  <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+                    {t(`settings.${group.tone}`)}
+                  </DropdownMenuLabel>
+                  {group.themes.map((id) => {
+                    const { label, icon: Icon } = THEME_LABELS[id];
+                    return (
+                      <DropdownMenuRadioItem key={id} value={id}>
+                        <Icon className="mr-2 h-4 w-4" />
+                        {label}
+                      </DropdownMenuRadioItem>
+                    );
+                  })}
+                </div>
+              ))}
             </DropdownMenuRadioGroup>
           </DropdownMenuContent>
         </DropdownMenu>

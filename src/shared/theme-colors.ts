@@ -1,4 +1,5 @@
 import type { ThemeId } from '@shared/types';
+import { DEFAULT_THEME } from '@shared/theme-catalog';
 
 export interface ThemeBaseColors {
   foreground: string;
@@ -22,8 +23,9 @@ export const THEME_BASE_COLORS: Record<ThemeId, ThemeBaseColors> = {
   'catppuccin-mocha': { foreground: '#cdd6f4', background: '#1e1e2e' },
   'catppuccin-latte': { foreground: '#4c4f69', background: '#eff1f5' },
   paper: { foreground: '#2a2925', background: '#ffffff' },
+  'drenched-blossoms': { foreground: '#3a3142', background: '#fdfaf6' },
 };
 
 export function themeBaseColors(theme: ThemeId | undefined): ThemeBaseColors {
-  return THEME_BASE_COLORS[theme ?? 'rose-pine'] ?? THEME_BASE_COLORS['rose-pine'];
+  return THEME_BASE_COLORS[theme ?? DEFAULT_THEME] ?? THEME_BASE_COLORS[DEFAULT_THEME];
 }

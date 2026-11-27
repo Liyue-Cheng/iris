@@ -232,7 +232,7 @@ function TypeSection({
           type="button"
           aria-label={t('layout.newDocument', { type: label })}
           onClick={() => openCreateDialog({ workspacePath, type })}
-          className="rounded-sm p-0.5 text-muted-foreground/0 hover:bg-muted hover:!text-foreground group-hover/section:text-muted-foreground"
+          className="rounded-sm p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
         >
           <Plus className="h-3.5 w-3.5" />
         </button>
@@ -286,7 +286,7 @@ function NewWorkspaceSessionButton({
         <button
           type="button"
           aria-label={t('layout.newSession')}
-          className="shrink-0 rounded-sm p-0.5 text-muted-foreground/0 hover:!text-foreground group-hover/hub:text-muted-foreground"
+          className="shrink-0 rounded-sm p-0.5 text-muted-foreground hover:text-foreground"
         >
           <Plus className="h-3.5 w-3.5" />
         </button>

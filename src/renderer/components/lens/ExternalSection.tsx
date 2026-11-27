@@ -561,7 +561,7 @@ function ExternalDirChildren({
         />
       ))}
       {listing.total === 0 && (
-        <div className="py-1 text-xs text-muted-foreground/70" style={indent}>{t('external.emptyDir')}</div>
+        <div className="py-1 text-xs text-muted-foreground" style={indent}>{t('external.emptyDir')}</div>
       )}
       {listing.truncated && (
         <button

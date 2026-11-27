@@ -68,7 +68,7 @@ export function useSettings(): Settings | null {
   );
 }
 
-/** Main-window column framing; 'cards' until settings have loaded. */
+/** Main-window column framing; 'layered' (the default) until settings have loaded. */
 export function usePaneStyle(): PaneStyle {
-  return useSettings()?.appearance.paneStyle ?? 'cards';
+  return useSettings()?.appearance.paneStyle ?? 'layered';
 }

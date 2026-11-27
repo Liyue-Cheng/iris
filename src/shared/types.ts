@@ -21,7 +21,8 @@ export type ThemeId =
   | 'tokyo-night'
   | 'catppuccin-mocha'
   | 'catppuccin-latte'
-  | 'paper';
+  | 'paper'
+  | 'drenched-blossoms';
 
 /** Main-window column framing: three equal cards on a backdrop, or one base
  *  sheet with only the detail column raised. */

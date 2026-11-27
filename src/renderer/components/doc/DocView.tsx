@@ -160,7 +160,7 @@ export function DocView(): JSX.Element {
           : {})}
       />
       {session.conflict && conflictPolicy === 'ask' && (
-        <div className="flex shrink-0 items-center gap-2 border-y border-[var(--rp-gold)]/35 bg-[var(--rp-gold)]/10 px-4 py-2 text-xs">
+        <div className="flex shrink-0 items-center gap-2 border-y border-rp-gold/35 bg-rp-gold/10 px-4 py-2 text-xs">
           <TriangleAlert className="size-4 shrink-0 text-[var(--rp-gold)]" />
           <span className="min-w-0 flex-1">
             {t('editor.diskChanged')}
