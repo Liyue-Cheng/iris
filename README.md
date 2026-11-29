@@ -113,7 +113,7 @@ my-project/
 | `report/` | 有日期的过去 | 审查、分析、总结和其他阶段性产物 |
 | `misc/` | 工作流之外 | 没有新鲜度约束的人类草稿空间 |
 
-`.iris/default/` 是默认工作区，`.iris/` 下其他包含 typed folder 的直接子目录是与它并列的工作区；工作区不嵌套，不需要 manifest 或数据库。类型目录下的子目录是栏目（可嵌套、名字随意），只按主题分组，不改变文档类型或工作区。项目根 `.iris/settings.json` 保存项目提示词、工具栏配置和 `layoutVersion: 2`，工作区的 `external.txt` 是可选的外部关联索引。旧布局（typed folder 直接位于 `.iris/` 下）需要先按 [手工迁移指南](./docs/手工迁移指南.md) 迁移。
+`.iris/default/` 是默认工作区，`.iris/` 下其他包含 typed folder 的直接子目录是与它并列的工作区；工作区不嵌套，不需要 manifest 或数据库。类型目录下的子目录是栏目（可嵌套、名字随意），只按主题分组，不改变文档类型或工作区。项目根 `.iris/settings.json` 保存项目提示词、工具栏配置和 `layoutVersion: 2`，工作区的 `external.txt` 是可选的外部关联索引。旧布局（typed folder 直接位于 `.iris/` 下）需要先按 [手工迁移指南](./.iris/default/misc/手工迁移指南.md) 迁移。
 
 Frontmatter key 是按字面解析的接口，值则保持灵活：
 

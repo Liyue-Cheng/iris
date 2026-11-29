@@ -113,7 +113,7 @@ Every document path has one shape: `.iris/<workspace>/<type>/<section...>/<doc>`
 | `report/` | Dated past | Reviews, analyses, summaries, and other deliverables |
 | `misc/` | Outside the workflow | Human scratch space with no freshness contract |
 
-`.iris/default/` is the default workspace; every other direct child of `.iris/` that contains a typed folder is a peer workspace. Workspaces never nest, and there is no workspace manifest or database. Folders below a typed folder are sections (nestable, any name) that group documents by topic without changing their type or workspace. The project root's `.iris/settings.json` stores project prompts, toolbar configuration and `layoutVersion: 2`. Each workspace may have an optional `external.txt` association index. Projects in the legacy layout (typed folders directly under `.iris/`) must be migrated first; see the [manual migration guide](./docs/手工迁移指南.md).
+`.iris/default/` is the default workspace; every other direct child of `.iris/` that contains a typed folder is a peer workspace. Workspaces never nest, and there is no workspace manifest or database. Folders below a typed folder are sections (nestable, any name) that group documents by topic without changing their type or workspace. The project root's `.iris/settings.json` stores project prompts, toolbar configuration and `layoutVersion: 2`. Each workspace may have an optional `external.txt` association index. Projects in the legacy layout (typed folders directly under `.iris/`) must be migrated first; see the [manual migration guide](./.iris/default/misc/手工迁移指南.md).
 
 Frontmatter keys are literal interfaces, while values remain flexible:
 

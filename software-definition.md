@@ -89,7 +89,7 @@ my-project/
 
 `.iris/` 根上只放工作区目录与项目级文件(`settings.json`、`styles.json`)。保留名(大小写不敏感):`default`、四个类型名、项目级文件名。语义只由位置决定,不再从目录内容递归推断——这样外部文件管理器、git 拉取或 agent 新建的目录不会静默改变文档归属。布局的唯一实现是 `src/shared/layout.ts`。
 
-**旧布局**(类型文件夹直接位于 `.iris/` 下)不被兼容:App 打开时只报 `LegacyLayout` 错误,不渲染、不写入。迁移在 App 外手工完成,见 `docs/手工迁移指南.md`。
+**旧布局**(类型文件夹直接位于 `.iris/` 下)不被兼容:App 打开时只报 `LegacyLayout` 错误,不渲染、不写入。迁移在 App 外手工完成,见 `.iris/default/misc/手工迁移指南.md`。
 
 ### 工作区:并列,不嵌套
 
