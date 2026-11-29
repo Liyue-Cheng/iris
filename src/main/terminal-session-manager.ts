@@ -65,6 +65,7 @@ import { terminalProtocolColors } from '@shared/terminal/terminal-palette';
 import { reduceTerminalProcess } from '@shared/terminal/process-reducer';
 import { ReplayCoordinator } from './terminal/replay-coordinator';
 import type { SessionRecord } from './terminal/session-record';
+import { DEFAULT_WORKSPACE_PATH, workspaceOf } from '@shared/layout';
 
 const SPAWN_ENV_SKIP = ['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL'];
 
@@ -141,7 +142,7 @@ export class TerminalSessionError extends Error {
 export interface CreateSessionInput {
   /** Doc rel path (forward slashes) or null for a workspace-hub session. */
   docPath: string | null;
-  /** Hub workspace when docPath is null (`.iris` = root), or the owning
+  /** Hub workspace when docPath is null (`.iris/default` = default), or the owning
    *  workspace retained as a fallback when a document session is orphaned.
    *  Injected as IRIS_WORKSPACE_PATH only for hub sessions, never for a
    *  document session. */
@@ -232,7 +233,7 @@ export class TerminalSessionManager extends EventEmitter {
     return this.createConfiguredSession(
       {
         docPath: null,
-        workspacePath: '.iris',
+        workspacePath: DEFAULT_WORKSPACE_PATH,
         agentId: launcher.id,
         projectRoot: input.projectRoot,
         projectGeneration: input.projectGeneration,
@@ -276,7 +277,7 @@ export class TerminalSessionManager extends EventEmitter {
       delete env.IRIS_WORKSPACE_PATH;
     } else {
       delete env.FOCUS_DOC;
-      env.IRIS_WORKSPACE_PATH = input.workspacePath ?? '.iris';
+      env.IRIS_WORKSPACE_PATH = input.workspacePath ?? DEFAULT_WORKSPACE_PATH;
     }
 
     const host = this.platform.shell.resolve(env);
@@ -313,7 +314,7 @@ export class TerminalSessionManager extends EventEmitter {
       // Keep the owning workspace on document sessions so an external delete
       // can move the live session to the correct hub without losing scope.
       // Hub sessions default to the root workspace when none is given.
-      workspacePath: input.workspacePath ?? (input.docPath ? null : '.iris'),
+      workspacePath: input.workspacePath ?? (input.docPath ? null : DEFAULT_WORKSPACE_PATH),
       agentId: agent.id,
       displayName: agent.label,
       terminalTitle: null,
@@ -457,12 +458,12 @@ export class TerminalSessionManager extends EventEmitter {
     if (!managed) throw new Error(`[session:reanchor] unknown session ${sessionId}`);
     managed.info.docPath = docPath;
     if (workspacePath !== undefined) {
-      managed.info.workspacePath = workspacePath ?? '.iris';
+      managed.info.workspacePath = workspacePath ?? DEFAULT_WORKSPACE_PATH;
     }
     if (docPath !== null) {
       managed.info.orphanedDocPath = null;
     } else {
-      managed.info.workspacePath = managed.info.workspacePath ?? '.iris';
+      managed.info.workspacePath = managed.info.workspacePath ?? DEFAULT_WORKSPACE_PATH;
       // This is an explicit user re-anchor, so it clears any previous
       // deleted-document warning.
       managed.info.orphanedDocPath = null;
@@ -475,6 +476,34 @@ export class TerminalSessionManager extends EventEmitter {
         : { orphanedDocPath: managed.info.orphanedDocPath }),
     });
     return { ...managed.info };
+  }
+
+  /**
+   * Follow documents that Iris itself moved (doc.move / section.rename): a
+   * live session keeps its PTY and simply points at the new path. Runs
+   * before the watcher batch arrives, so the old path's unlink never
+   * orphans these sessions.
+   */
+  retargetDocuments(
+    moves: ReadonlyArray<{ from: string; to: string }>,
+    scope?: ProjectScope,
+  ): void {
+    if (moves.length === 0) return;
+    const byFrom = new Map(moves.map((move) => [move.from, move.to]));
+    for (const managed of this.sessions.values()) {
+      if (
+        scope &&
+        (managed.info.projectRoot !== scope.root ||
+          managed.info.projectGeneration !== scope.generation)
+      ) {
+        continue;
+      }
+      const docPath = managed.info.docPath;
+      const next = docPath ? byFrom.get(docPath) : undefined;
+      if (!next) continue;
+      const workspacePath = workspaceOf(next) ?? managed.info.workspacePath;
+      this.emitStateChanged(managed, { docPath: next, workspacePath });
+    }
   }
 
   /**
@@ -545,11 +574,11 @@ export class TerminalSessionManager extends EventEmitter {
     workspacePath: string | null,
     removedDirs: readonly string[],
   ): string {
-    const candidate = workspacePath ?? '.iris';
+    const candidate = workspacePath ?? DEFAULT_WORKSPACE_PATH;
     return removedDirs.some(
       (dir) => candidate === dir || candidate.startsWith(`${dir}/`),
     )
-      ? '.iris'
+      ? DEFAULT_WORKSPACE_PATH
       : candidate;
   }
 

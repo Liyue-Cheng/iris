@@ -38,7 +38,7 @@ if (artifactProtocolVersion !== protocolVersion) {
 
 const history = {
   revision: 7,
-  anchor: { kind: 'workspace', path: '.iris' },
+  anchor: { kind: 'workspace', path: '.iris/default' },
   messages: [],
 };
 

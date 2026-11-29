@@ -9,7 +9,7 @@ let manager: ExternalPathManager;
 
 beforeEach(async () => {
   root = await createTempDataDir('iris-external-');
-  await fs.mkdir(join(root, '.iris', 'issue'), { recursive: true });
+  await fs.mkdir(join(root, '.iris', 'default', 'issue'), { recursive: true });
   manager = new ExternalPathManager();
 });
 
@@ -22,17 +22,17 @@ describe('ExternalPathManager', () => {
     await fs.mkdir(join(root, 'shared'));
     await fs.writeFile(join(root, 'shared', 'spec.txt'), 'spec', 'utf8');
     await fs.writeFile(
-      join(root, '.iris', 'external.txt'),
-      '\uFEFF# references\r\n../shared/spec.txt\r\n../shared/spec.txt\r\nmissing.txt\r\n',
+      join(root, '.iris', 'default', 'external.txt'),
+      '\uFEFF# references\r\n../../shared/spec.txt\r\n../../shared/spec.txt\r\nmissing.txt\r\n',
       'utf8',
     );
 
-    const inventory = await manager.list(root, '.iris');
+    const inventory = await manager.list(root, '.iris/default');
 
     expect(inventory.exists).toBe(true);
     expect(inventory.entries).toHaveLength(2);
     expect(inventory.entries[0]).toMatchObject({
-      storedPath: '../shared/spec.txt',
+      storedPath: '../../shared/spec.txt',
       name: 'spec.txt',
       kind: 'file',
       exists: true,
@@ -50,44 +50,44 @@ describe('ExternalPathManager', () => {
   it('adds portable paths idempotently and removes only the exact current line', async () => {
     const target = join(root, 'reference.txt');
     await fs.writeFile(target, 'reference', 'utf8');
-    await fs.writeFile(join(root, '.iris', 'external.txt'), '# keep\n\n', 'utf8');
+    await fs.writeFile(join(root, '.iris', 'default', 'external.txt'), '# keep\n\n', 'utf8');
 
-    const added = await manager.add(root, '.iris', target);
-    const duplicate = await manager.add(root, '.iris', target);
+    const added = await manager.add(root, '.iris/default', target);
+    const duplicate = await manager.add(root, '.iris/default', target);
     expect(duplicate.line).toBe(added.line);
-    expect(await fs.readFile(join(root, '.iris', 'external.txt'), 'utf8')).toBe(
-      '# keep\n\n../reference.txt\n',
+    expect(await fs.readFile(join(root, '.iris', 'default', 'external.txt'), 'utf8')).toBe(
+      '# keep\n\n../../reference.txt\n',
     );
 
     await manager.remove(root, {
-      workspacePath: '.iris',
+      workspacePath: '.iris/default',
       storedPath: added.storedPath,
       line: added.line,
     });
-    expect(await fs.readFile(join(root, '.iris', 'external.txt'), 'utf8')).toBe('# keep\n\n');
+    expect(await fs.readFile(join(root, '.iris', 'default', 'external.txt'), 'utf8')).toBe('# keep\n\n');
   });
 
   it('detects stale remove/open identities after an external edit', async () => {
     const target = join(root, 'reference.txt');
     await fs.writeFile(target, 'reference', 'utf8');
-    const entry = await manager.add(root, '.iris', target);
-    await fs.writeFile(join(root, '.iris', 'external.txt'), `# shifted\n${entry.storedPath}\n`, 'utf8');
+    const entry = await manager.add(root, '.iris/default', target);
+    await fs.writeFile(join(root, '.iris', 'default', 'external.txt'), `# shifted\n${entry.storedPath}\n`, 'utf8');
 
     await expect(manager.remove(root, {
-      workspacePath: '.iris',
+      workspacePath: '.iris/default',
       storedPath: entry.storedPath,
       line: entry.line,
     })).rejects.toMatchObject({ code: 'WriteConflict' } satisfies Partial<ExternalPathError>);
 
     await expect(manager.resolve(root, {
-      workspacePath: '.iris',
+      workspacePath: '.iris/default',
       storedPath: entry.storedPath,
       line: entry.line,
     })).rejects.toMatchObject({ code: 'WriteConflict' } satisfies Partial<ExternalPathError>);
   });
 
   it('keeps missing manifests as an empty optional projection', async () => {
-    await expect(manager.list(root, '.iris')).resolves.toMatchObject({
+    await expect(manager.list(root, '.iris/default')).resolves.toMatchObject({
       exists: false,
       entries: [],
       diagnostics: [],
@@ -95,23 +95,23 @@ describe('ExternalPathManager', () => {
   });
 
   it('round-trips the workspace itself and paths that look like comments', async () => {
-    const workspace = join(root, '.iris');
+    const workspace = join(root, '.iris', 'default');
     const target = join(workspace, '#reference.txt');
     await fs.writeFile(target, 'reference', 'utf8');
 
-    const self = await manager.add(root, '.iris', workspace);
-    const file = await manager.add(root, '.iris', target);
+    const self = await manager.add(root, '.iris/default', workspace);
+    const file = await manager.add(root, '.iris/default', target);
 
     expect(self.storedPath).toBe('.');
     expect(file.storedPath).toBe('./#reference.txt');
-    expect((await manager.list(root, '.iris')).entries).toEqual([self, file]);
-    await manager.remove(root, { workspacePath: '.iris', storedPath: file.storedPath, line: file.line });
+    expect((await manager.list(root, '.iris/default')).entries).toEqual([self, file]);
+    await manager.remove(root, { workspacePath: '.iris/default', storedPath: file.storedPath, line: file.line });
     expect(await fs.readFile(target, 'utf8')).toBe('reference');
   });
 
   describe('move', () => {
-    const manifest = (): string => join(root, '.iris', 'external.txt');
-    const id = (storedPath: string, line: number) => ({ workspacePath: '.iris', storedPath, line });
+    const manifest = (): string => join(root, '.iris', 'default', 'external.txt');
+    const id = (storedPath: string, line: number) => ({ workspacePath: '.iris/default', storedPath, line });
 
     it('moves entry lines only, keeping comments, blanks, BOM, CRLF and the final newline', async () => {
       await fs.writeFile(
@@ -169,8 +169,8 @@ describe('ExternalPathManager', () => {
       await fs.writeFile(join(shared, 'file2.txt'), '', 'utf8');
       await fs.writeFile(join(shared, 'zeta', 'inner.md'), '', 'utf8');
       await fs.writeFile(join(root, 'secret.txt'), 'secret', 'utf8');
-      const added = await manager.add(root, '.iris', shared);
-      entry = { workspacePath: '.iris', storedPath: added.storedPath, line: added.line };
+      const added = await manager.add(root, '.iris/default', shared);
+      entry = { workspacePath: '.iris/default', storedPath: added.storedPath, line: added.line };
     });
 
     it('lists one level, directories first in natural name order', async () => {

@@ -11,6 +11,7 @@ import { projectStore } from '@renderer/stores/project-store';
 import { runProjectAction } from './action-runtime';
 import { translate } from '@renderer/i18n';
 import { sessionCloseOutcome, type SessionCloseOutcome } from './session-close-outcome';
+import { DEFAULT_WORKSPACE_PATH } from '@shared/layout';
 
 function initialTerminalDims(scope: TerminalLayoutScope): { cols: number; rows: number } {
   return getLastTerminalDims(projectStore.get().scan?.projectRoot, scope);
@@ -58,11 +59,11 @@ async function performOpenWorkspaceSession(
 ): Promise<void> {
   if (!(await editorStore.flushBeforeSwitch('before-external-action'))) return;
   if (!isCurrent()) return;
-  const navigated = workspacePath === '.iris'
+  const navigated = workspacePath === DEFAULT_WORKSPACE_PATH
     ? await projectStore.selectRoot()
     : await projectStore.selectWorkspace(workspacePath);
   if (!navigated || !isCurrent()) return;
-  const scope: TerminalLayoutScope = workspacePath === '.iris'
+  const scope: TerminalLayoutScope = workspacePath === DEFAULT_WORKSPACE_PATH
     ? { kind: 'root-hub' }
     : { kind: 'workspace-hub', workspacePath };
   const { cols, rows } = initialTerminalDims(scope);

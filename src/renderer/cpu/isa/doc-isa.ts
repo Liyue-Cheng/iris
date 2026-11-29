@@ -61,4 +61,35 @@ export const docISA: Record<string, InstructionDefinition> = {
     executor: 'ipc',
     config: { channel: CHANNELS.DOC_CREATE, projectScoped: true },
   },
+
+  'doc.move': {
+    meta: {
+      description: 'Move a document to another section of its workspace + type (human gesture)',
+      category: 'task',
+      // Same resource as doc.save/doc.delete so a queued save of this doc
+      // lands before the rename; the source folder serializes with creates.
+      resourceIdentifier: (p: { path: string }) => [projectScopeRead(), `doc:${p.path}`],
+      schedulingStrategy: 'read-write',
+      priority: 5,
+      timeout: 10000,
+    },
+    executor: 'ipc',
+    config: { channel: CHANNELS.DOC_MOVE, projectScoped: true },
+  },
+
+  'section.rename': {
+    meta: {
+      description: 'Rename one section folder in place (human gesture)',
+      category: 'task',
+      resourceIdentifier: (p: { workspacePath: string; type: string }) => [
+        projectScopeRead(),
+        `docdir:${p.workspacePath}/${p.type}`,
+      ],
+      schedulingStrategy: 'read-write',
+      priority: 5,
+      timeout: 10000,
+    },
+    executor: 'ipc',
+    config: { channel: CHANNELS.SECTION_RENAME, projectScoped: true },
+  },
 };

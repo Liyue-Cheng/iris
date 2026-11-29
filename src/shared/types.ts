@@ -366,14 +366,16 @@ export interface DocTodo {
  * conversion to OS paths happens at the fs boundary in main).
  */
 export interface IrisDoc {
-  /** e.g. ".iris/issue/2026-06-10-auth-refactor.md" */
+  /** e.g. ".iris/default/issue/2026-06-10-auth-refactor.md" */
   path: string;
   /** File name, e.g. "2026-06-10-auth-refactor.md" */
   name: string;
-  /** Resolved via the nearest enclosing typed folder. */
+  /** The typed folder directly under the workspace root. */
   type: DocType;
-  /** Path of the owning workspace dir, e.g. ".iris" or ".iris/spike-auth". */
+  /** Path of the owning workspace dir, e.g. ".iris/default" or ".iris/spike-auth". */
   workspacePath: string;
+  /** Section directories below the type folder ('/'-joined); '' = type root. */
+  sectionPath: string;
   /** frontmatter `title:`, null when absent/unparseable. */
   title: string | null;
   /** frontmatter `status:` — a SOFT value; render literally, never validate. */
@@ -387,10 +389,6 @@ export interface IrisDoc {
   mtimeMs: number;
 }
 
-/**
- * A workspace: any folder containing at least one typed folder. Inferred,
- * never declared (no manifest, no registry). `.iris/` is the root workspace.
- */
 export type ExternalPathKind = 'file' | 'directory';
 
 export type ExternalPathError =
@@ -458,17 +456,37 @@ export interface ExternalDirListing {
   truncated: boolean;
 }
 
+/**
+ * A workspace (layout v2): `.iris/default` or a peer `.iris/<name>` that
+ * contains at least one typed folder. Workspaces never nest.
+ */
 export interface IrisWorkspace {
-  /** Relative dir path, e.g. ".iris" or ".iris/spike-auth". */
+  /** Relative dir path, e.g. ".iris/default" or ".iris/spike-auth". */
   path: string;
-  /** Display name: folder name; the root workspace shows the project name. */
+  /** Display name: folder name; the default workspace shows the project name. */
   name: string;
-  /** Docs owned by this workspace (nearest-workspace rule), grouped by type at render time. */
+  /** True only for `.iris/default`. */
+  isDefault: boolean;
+  /** Docs owned by this workspace, grouped by type and section at render time. */
   docs: IrisDoc[];
   /** Workspace-level references from the direct child external.txt. */
   external: WorkspaceExternalPaths;
-  /** Nested workspaces (recursive). */
-  children: IrisWorkspace[];
+}
+
+/** One document path change produced by doc.move / section.rename. */
+export interface DocMove {
+  from: string;
+  to: string;
+}
+
+export interface DocMoveResult {
+  moves: DocMove[];
+}
+
+/** Why a project's .iris/ cannot be projected (the App refuses to open it). */
+export interface IrisLayoutError {
+  code: 'LegacyLayout' | 'MixedLayout';
+  message: string;
 }
 
 export interface IrisScanResult {
@@ -476,9 +494,12 @@ export interface IrisScanResult {
   projectRoot: string;
   /** Project folder name (root workspace display name). */
   projectName: string;
-  /** False when no .iris/ directory exists. */
+  /** False when there is no initialized .iris/ (no .iris/default/). */
   hasIris: boolean;
-  root: IrisWorkspace | null;
+  /** Flat workspace list; the default workspace comes first. Empty unless the layout is v2. */
+  workspaces: IrisWorkspace[];
+  /** Set when .iris/ uses the legacy or an ambiguous layout; workspaces is then empty. */
+  layoutError: IrisLayoutError | null;
   scannedAt: number;
 }
 
@@ -628,8 +649,8 @@ export interface TerminalSessionInfo {
   docPath: string | null;
   /**
    * UI grouping for hub sessions (docPath null), and the fallback workspace
-   * remembered for document sessions: `.iris` for the project root, or a
-   * workspace-relative path for a sub-workspace. Pure left-pane grouping;
+   * remembered for document sessions: `.iris/default` for the default
+   * workspace, or `.iris/<name>` for a peer workspace. Pure left-pane grouping;
    * NEVER injected as FOCUS_DOC and never persisted to disk.
    */
   workspacePath: string | null;

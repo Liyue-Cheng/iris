@@ -25,8 +25,16 @@ entry files' `<iris-project>` block.
 
 ## Folder semantics
 
-Iris documents live in `.iris/status/`, `.iris/issue/`, `.iris/report/`, or
-`.iris/misc/` folders. Work in the workspace containing the focused document.
+Iris documents follow one path shape:
+`.iris/<workspace>/<type>/<section...>/<doc>`. `.iris/default/` is the default
+workspace; every other `.iris/<name>/` folder holding typed folders is a peer
+workspace. Workspaces never nest. The typed folders `status/`, `issue/`,
+`report/`, and `misc/` sit directly in a workspace root. Folders below a typed
+folder are sections: they group documents by topic and never change a
+document's type or workspace, whatever they are named. Work in the workspace
+containing the focused document (the default workspace when none is focused).
+Put new documents in the typed folder itself unless the user or an existing
+section clearly calls for a section; do not create sections unasked.
 Treat documents under `report/` as historical unless the user asks to change them.
 
 - `status/` — Current state of the codebase — keep it in sync with reality.

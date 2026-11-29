@@ -13,8 +13,8 @@ import type { ComponentType } from 'react';
 import type { DocType, IrisWorkspace } from '@shared/types';
 
 interface DocumentCollectionPanelProps {
-  root: IrisWorkspace;
-  workspacePath: string | null;
+  workspaces: readonly IrisWorkspace[];
+  workspacePath: string;
   selectedPath: string | null;
 }
 
@@ -32,16 +32,16 @@ const DOCUMENT_COLLECTION_PANELS = {
 export function MiddlePane(): JSX.Element {
   const { view, scan, phase } = useProject();
 
-  if (phase === 'ready' && scan?.root) {
+  if (phase === 'ready' && scan && !scan.layoutError && scan.workspaces.length > 0) {
     if (view.kind === 'todos') {
-      return <TodoPanel root={scan.root} workspacePath={view.workspacePath} />;
+      return <TodoPanel workspaces={scan.workspaces} workspacePath={view.workspacePath} />;
     }
     if (view.kind === 'collection') {
       const Panel = DOCUMENT_COLLECTION_PANELS[view.type];
       return (
         <Panel
-          key={`${view.type}\u0000${view.workspacePath ?? ''}`}
-          root={scan.root}
+          key={`${view.type}\u0000${view.workspacePath}`}
+          workspaces={scan.workspaces}
           workspacePath={view.workspacePath}
           selectedPath={view.selectedPath}
         />

@@ -1,39 +1,28 @@
 /**
- * Flatten the workspace tree into collection-view rows. Pure projection
- * helpers — deterministic, no fs access.
+ * Collection-view rows. Every collection is scoped to exactly one workspace
+ * (layout v2): the default workspace's collection never contains a peer
+ * workspace's documents. Pure projection helpers — deterministic, no fs.
  */
 import type { DocTodo, DocType, IrisDoc, IrisWorkspace } from '@shared/types';
 import { isActiveIssue } from './doc-utils';
 
 export interface CollectedDoc {
   doc: IrisDoc;
-  /** Display name of the owning workspace ("项目名" for the root). */
+  /** Display name of the owning workspace (project name for the default). */
   workspaceName: string;
   workspacePath: string;
 }
 
 export function collectDocs(
-  root: IrisWorkspace,
+  workspaces: readonly IrisWorkspace[],
   type: DocType,
-  workspacePath: string | null,
+  workspacePath: string,
 ): CollectedDoc[] {
-  const out: CollectedDoc[] = [];
-  const walk = (ws: IrisWorkspace): void => {
-    if (workspacePath === null || ws.path === workspacePath) {
-      for (const doc of ws.docs) {
-        if (doc.type === type) {
-          out.push({ doc, workspaceName: ws.name, workspacePath: ws.path });
-        }
-      }
-    }
-    // When scoped to one workspace, nested workspaces are separate scopes —
-    // don't recurse past the match (生死同域: a sub-workspace owns its docs).
-    if (workspacePath === null || ws.path !== workspacePath) {
-      for (const child of ws.children) walk(child);
-    }
-  };
-  walk(root);
-  return out;
+  const ws = workspaces.find((candidate) => candidate.path === workspacePath);
+  if (!ws) return [];
+  return ws.docs
+    .filter((doc) => doc.type === type)
+    .map((doc) => ({ doc, workspaceName: ws.name, workspacePath: ws.path }));
 }
 
 export interface CollectedTodo {
@@ -45,11 +34,14 @@ export interface CollectedTodo {
 
 /**
  * All UNCHECKED tasks across ACTIVE issues — the todo panel's read side.
- * Activity depends on document status in every workspace.
+ * Scoped to one workspace, like every collection.
  */
-export function collectTodos(root: IrisWorkspace, workspacePath: string | null): CollectedTodo[] {
+export function collectTodos(
+  workspaces: readonly IrisWorkspace[],
+  workspacePath: string,
+): CollectedTodo[] {
   const out: CollectedTodo[] = [];
-  for (const item of collectDocs(root, 'issue', workspacePath)) {
+  for (const item of collectDocs(workspaces, 'issue', workspacePath)) {
     if (!isActiveIssue(item.doc)) continue;
     for (const todo of item.doc.todos) {
       if (todo.checked) continue;
@@ -73,4 +65,9 @@ export function docDate(doc: IrisDoc): string {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   }
   return '';
+}
+
+/** Display label of the workspace a collection is scoped to. */
+export function workspaceLabel(workspaces: readonly IrisWorkspace[], workspacePath: string): string {
+  return workspaces.find((ws) => ws.path === workspacePath)?.name ?? workspacePath;
 }

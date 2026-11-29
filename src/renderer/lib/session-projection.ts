@@ -2,6 +2,7 @@ import type { IrisAgentSessionInfo, TerminalSessionInfo } from '@shared/types';
 import { agentActivityState } from './agent-session-state';
 import { useSessions } from '@renderer/stores/session-store';
 import { useIrisAgentSessions } from '@renderer/stores/iris-agent-store';
+import { DEFAULT_WORKSPACE_PATH } from '@shared/layout';
 
 export type SessionKind = 'terminal' | 'iris-agent';
 export type SessionKey = `${SessionKind}:${string}`;
@@ -46,7 +47,7 @@ export function sessionProjectionAnchorKey(anchor: SessionAnchor): string {
 export function terminalSessionProjection(session: TerminalSessionInfo): SessionProjection {
   const anchor: SessionAnchor = session.docPath !== null
     ? { kind: 'document', path: session.docPath }
-    : { kind: 'workspace', path: session.workspacePath ?? '.iris' };
+    : { kind: 'workspace', path: session.workspacePath ?? DEFAULT_WORKSPACE_PATH };
   return {
     key: terminalSessionKey(session.id),
     kind: 'terminal',

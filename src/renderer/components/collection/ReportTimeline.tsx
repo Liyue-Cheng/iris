@@ -10,7 +10,7 @@ import { useTranslation } from 'react-i18next';
 import { FileWarning, Plus } from 'lucide-react';
 import type { IrisWorkspace } from '@shared/types';
 import { cn } from '@renderer/lib/utils';
-import { collectDocs, docDate, type CollectedDoc } from '@renderer/lib/collect-docs';
+import { collectDocs, docDate, type CollectedDoc, workspaceLabel } from '@renderer/lib/collect-docs';
 import { docDisplayTitle } from '@renderer/lib/doc-utils';
 import { setDocDragData } from '@renderer/lib/doc-drag';
 import { StatusBadge } from '@renderer/components/ui/status-badge';
@@ -62,17 +62,17 @@ function isActiveReport(doc: { status: string | null }): boolean {
 }
 
 export function ReportTimeline({
-  root,
+  workspaces,
   workspacePath,
   selectedPath,
 }: {
-  root: IrisWorkspace;
-  workspacePath: string | null;
+  workspaces: readonly IrisWorkspace[];
+  workspacePath: string;
   selectedPath?: string | null;
 }): JSX.Element {
   const { t } = useTranslation();
   const { scope } = useProject();
-  const memoryKey = `${scope?.root ?? ''}\u0000${workspacePath ?? ''}`;
+  const memoryKey = `${scope?.root ?? ''}\u0000${workspacePath}`;
   const memory = reportTimelineMemory.get(memoryKey);
   const [showAll, setShowAll] = useState(memory?.showAll ?? false);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(
@@ -99,7 +99,7 @@ export function ReportTimeline({
   }, [memoryKey]);
 
   const today = todayStr();
-  const rows = collectDocs(root, 'report', workspacePath).filter(
+  const rows = collectDocs(workspaces, 'report', workspacePath).filter(
     (i) => showAll || isActiveReport(i.doc),
   );
   rows.sort(
@@ -132,14 +132,7 @@ export function ReportTimeline({
         <h2 className="text-sm font-semibold">report</h2>
         <span className="text-[11px] text-muted-foreground">{t('collection.datedDeliverables')}</span>
         {workspacePath && (
-          <button
-            type="button"
-            aria-label={t('collection.clearWorkspaceFilter')}
-            className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent"
-            onClick={() => projectStore.openCollection('report', null)}
-          >
-            {workspacePath} ✕
-          </button>
+          <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">{workspaceLabel(workspaces, workspacePath)}</span>
         )}
         <button
           type="button"
@@ -158,7 +151,7 @@ export function ReportTimeline({
           className="ml-auto h-7"
           onClick={() =>
             openCreateDialog({
-              workspacePath: workspacePath ?? '.iris',
+              workspacePath: workspacePath,
               type: 'report',
               destination: 'collection',
             })

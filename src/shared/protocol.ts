@@ -29,7 +29,7 @@ export const CHANNELS = {
   PROJECT_RECENT_REMOVE: 'project:recent-remove',
   /** Verb: idempotent protocol scaffold (folders + AGENTS.md). */
   PROJECT_INIT: 'project:init',
-  /** Verb: create a sub-workspace (human gesture only). */
+  /** Verb: create a peer workspace `.iris/<name>/` (human gesture only). */
   WORKSPACE_CREATE: 'workspace:create',
   /** Context-injection adapter layer (round-3 A 条): focus-context script in
    *  ~/.iris/ + SessionStart hooks in the user's agent CLI configs. State is
@@ -110,6 +110,10 @@ export const CHANNELS = {
   DOC_WRITE: 'doc:write',
   DOC_CREATE: 'doc:create',
   DOC_DELETE: 'doc:delete',
+  /** Verb: move a doc to another section of the same workspace + type. */
+  DOC_MOVE: 'doc:move',
+  /** Verb: rename one section folder (leaf name only). */
+  SECTION_RENAME: 'section:rename',
   /** Managed companion assets for one Markdown document. List is a query;
    *  import/trash are human editing gestures routed through the CPU. */
   ASSET_LIST: 'asset:list',

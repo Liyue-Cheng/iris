@@ -204,10 +204,10 @@ describe('session context environment', () => {
     expect(capturedArgs.some((arg) => arg.includes(command))).toBe(true);
     expect(capturedCwd).toBe(process.cwd());
     expect(capturedEnv.FOCUS_DOC).toBeUndefined();
-    expect(capturedEnv.IRIS_WORKSPACE_PATH).toBe('.iris');
+    expect(capturedEnv.IRIS_WORKSPACE_PATH).toBe('.iris/default');
     expect(session).toMatchObject({
       docPath: null,
-      workspacePath: '.iris',
+      workspacePath: '.iris/default',
       agentId: 'project-action:2',
       displayName: 'Verify project',
       projectGeneration: 3,
@@ -233,7 +233,7 @@ describe('session context environment', () => {
     const env = await spawnEnvFor({ docPath: null });
 
     expect(env.FOCUS_DOC).toBeUndefined();
-    expect(env.IRIS_WORKSPACE_PATH).toBe('.iris');
+    expect(env.IRIS_WORKSPACE_PATH).toBe('.iris/default');
   });
 
   it('injects the actual nested workspace for a nested hub session', async () => {
@@ -353,6 +353,55 @@ describe('session shutdown', () => {
   });
 });
 
+describe('Iris-initiated document moves', () => {
+  it('retargets linked sessions to the new path so the later unlink cannot orphan them', async () => {
+    const manager = new TerminalSessionManager(fakeSettingsManager(), {
+      spawnFn: () => fakePty(),
+      processTreeKillFn: null,
+      ptyExitWaitMs: 0,
+    });
+    const session = manager.createSession({
+      docPath: '.iris/default/issue/a.md',
+      workspacePath: '.iris/default',
+      agentId: 'shell',
+      projectRoot: process.cwd(),
+      projectGeneration: 1,
+      cols: 80,
+      rows: 24,
+    });
+    const changed: Array<{ sessionId: string; patch: Record<string, unknown> }> = [];
+    manager.on('sessionStateChanged', (event) => changed.push(event));
+
+    manager.retargetDocuments(
+      [{ from: '.iris/default/issue/a.md', to: '.iris/default/issue/auth/a.md' }],
+      { root: process.cwd(), generation: 1 },
+    );
+    expect(manager.get(session.id)).toMatchObject({ docPath: '.iris/default/issue/auth/a.md' });
+    expect(changed).toEqual([
+      expect.objectContaining({
+        sessionId: session.id,
+        patch: { docPath: '.iris/default/issue/auth/a.md', workspacePath: '.iris/default' },
+      }),
+    ]);
+
+    // The watcher batch for the rename arrives afterwards.
+    manager.reanchorDeletedDocuments([
+      { kind: 'unlink', path: '.iris/default/issue/a.md' },
+      { kind: 'add', path: '.iris/default/issue/auth/a.md' },
+    ]);
+    expect(manager.get(session.id)?.docPath).toBe('.iris/default/issue/auth/a.md');
+    expect(manager.get(session.id)?.orphanedDocPath ?? null).toBeNull();
+
+    // Another project's generation is never touched.
+    manager.retargetDocuments(
+      [{ from: '.iris/default/issue/auth/a.md', to: '.iris/default/issue/x.md' }],
+      { root: process.cwd(), generation: 2 },
+    );
+    expect(manager.get(session.id)?.docPath).toBe('.iris/default/issue/auth/a.md');
+    await manager.shutdown();
+  });
+});
+
 describe('external document deletion recovery', () => {
   it('moves every linked session to its workspace and records the deleted path', async () => {
     const manager = new TerminalSessionManager(fakeSettingsManager(), {
@@ -421,7 +470,7 @@ describe('external document deletion recovery', () => {
 
     expect(manager.get(session.id)).toMatchObject({
       docPath: null,
-      workspacePath: '.iris',
+      workspacePath: '.iris/default',
       orphanedDocPath: '.iris/platform/issue/deleted.md',
     });
     await manager.shutdown();
@@ -552,15 +601,15 @@ describe('focus-context PowerShell contract', () => {
       try {
         expect(run({})).toBe('');
 
-        const focusPath = 'fixtures/sample-project/.iris/status/architecture.md';
+        const focusPath = 'fixtures/sample-project/.iris/default/status/architecture.md';
         const documentOutput = run({ focus: focusPath });
         expect(documentOutput).toContain(`focused document: ${focusPath}`);
         expect(documentOutput).toContain(`<iris-focus path="${focusPath}">`);
         expect(documentOutput).not.toContain('<iris-workspace');
 
-        const rootHubOutput = run({ workspace: '.iris' });
-        expect(rootHubOutput).toContain('workspace: .iris');
-        expect(rootHubOutput).toContain('<iris-workspace path=".iris">');
+        const rootHubOutput = run({ workspace: '.iris/default' });
+        expect(rootHubOutput).toContain('workspace: .iris/default');
+        expect(rootHubOutput).toContain('<iris-workspace path=".iris/default">');
         expect(rootHubOutput).toContain('This is a project-root hub session');
         expect(rootHubOutput).toContain('FOCUS_DOC is unset');
         expect(rootHubOutput).toContain('Do not read or infer a focused document');

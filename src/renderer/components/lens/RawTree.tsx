@@ -12,6 +12,7 @@ import {
   Link2Off,
 } from 'lucide-react';
 import type {
+  IrisWorkspace,
   RawTreeNode,
 } from '@shared/types';
 import { cn } from '@renderer/lib/utils';
@@ -37,7 +38,6 @@ import {
 } from '@renderer/lib/external-actions';
 import { runProjectAction } from '@renderer/lib/action-runtime';
 import {
-  collectExternalWorkspaces,
   externalTargetKey,
   indexExternalConnections,
   type RawTreeExternalConnection,
@@ -56,7 +56,7 @@ function ItemContextMenu({
 }: {
   node: RawTreeNode;
   connections: readonly RawTreeExternalConnection[];
-  workspaces: ReturnType<typeof collectExternalWorkspaces>;
+  workspaces: readonly IrisWorkspace[];
   children: React.ReactNode;
 }): JSX.Element {
   const { t } = useTranslation();
@@ -146,7 +146,7 @@ function Node({
   node: RawTreeNode;
   depth: number;
   connectionsByPath: ReadonlyMap<string, RawTreeExternalConnection[]>;
-  workspaces: ReturnType<typeof collectExternalWorkspaces>;
+  workspaces: readonly IrisWorkspace[];
   selectedPath: string | null;
   onSelect: (path: string) => void;
   expandedPaths: ReadonlyMap<string, boolean>;
@@ -254,7 +254,7 @@ export function RawTree({ root }: { root: RawTreeNode }): JSX.Element {
     if (query) setFilterExpansion({ query, paths: new Map(filteredPaths).set(path, open) });
     else if (scope) leftPanePrefs.setDirectoryOpen(scope.root, path, path === root.path, open);
   };
-  const workspaces = collectExternalWorkspaces(scan?.root ?? null);
+  const workspaces = scan?.workspaces ?? [];
   const connectionsByPath = indexExternalConnections(workspaces);
   return (
     <div className="raw-tree" aria-label={t('layout.filesTitle')}>

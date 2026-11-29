@@ -36,14 +36,24 @@ export function shouldShowLensStatusBadge(
   return !(doc.type !== 'issue' && doc.status.trim().toLowerCase() === 'active');
 }
 
-/** Find a doc anywhere in the workspace tree by its project-relative path. */
-export function findDocByPath(ws: IrisWorkspace, path: string): IrisDoc | null {
-  for (const d of ws.docs) {
-    if (d.path === path) return d;
-  }
-  for (const c of ws.children) {
-    const hit = findDocByPath(c, path);
-    if (hit) return hit;
+/** Find a doc in any workspace by its project-relative path. */
+export function findDocByPath(workspaces: readonly IrisWorkspace[], path: string): IrisDoc | null {
+  for (const ws of workspaces) {
+    for (const d of ws.docs) {
+      if (d.path === path) return d;
+    }
   }
   return null;
+}
+
+/** The workspace at exactly this path, if it is in the projection. */
+export function findWorkspace(
+  workspaces: readonly IrisWorkspace[],
+  path: string,
+): IrisWorkspace | null {
+  return workspaces.find((ws) => ws.path === path) ?? null;
+}
+
+export function workspaceExists(workspaces: readonly IrisWorkspace[], path: string): boolean {
+  return findWorkspace(workspaces, path) !== null;
 }

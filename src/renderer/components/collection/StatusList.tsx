@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { FileWarning, Plus } from 'lucide-react';
 import type { IrisWorkspace } from '@shared/types';
 import { cn } from '@renderer/lib/utils';
-import { collectDocs, docDate } from '@renderer/lib/collect-docs';
+import { collectDocs, docDate, workspaceLabel } from '@renderer/lib/collect-docs';
 import { docDisplayTitle } from '@renderer/lib/doc-utils';
 import { setDocDragData } from '@renderer/lib/doc-drag';
 import { projectStore, useProject } from '@renderer/stores/project-store';
@@ -20,18 +20,18 @@ const GRID = 'minmax(0,1fr) minmax(0,96px) 76px';
 const statusListScroll = new Map<string, number>();
 
 export function StatusList({
-  root,
+  workspaces,
   workspacePath,
   selectedPath,
 }: {
-  root: IrisWorkspace;
-  workspacePath: string | null;
+  workspaces: readonly IrisWorkspace[];
+  workspacePath: string;
   selectedPath?: string | null;
 }): JSX.Element {
   const { t } = useTranslation();
   const { scope } = useProject();
   const listRef = useRef<HTMLDivElement | null>(null);
-  const memoryKey = `${scope?.root ?? ''}\u0000${workspacePath ?? ''}`;
+  const memoryKey = `${scope?.root ?? ''}\u0000${workspacePath}`;
 
   useEffect(() => {
     const list = listRef.current;
@@ -45,7 +45,7 @@ export function StatusList({
     };
   }, [memoryKey]);
 
-  const rows = collectDocs(root, 'status', workspacePath);
+  const rows = collectDocs(workspaces, 'status', workspacePath);
   rows.sort(
     (a, b) => docDate(b.doc).localeCompare(docDate(a.doc)) || a.doc.path.localeCompare(b.doc.path),
   );
@@ -56,14 +56,7 @@ export function StatusList({
         <h2 className="text-sm font-semibold">status</h2>
         <span className="text-[11px] text-muted-foreground">{t('collection.currentTruth')}</span>
         {workspacePath && (
-          <button
-            type="button"
-            aria-label={t('collection.clearWorkspaceFilter')}
-            className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent"
-            onClick={() => projectStore.openCollection('status', null)}
-          >
-            {workspacePath} ✕
-          </button>
+          <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">{workspaceLabel(workspaces, workspacePath)}</span>
         )}
         <span className="text-[11px] text-muted-foreground/60">{rows.length}</span>
         <Button
@@ -72,7 +65,7 @@ export function StatusList({
           className="ml-auto h-7"
           onClick={() =>
             openCreateDialog({
-              workspacePath: workspacePath ?? '.iris',
+              workspacePath: workspacePath,
               type: 'status',
               destination: 'collection',
             })

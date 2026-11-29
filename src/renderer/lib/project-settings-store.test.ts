@@ -153,7 +153,8 @@ describe('project settings store scope boundary', () => {
       projectRoot: scope.root,
       projectName: 'project-a',
       hasIris: false,
-      root: null,
+      workspaces: [],
+      layoutError: null,
       scannedAt: 1,
     };
     const invoke = vi.fn();

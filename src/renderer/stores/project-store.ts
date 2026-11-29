@@ -8,10 +8,10 @@
 import { useSyncExternalStore } from 'react';
 import type {
   DocContent,
+  DocMove,
   DocType,
   FsIrisChangedEvent,
   IrisScanResult,
-  IrisWorkspace,
   ProjectOpenResult,
   ProjectScope,
   RawTreeNode,
@@ -25,7 +25,8 @@ import { sessionViewStore } from './session-view-store';
 import { terminalSessionKey } from '@renderer/lib/session-projection';
 import { healthStore } from './health-store';
 import { createProjectRequestTracker } from '@renderer/lib/project-request';
-import { findDocByPath } from '@renderer/lib/doc-utils';
+import { findDocByPath, workspaceExists } from '@renderer/lib/doc-utils';
+import { DEFAULT_WORKSPACE_PATH, workspaceOf } from '@shared/layout';
 import { documentNavigationStore } from './document-navigation-store';
 import {
   leftPanePrefs,
@@ -37,24 +38,24 @@ import {
 export type ProjectPhase = 'idle' | 'opening' | 'ready' | 'error';
 
 /** What the middle pane shows: a single doc, a type-level collection
- *  (issue panel etc.), the cross-issue todo panel, the project-root hub
- *  (the special root node, E-4), or a sub-workspace hub — both hubs give
- *  the terminal the full width. Collections are optionally scoped to one
- *  workspace. */
+ *  (issue panel etc.), a workspace's todo panel, the default workspace hub
+ *  (the special root node, E-4), or a peer workspace hub — both hubs give
+ *  the terminal the full width. Collections and todos are always scoped to
+ *  exactly one workspace (layout v2: no "all workspaces" aggregate). */
 export type MainView =
   | { kind: 'doc'; path: string | null }
-  | { kind: 'todos'; workspacePath: string | null }
+  | { kind: 'todos'; workspacePath: string }
   | { kind: 'root' }
   | { kind: 'workspace'; path: string };
 
 export type CollectionView = {
   kind: 'collection';
   type: DocType;
-  workspacePath: string | null;
+  workspacePath: string;
   selectedPath: string | null;
   returnTo: MainView;
   returnWorkspacePath: string | null;
-  returnEntry: { type: DocType; workspacePath: string | null };
+  returnEntry: { type: DocType; workspacePath: string };
 };
 
 export type MiddleView = MainView | CollectionView;
@@ -100,13 +101,32 @@ let todosReturnTarget: {
   workspacePath: string | null;
 } | null = null;
 
-function collectionScopeKey(type: DocType, workspacePath: string | null): string {
-  return `${state.scope?.root ?? ''}\u0000${type}\u0000${workspacePath ?? ''}`;
+function collectionScopeKey(type: DocType, workspacePath: string): string {
+  return `${state.scope?.root ?? ''}\u0000${type}\u0000${workspacePath}`;
 }
 
-function workspaceExists(root: IrisWorkspace, path: string): boolean {
-  if (root.path === path) return true;
-  return root.children.some((child) => workspaceExists(child, path));
+/** Workspaces of the current projection (empty before the first scan). */
+function currentWorkspaces(): IrisScanResult['workspaces'] {
+  return state.scan?.workspaces ?? [];
+}
+
+/** Hub view for a workspace path: the default workspace is the root node. */
+function hubView(workspacePath: string): MainView {
+  return workspacePath === DEFAULT_WORKSPACE_PATH
+    ? { kind: 'root' }
+    : { kind: 'workspace', path: workspacePath };
+}
+
+/** The workspace the current view belongs to (default when none). */
+export function workspaceOfView(view: MiddleView): string {
+  if (view.kind === 'workspace') return view.path;
+  if (view.kind === 'collection' || view.kind === 'todos') return view.workspacePath;
+  if (view.kind === 'doc' && view.path) {
+    return findDocByPath(currentWorkspaces(), view.path)?.workspacePath
+      ?? workspaceOf(view.path)
+      ?? DEFAULT_WORKSPACE_PATH;
+  }
+  return DEFAULT_WORKSPACE_PATH;
 }
 
 function changeRemovesPath(
@@ -140,11 +160,11 @@ function fallbackWorkspacePath(
   sessions: readonly Pick<TerminalSessionInfo, 'workspacePath'>[],
   scan: IrisScanResult | null,
 ): string {
-  const candidate = sessions.find((session) => session.workspacePath)?.workspacePath ?? '.iris';
-  if (candidate === '.iris' || !scan?.root || workspaceExists(scan.root, candidate)) {
+  const candidate = sessions.find((session) => session.workspacePath)?.workspacePath ?? DEFAULT_WORKSPACE_PATH;
+  if (candidate === DEFAULT_WORKSPACE_PATH || !scan || workspaceExists(scan.workspaces, candidate)) {
     return candidate;
   }
-  return '.iris';
+  return DEFAULT_WORKSPACE_PATH;
 }
 
 const scanRequests = createProjectRequestTracker();
@@ -159,7 +179,7 @@ async function refreshScanProjection(scope: ProjectScope): Promise<boolean> {
       IrisScanResult
     >(CHANNELS.PROJECT_SCAN, { expectedScope: scope });
     if (!isCurrent()) return false;
-    reconcileLensPrefs(scope.root, scan.root);
+    reconcileLensPrefs(scope.root, scan.workspaces);
     setState({ scan });
     healthStore.resolve('project-projection', scope);
     return true;
@@ -217,7 +237,7 @@ async function mayCommitNavigation(intent: number): Promise<boolean> {
 
 function currentAnchorKey(): string | null {
   if (state.view.kind === 'doc') return state.view.path;
-  if (state.view.kind === 'root') return workspaceAnchorKey('.iris');
+  if (state.view.kind === 'root') return workspaceAnchorKey(DEFAULT_WORKSPACE_PATH);
   if (state.view.kind === 'workspace') return workspaceAnchorKey(state.view.path);
   return null;
 }
@@ -261,10 +281,7 @@ async function navigateToHub(
   setState({
     docLoading: false,
     docError: null,
-    view:
-      workspacePath === '.iris'
-        ? { kind: 'root' }
-        : { kind: 'workspace', path: workspacePath },
+    view: hubView(workspacePath),
   });
   return true;
 }
@@ -329,10 +346,9 @@ async function navigateToDoc(
 
 function revealDocumentInLeftPane(path: string): void {
   const scope = state.scope;
-  const root = state.scan?.root;
-  if (!scope || !root) return;
-  const doc = findDocByPath(root, path);
-  if (doc) leftPanePrefs.revealDocument(scope.root, doc.workspacePath, doc.type);
+  if (!scope || !state.scan) return;
+  const doc = findDocByPath(state.scan.workspaces, path);
+  if (doc) leftPanePrefs.revealDocument(scope.root, doc.workspacePath, doc.type, doc.sectionPath);
 }
 
 async function loadCollectionDoc(intent: number, path: string): Promise<boolean> {
@@ -381,12 +397,8 @@ async function navigateToCollectionDoc(intent: number, path: string): Promise<bo
   }
   if (!(await mayCommitNavigation(intent))) return false;
   if (state.view.kind !== 'collection') return false;
-  const doc = state.scan?.root ? findDocByPath(state.scan.root, path) : null;
-  if (
-    !doc ||
-    doc.type !== state.view.type ||
-    (state.view.workspacePath !== null && doc.workspacePath !== state.view.workspacePath)
-  ) {
+  const doc = findDocByPath(currentWorkspaces(), path);
+  if (!doc || doc.type !== state.view.type || doc.workspacePath !== state.view.workspacePath) {
     return false;
   }
 
@@ -417,7 +429,7 @@ export const projectStore = {
   /** Commit hook of project.open. */
   handleOpened(result: Omit<ProjectOpenResult, 'projectSettings'>): void {
     const { scan, scope } = result;
-    reconcileLensPrefs(scope.root, scan.root);
+    reconcileLensPrefs(scope.root, scan.workspaces);
     const idempotent = sameProjectScope(scope, state.scope);
     healthStore.resetForScope(scope);
     if (idempotent) {
@@ -578,10 +590,7 @@ export const projectStore = {
           sessionViewStore.select(scope, fallbackAnchor, selectedSessionKeyBeforeRefresh);
         }
         setState({
-          view:
-            fallback === '.iris'
-              ? { kind: 'root' }
-              : { kind: 'workspace', path: fallback },
+          view: hubView(fallback),
           docLoading: false,
           docError: null,
         });
@@ -606,7 +615,7 @@ export const projectStore = {
   },
 
   /** Open a type-level collection view (issue panel etc.). */
-  async openCollection(type: DocType, workspacePath: string | null): Promise<boolean> {
+  async openCollection(type: DocType, workspacePath: string): Promise<boolean> {
     if (
       state.view.kind === 'collection' &&
       state.view.type === type &&
@@ -621,8 +630,8 @@ export const projectStore = {
     const returnWorkspacePath =
       state.view.kind === 'collection'
         ? state.view.returnWorkspacePath
-        : state.view.kind === 'doc' && state.view.path && state.scan?.root
-          ? findDocByPath(state.scan.root, state.view.path)?.workspacePath ?? null
+        : state.view.kind === 'doc' && state.view.path
+          ? findDocByPath(currentWorkspaces(), state.view.path)?.workspacePath ?? null
           : null;
     const returnEntry =
       state.view.kind === 'collection'
@@ -630,11 +639,9 @@ export const projectStore = {
         : { type, workspacePath };
     const rememberedPath =
       collectionSelectionByScope.get(collectionScopeKey(type, workspacePath)) ?? null;
-    const rememberedDoc =
-      rememberedPath && state.scan?.root ? findDocByPath(state.scan.root, rememberedPath) : null;
+    const rememberedDoc = rememberedPath ? findDocByPath(currentWorkspaces(), rememberedPath) : null;
     const selectedPath =
-      rememberedDoc?.type === type &&
-      (workspacePath === null || rememberedDoc.workspacePath === workspacePath)
+      rememberedDoc?.type === type && rememberedDoc.workspacePath === workspacePath
         ? rememberedPath
         : null;
     if (rememberedPath && !selectedPath) {
@@ -702,23 +709,20 @@ export const projectStore = {
 
     const { returnTo, returnWorkspacePath } = state.view;
     if (returnTo.kind === 'doc' && returnTo.path) {
-      const sourceStillExists = state.scan?.root
-        ? findDocByPath(state.scan.root, returnTo.path) !== null
+      const sourceStillExists = state.scan
+        ? findDocByPath(state.scan.workspaces, returnTo.path) !== null
         : true;
       if (sourceStillExists) return commitDocNavigation(intent, returnTo.path);
     }
 
     editorStore.closeSession();
     if (returnTo.kind === 'doc') {
-      const fallback = returnWorkspacePath ?? '.iris';
-      const fallbackExists = state.scan?.root
-        ? workspaceExists(state.scan.root, fallback)
-        : fallback === '.iris';
+      const fallback = returnWorkspacePath ?? DEFAULT_WORKSPACE_PATH;
+      const fallbackExists = state.scan
+        ? workspaceExists(state.scan.workspaces, fallback)
+        : fallback === DEFAULT_WORKSPACE_PATH;
       setState({
-        view:
-          fallback === '.iris' || !fallbackExists
-            ? { kind: 'root' }
-            : { kind: 'workspace', path: fallback },
+        view: fallbackExists ? hubView(fallback) : { kind: 'root' },
         docLoading: false,
         docError: null,
       });
@@ -726,17 +730,16 @@ export const projectStore = {
     }
     if (
       returnTo.kind === 'workspace' &&
-      state.scan?.root &&
-      !workspaceExists(state.scan.root, returnTo.path)
+      state.scan &&
+      !workspaceExists(state.scan.workspaces, returnTo.path)
     ) {
       setState({ view: { kind: 'root' }, docLoading: false, docError: null });
       return true;
     }
     if (
       returnTo.kind === 'todos' &&
-      returnTo.workspacePath &&
-      state.scan?.root &&
-      !workspaceExists(state.scan.root, returnTo.workspacePath)
+      state.scan &&
+      !workspaceExists(state.scan.workspaces, returnTo.workspacePath)
     ) {
       setState({ view: { kind: 'root' }, docLoading: false, docError: null });
       return true;
@@ -745,16 +748,16 @@ export const projectStore = {
     return true;
   },
 
-  /** Open the todo panel (unchecked tasks across active issues). */
-  async openTodos(workspacePath: string | null): Promise<boolean> {
+  /** Open one workspace's todo panel (unchecked tasks across its active issues). */
+  async openTodos(workspacePath: string): Promise<boolean> {
     const intent = beginNavigationIntent();
     if (!(await mayCommitNavigation(intent))) return false;
     if (state.view.kind !== 'todos') {
       todosReturnTarget = {
         view: state.view,
         workspacePath:
-          state.view.kind === 'doc' && state.view.path && state.scan?.root
-            ? findDocByPath(state.scan.root, state.view.path)?.workspacePath ?? null
+          state.view.kind === 'doc' && state.view.path
+            ? findDocByPath(currentWorkspaces(), state.view.path)?.workspacePath ?? null
             : null,
       };
     }
@@ -765,35 +768,35 @@ export const projectStore = {
 
   /** Toggle the toolbar's todo panel, restoring its source view on the second click. */
   async toggleTodos(): Promise<boolean> {
-    if (state.view.kind !== 'todos') return this.openTodos(null);
+    if (state.view.kind !== 'todos') return this.openTodos(workspaceOfView(state.view));
     const intent = beginNavigationIntent();
     if (!(await mayCommitNavigation(intent))) return false;
 
     let view: MiddleView = todosReturnTarget?.view ?? { kind: 'root' };
-    const root = state.scan?.root;
+    const workspaces = state.scan?.workspaces ?? null;
     if (view.kind === 'doc' && view.path) {
       // Unindexed files from the raw tree are read normally; indexed documents
       // that disappeared fall back to their original workspace.
-      if (!todosReturnTarget?.workspacePath || !root || findDocByPath(root, view.path)) {
+      if (!todosReturnTarget?.workspacePath || !workspaces || findDocByPath(workspaces, view.path)) {
         return commitDocNavigation(intent, view.path);
       }
-      view = { kind: 'workspace', path: todosReturnTarget.workspacePath };
+      view = hubView(todosReturnTarget.workspacePath);
     }
     if (
       view.kind === 'workspace' &&
-      (view.path === '.iris' || (root && !workspaceExists(root, view.path)))
+      (view.path === DEFAULT_WORKSPACE_PATH || (workspaces && !workspaceExists(workspaces, view.path)))
     ) {
       view = { kind: 'root' };
     }
     if (view.kind === 'collection') {
-      if (view.workspacePath && root && !workspaceExists(root, view.workspacePath)) {
+      if (workspaces && !workspaceExists(workspaces, view.workspacePath)) {
         view = { kind: 'root' };
       } else {
         const selectedDoc =
-          view.selectedPath && root ? findDocByPath(root, view.selectedPath) : null;
+          view.selectedPath && workspaces ? findDocByPath(workspaces, view.selectedPath) : null;
         if (
           !selectedDoc || selectedDoc.type !== view.type ||
-          (view.workspacePath !== null && selectedDoc.workspacePath !== view.workspacePath)
+          selectedDoc.workspacePath !== view.workspacePath
         ) {
           view = { ...view, selectedPath: null };
         }
@@ -812,7 +815,7 @@ export const projectStore = {
   /** The special root node (E-4): project-root sessions fill the area beside
    *  the tree, with no document editor. */
   async selectRoot(): Promise<boolean> {
-    return navigateToHub(beginNavigationIntent(), '.iris');
+    return navigateToHub(beginNavigationIntent(), DEFAULT_WORKSPACE_PATH);
   },
 
   /** A sub-workspace hub (terminal parity with the root node): like
@@ -839,7 +842,40 @@ export const projectStore = {
     if (session.docPath !== null) {
       return navigateToDoc(intent, session.docPath, sessionId);
     }
-    return navigateToHub(intent, session.workspacePath ?? '.iris', sessionId);
+    return navigateToHub(intent, session.workspacePath ?? DEFAULT_WORKSPACE_PATH, sessionId);
+  },
+
+  /**
+   * Follow documents Iris itself moved (doc.move / section.rename): the
+   * open document, the collection selection and remembered selections move
+   * to the new paths instead of reading as deleted. Call right after the
+   * move resolves — before the watcher's unlink batch lands.
+   */
+  async followMovedDocs(moves: readonly DocMove[]): Promise<void> {
+    if (moves.length === 0) return;
+    const byFrom = new Map(moves.map((move) => [move.from, move.to]));
+    for (const [key, path] of collectionSelectionByScope) {
+      const next = byFrom.get(path);
+      if (next) collectionSelectionByScope.set(key, next);
+    }
+    await this.rescan();
+    const view = state.view;
+    if (view.kind === 'doc' && view.path) {
+      const next = byFrom.get(view.path);
+      if (next) {
+        // The draft was flushed before the move; reopen at the new path.
+        editorStore.closeSession();
+        await commitDocNavigation(beginNavigationIntent(), next);
+      }
+    } else if (view.kind === 'collection' && view.selectedPath) {
+      const next = byFrom.get(view.selectedPath);
+      if (next) {
+        const intent = beginNavigationIntent();
+        editorStore.closeSession();
+        setState({ view: { ...view, selectedPath: next }, docLoading: true, docError: null });
+        await loadCollectionDoc(intent, next);
+      }
+    }
   },
 
   /** Explicit re-projection (used by init/workspace commits). */

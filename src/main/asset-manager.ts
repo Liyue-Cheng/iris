@@ -17,6 +17,7 @@ import type {
 import { docFormatOf, extractHtmlReferences, isIrisDocFileName } from '@shared/html-doc';
 import { mainT } from './i18n';
 import { writeFileAtomic } from './atomic-write';
+import { parseDocPath } from '@shared/layout';
 export const ASSOCIATED_PATHS_FILE = 'links.txt';
 
 interface MarkdownNode {
@@ -263,7 +264,7 @@ export class AssetManager {
     docPath: string,
   ): Promise<{ abs: string }> {
     const portable = docPath.replace(/\\/g, '/');
-    if (!portable.startsWith('.iris/') || !isIrisDocFileName(portable)) {
+    if (!parseDocPath(portable) || !isIrisDocFileName(portable)) {
       throw new AssetError('InvalidPayload', mainT('error.assetNotIrisDocument', { path: docPath }));
     }
     const abs = resolveInside(projectRoot, docPath);

@@ -30,7 +30,7 @@ if (htmlCheck) {
   const { default: matter } = await import('gray-matter');
   const sourcePath = resolve(process.argv[3]);
   const fixtureRoot = join(profile, 'project');
-  const fixturePath = join(fixtureRoot, '.iris', 'issue', basename(sourcePath));
+  const fixturePath = join(fixtureRoot, '.iris', 'default', 'issue', basename(sourcePath));
   mkdirSync(dirname(fixturePath), { recursive: true });
   cpSync(sourcePath, fixturePath);
   const assets = sourcePath.replace(/\.md$/i, '.assets');
@@ -44,7 +44,7 @@ if (htmlCheck) {
     node.children?.forEach(walk);
   };
   walk(remark().use(gfm).parse(matter(readFileSync(sourcePath, 'utf8')).content));
-  documentCheck = { ...expected, path: `.iris/issue/${basename(sourcePath)}` };
+  documentCheck = { ...expected, path: `.iris/default/issue/${basename(sourcePath)}` };
 }
 if (documentCheck) {
   const fixtureRoot = join(profile, 'project');

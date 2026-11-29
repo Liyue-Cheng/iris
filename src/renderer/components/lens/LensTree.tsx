@@ -11,7 +11,7 @@
  * terminal full-width (root drops the README), so every workspace header
  * doubles as a terminal hub.
  */
-import { useState, type ReactNode } from 'react';
+import { createContext, useContext, useState, type DragEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   ChevronDown,
@@ -29,6 +29,7 @@ import {
   Gauge,
   ListChecks,
   NotebookPen,
+  Pencil,
   Plus,
   ScrollText,
   SquareTerminal,
@@ -36,6 +37,29 @@ import {
 import { openCreateDialog } from '@renderer/components/doc/CreateDocDialog';
 import { DocContextMenu } from '@renderer/components/doc/DocContextMenu';
 import { CreateWorkspaceDialog } from '@renderer/components/project/CreateWorkspaceDialog';
+import { Button } from '@renderer/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@renderer/components/ui/dialog';
+import { Input } from '@renderer/components/ui/input';
+import {
+  DEFAULT_WORKSPACE_PATH,
+  isValidSectionSegment,
+  sectionDirPath,
+  sectionLeafName,
+} from '@shared/layout';
+import { buildSectionTree, sectionMatchesFilter, type SectionNode } from '@renderer/lib/section-tree';
+import {
+  beginLensDocDrag,
+  droppableLensDrag,
+  endLensDocDrag,
+  moveDocToSection,
+  renameSection,
+} from '@renderer/lib/section-actions';
 import { writeClipboardText } from '@renderer/lib/clipboard';
 import { openProjectItem, revealProjectItem } from '@renderer/lib/shell-actions';
 import {
@@ -84,6 +108,7 @@ import {
 } from '@renderer/lib/session-projection';
 import {
   leftPanePrefs,
+  leftPaneSectionKey,
   leftPaneTypeKey,
   useLeftPanePrefs,
 } from '@renderer/lib/left-pane-prefs';
@@ -107,7 +132,7 @@ function StatusDot({ docPath }: { docPath: string }): JSX.Element {
   return <SessionDot state={aggregateProjectionState(projections, docPath)} />;
 }
 
-/** Order docs inside a type section per the left-pane sort preference. */
+/** Order docs inside one section per the left-pane sort preference. */
 function sortDocs(docs: IrisDoc[], sort: LensSort): IrisDoc[] {
   const out = [...docs];
   if (sort === 'mtime') {
@@ -127,6 +152,22 @@ function matchesFilter(doc: IrisDoc, filter: string): boolean {
   );
 }
 
+interface LensActions {
+  createWorkspace: () => void;
+  renameSection: (target: SectionTarget) => void;
+}
+
+interface SectionTarget {
+  workspacePath: string;
+  type: DocType;
+  sectionPath: string;
+}
+
+const LensActionsContext = createContext<LensActions>({
+  createWorkspace: () => {},
+  renameSection: () => {},
+});
+
 function DocRow({ doc }: { doc: IrisDoc }): JSX.Element {
   const { view } = useProject();
   const selected = view.kind === 'doc' && view.path === doc.path;
@@ -137,7 +178,18 @@ function DocRow({ doc }: { doc: IrisDoc }): JSX.Element {
         type="button"
         onClick={() => void projectStore.selectDoc(doc.path)}
         draggable
-        onDragStart={(e) => setDocDragData(e.dataTransfer, doc.path)}
+        onDragStart={(e) => {
+          setDocDragData(e.dataTransfer, doc.path);
+          // Terminals/editors copy the path; section rows move the file.
+          e.dataTransfer.effectAllowed = 'copyMove';
+          beginLensDocDrag({
+            path: doc.path,
+            workspacePath: doc.workspacePath,
+            type: doc.type,
+            sectionPath: doc.sectionPath,
+          });
+        }}
+        onDragEnd={endLensDocDrag}
         className={cn(
           'group flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm leading-tight',
           selected ? 'bg-accent text-accent-foreground' : 'hover:bg-muted',
@@ -157,6 +209,179 @@ function DocRow({ doc }: { doc: IrisDoc }): JSX.Element {
   );
 }
 
+/**
+ * Drop target for moving a lens document into a section ('' = type root).
+ * Only a document of the same workspace + type from another section is
+ * accepted; anything else keeps its native drag behavior.
+ */
+function useSectionDrop(workspacePath: string, type: DocType, sectionPath: string): {
+  dropActive: boolean;
+  dropProps: {
+    onDragOver: (e: DragEvent) => void;
+    onDragLeave: () => void;
+    onDrop: (e: DragEvent) => void;
+  };
+} {
+  const [dropActive, setDropActive] = useState(false);
+  return {
+    dropActive,
+    dropProps: {
+      onDragOver: (e) => {
+        if (!droppableLensDrag(workspacePath, type, sectionPath)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = 'move';
+        if (!dropActive) setDropActive(true);
+      },
+      onDragLeave: () => setDropActive(false),
+      onDrop: (e) => {
+        setDropActive(false);
+        const drag = droppableLensDrag(workspacePath, type, sectionPath);
+        if (!drag) return;
+        e.preventDefault();
+        e.stopPropagation();
+        endLensDocDrag();
+        void moveDocToSection(drag.path, sectionPath);
+      },
+    },
+  };
+}
+
+/** Docs directly in a node, then its child sections (recursively). */
+function SectionBody({
+  node,
+  workspacePath,
+  type,
+  depth,
+}: {
+  node: SectionNode;
+  workspacePath: string;
+  type: DocType;
+  depth: number;
+}): JSX.Element {
+  const { sort } = useLensPrefs();
+  return (
+    <>
+      {sortDocs(node.docs, sort).map((d) => (
+        <DocRow key={d.path} doc={d} />
+      ))}
+      {node.children.map((child) => (
+        <SectionRow
+          key={child.path}
+          node={child}
+          workspacePath={workspacePath}
+          type={type}
+          depth={depth}
+        />
+      ))}
+    </>
+  );
+}
+
+/**
+ * One section: `[chevron | name | count | +]`. Indentation happens only
+ * inside a type section (sections are the only nested level of the lens).
+ * A hairline above each top-level section separates it from the block
+ * before it.
+ */
+function SectionRow({
+  node,
+  workspacePath,
+  type,
+  depth,
+}: {
+  node: SectionNode;
+  workspacePath: string;
+  type: DocType;
+  depth: number;
+}): JSX.Element {
+  const { t } = useTranslation();
+  const { scope } = useProject();
+  const prefs = useLeftPanePrefs(scope?.root ?? null);
+  const { filter } = useLensPrefs();
+  const actions = useContext(LensActionsContext);
+  const open = prefs.sections[leftPaneSectionKey(workspacePath, type, node.path)] ?? true;
+  const sectionOpen = filter !== '' ? true : open;
+  const { dropActive, dropProps } = useSectionDrop(workspacePath, type, node.path);
+  const dirPath = sectionDirPath(workspacePath, type, node.path);
+
+  return (
+    <div className={cn(depth === 0 && 'mt-1 border-t border-border/60 pt-1')} style={{ paddingLeft: depth === 0 ? 0 : 10 }}>
+      <ContextMenu>
+        <ContextMenuTrigger asChild>
+          <div
+            {...dropProps}
+            data-section-path={node.path}
+            className={cn(
+              'group/sectionrow flex items-center gap-1 rounded-sm pr-1 hover:bg-muted data-[state=open]:bg-muted',
+              dropActive && 'bg-accent ring-1 ring-ring',
+            )}
+          >
+            <button
+              type="button"
+              aria-label={open ? t('layout.collapse') : t('layout.expand')}
+              disabled={filter !== ''}
+              onClick={() => {
+                if (scope && filter === '') {
+                  leftPanePrefs.setSectionOpen(scope.root, workspacePath, type, node.path, !open);
+                }
+              }}
+              className="shrink-0 px-1 py-1 text-muted-foreground hover:text-foreground"
+            >
+              {sectionOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (scope && filter === '') {
+                  leftPanePrefs.setSectionOpen(scope.root, workspacePath, type, node.path, !open);
+                }
+              }}
+              className="flex min-w-0 flex-1 items-center gap-2 py-1 text-left text-xs font-medium text-foreground/80"
+              aria-label={t('layout.sectionLabel', { name: node.path })}
+            >
+              <span className="truncate">{node.name}</span>
+              <span className="font-normal text-muted-foreground/60">{node.count}</span>
+            </button>
+            <button
+              type="button"
+              aria-label={t('layout.newDocumentInSection', { section: node.path })}
+              onClick={() => openCreateDialog({ workspacePath, type, sectionPath: node.path })}
+              className="rounded-sm p-0.5 text-muted-foreground opacity-0 hover:bg-muted hover:text-foreground group-hover/sectionrow:opacity-100 focus-visible:opacity-100"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </ContextMenuTrigger>
+        <ContextMenuContent className="w-52">
+          <ContextMenuLabel className="truncate">{node.path}</ContextMenuLabel>
+          <ContextMenuItem onClick={() => openCreateDialog({ workspacePath, type, sectionPath: node.path })}>
+            <FilePlus /> {t('layout.newDocumentHere')}
+          </ContextMenuItem>
+          <ContextMenuItem onClick={() => actions.renameSection({ workspacePath, type, sectionPath: node.path })}>
+            <Pencil /> {t('layout.renameSection')}
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem onClick={() => void writeClipboardText(dirPath)}>
+            <Copy /> {t('common.copyPath')}
+          </ContextMenuItem>
+          <ContextMenuItem onClick={() => void openProjectItem(dirPath)}>
+            <FolderOpen /> {t('layout.openFolder')}
+          </ContextMenuItem>
+          <ContextMenuItem onClick={() => void revealProjectItem(dirPath)}>
+            <ExternalLink /> {t('common.reveal')}
+          </ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu>
+      {sectionOpen && (
+        <div style={{ paddingLeft: 10 }}>
+          <SectionBody node={node} workspacePath={workspacePath} type={type} depth={depth + 1} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function TypeSection({
   type,
   docs,
@@ -170,14 +395,17 @@ function TypeSection({
   const { scope } = useProject();
   const prefs = useLeftPanePrefs(scope?.root ?? null);
   const open = prefs.types[leftPaneTypeKey(workspacePath, type)] ?? true;
-  const { sort, filter } = useLensPrefs();
+  const { filter } = useLensPrefs();
   const projections = useSessionProjections();
   const { label, icon: Icon } = TYPE_META[type];
+  const { dropActive, dropProps } = useSectionDrop(workspacePath, type, '');
 
   // Lens filters: issues show active ones plus any inactive issue that still
   // anchors a terminal. Exited sessions count too: their scrollback remains
   // available until the user explicitly closes the session. Reports use the
-  // same shared activity semantics. Then sort + text filter apply.
+  // same shared activity semantics. Then the text filter applies: a doc name
+  // hit keeps the doc (and its ancestor sections), a section name hit keeps
+  // that section's whole subtree.
   const lensDocs =
     type === 'issue'
       ? docs.filter(
@@ -186,17 +414,20 @@ function TypeSection({
             projections.some((session) => session.anchor.kind === 'document' && session.anchor.path === doc.path),
         )
       : docs.filter((d) => isActiveDocumentStatus(d.status));
-  const visibleDocs = sortDocs(
-    lensDocs.filter((d) => matchesFilter(d, filter)),
-    sort,
+  const visibleDocs = lensDocs.filter(
+    (d) => matchesFilter(d, filter) || sectionMatchesFilter(d.sectionPath, filter),
   );
   // While filtering, drop sections with no match and force the rest open.
   if (filter !== '' && visibleDocs.length === 0) return null;
   const sectionOpen = filter !== '' ? true : open;
+  const tree = buildSectionTree(visibleDocs);
 
   return (
     <div className="group/section">
-      <div className="flex items-center gap-1 pr-1">
+      <div
+        {...dropProps}
+        className={cn('flex items-center gap-1 rounded-sm pr-1', dropActive && 'bg-accent ring-1 ring-ring')}
+      >
         <button
           type="button"
           aria-label={open ? t('layout.collapse') : t('layout.expand')}
@@ -219,9 +450,7 @@ function TypeSection({
           data-collection-entry-type={type}
           data-collection-entry-workspace={workspacePath}
           aria-label={t('layout.openCollection', { type: label })}
-          onClick={() =>
-            projectStore.openCollection(type, workspacePath === '.iris' ? null : workspacePath)
-          }
+          onClick={() => projectStore.openCollection(type, workspacePath)}
           className="flex min-w-0 flex-1 items-center gap-2 py-1 text-xs font-medium uppercase tracking-wider text-muted-foreground hover:text-foreground"
         >
           <Icon className="h-3.5 w-3.5" />
@@ -239,9 +468,7 @@ function TypeSection({
       </div>
       {sectionOpen && (
         <div className="pb-1">
-          {visibleDocs.map((d) => (
-            <DocRow key={d.path} doc={d} />
-          ))}
+          <SectionBody node={tree} workspacePath={workspacePath} type={type} depth={0} />
           {visibleDocs.length === 0 && (
             <div className="px-7 py-0.5 text-xs text-muted-foreground/50">
               {type === 'issue' && docs.length > 0 ? t('layout.noActiveIssues') : t('common.empty')}
@@ -253,12 +480,82 @@ function TypeSection({
   );
 }
 
-/** The project-root workspace's anchor path (the root hub). */
-const ROOT_WS_PATH = '.iris';
+/** Rename one section folder (leaf name only; same parent). */
+function RenameSectionDialog({
+  target,
+  onClose,
+}: {
+  target: SectionTarget | null;
+  onClose: () => void;
+}): JSX.Element | null {
+  const { t } = useTranslation();
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [lastTarget, setLastTarget] = useState<SectionTarget | null>(null);
+  if (target !== lastTarget) {
+    setLastTarget(target);
+    setName(target ? sectionLeafName(target.sectionPath) : '');
+    setError(null);
+    setBusy(false);
+  }
+  if (!target) return null;
+  const trimmed = name.trim();
+  const valid = trimmed !== '' && isValidSectionSegment(trimmed);
 
-/** Stage a workspace hub's terminal full-width (root → selectRoot). */
+  const submit = async (): Promise<void> => {
+    if (!valid || busy) return;
+    if (trimmed === sectionLeafName(target.sectionPath)) {
+      onClose();
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await renameSection({ ...target, newName: trimmed });
+      onClose();
+    } catch (err) {
+      setBusy(false);
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-sm">
+        <DialogHeader>
+          <DialogTitle>
+            {t('layout.renameSection')}
+            <span className="ml-2 text-xs font-normal text-muted-foreground">
+              {sectionDirPath(target.workspacePath, target.type, target.sectionPath)}/
+            </span>
+          </DialogTitle>
+        </DialogHeader>
+        <Input
+          autoFocus
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && void submit()}
+          aria-invalid={!valid}
+        />
+        {!valid && trimmed !== '' && <p className="text-xs text-destructive">{t('layout.sectionNameInvalid')}</p>}
+        {error && <p className="text-xs text-destructive">{error}</p>}
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose}>
+            {t('common.cancel')}
+          </Button>
+          <Button onClick={() => void submit()} disabled={!valid || busy}>
+            {t('common.rename')}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Stage a workspace hub's terminal full-width (default → selectRoot). */
 function selectHub(workspacePath: string): void {
-  if (workspacePath === ROOT_WS_PATH) void projectStore.selectRoot();
+  if (workspacePath === DEFAULT_WORKSPACE_PATH) void projectStore.selectRoot();
   else void projectStore.selectWorkspace(workspacePath);
 }
 
@@ -316,28 +613,25 @@ function absoluteWorkspacePath(root: string, path: string): string {
 }
 
 /**
- * Right-click menu on a workspace header — root and sub-workspaces share it
- * (子工作区平权). It gathers the hub's create gestures (session, document,
- * child workspace), its views (todos, document fold), and the folder's file
- * operations. No delete: removing a workspace is not a lens-tree gesture.
+ * Right-click menu on a workspace header — the default and peer workspaces
+ * share it (平权). It gathers the hub's create gestures (session, document,
+ * new peer workspace), its views (todos, document fold), and the folder's
+ * file operations. No delete: removing a workspace is not a lens-tree gesture.
  */
 function WorkspaceContextMenu({
   workspacePath,
   label,
-  isRoot,
   sectionsOpen,
   onToggleSections,
-  onCreateChild,
   children,
 }: {
   workspacePath: string;
   label: string;
-  isRoot: boolean;
   sectionsOpen: boolean;
   onToggleSections: () => void;
-  onCreateChild: (parentPath: string) => void;
   children: ReactNode;
 }): JSX.Element {
+  const actions = useContext(LensActionsContext);
   const { t } = useTranslation();
   const settings = useSettings();
   const { scope } = useProject();
@@ -389,12 +683,12 @@ function WorkspaceContextMenu({
             })}
           </ContextMenuSubContent>
         </ContextMenuSub>
-        <ContextMenuItem onClick={() => onCreateChild(workspacePath)}>
+        <ContextMenuItem onClick={actions.createWorkspace}>
           <FolderPlus /> {t('layout.newSubWorkspace')}
         </ContextMenuItem>
         <ContextMenuSeparator />
         <ContextMenuItem
-          onClick={() => void projectStore.openTodos(isRoot ? null : workspacePath)}
+          onClick={() => void projectStore.openTodos(workspacePath)}
         >
           <ListChecks /> {t('layout.workspaceTodos')}
         </ContextMenuItem>
@@ -448,7 +742,7 @@ function WorkspaceSessionList({
   if (hubSessions.length === 0) return null;
   const effectiveSelectedKey = selectedItemId ?? hubSessions.at(-1)?.key ?? null;
   const isThisHubView =
-    workspacePath === ROOT_WS_PATH
+    workspacePath === DEFAULT_WORKSPACE_PATH
       ? view.kind === 'root'
       : view.kind === 'workspace' && view.path === workspacePath;
 
@@ -464,7 +758,7 @@ function WorkspaceSessionList({
                 onClick={() => {
                   if (scope) sessionViewStore.select(scope, hubKey, s.key);
                   if (s.kind === 'terminal') void projectStore.activateSession(s.id);
-                  else if (workspacePath === ROOT_WS_PATH) void projectStore.selectRoot();
+                  else if (workspacePath === DEFAULT_WORKSPACE_PATH) void projectStore.selectRoot();
                   else void projectStore.selectWorkspace(workspacePath);
                 }}
                 className={cn(
@@ -514,43 +808,35 @@ function WorkspaceSessionList({
 }
 
 /**
- * A workspace section — root and sub are now symmetric (子工作区平权). The
- * header is `[chevron | name | +]`:
+ * A workspace section — the default workspace and its peers are symmetric
+ * (平权) and listed flat, one level, in the same column. The header is
+ * `[chevron | name | +]`:
  *   - chevron folds this workspace's own content (hub sessions and document
- *     type sections); nested child workspaces stay visible and keep a uniform
- *     gap whether their parent is expanded or collapsed.
+ *     type sections).
  *   - the name stages this hub's terminal full-width (selectRoot/selectWorkspace).
  *   - + spawns a hub session (no FOCUS_DOC).
  *   - right-click opens WorkspaceContextMenu anywhere on the header row.
- * No indentation (平铺) — depth is read from the chevron + bold header, not a
- * rail. Only one selection shadow at a time: a staged hub session carries the
- * highlight and the header stays plain; the header highlights only when this
- * hub view shows no session (the launch pad).
+ * No indentation between workspaces (平铺); indentation exists only for
+ * sections inside a type. Only one selection shadow at a time: a staged hub
+ * session carries the highlight and the header stays plain; the header
+ * highlights only when this hub view shows no session (the launch pad).
  * Orphaned sessions remain visible with a warning so an external document
  * deletion cannot hide work.
  */
-function WorkspaceSection({
-  ws,
-  depth,
-  onCreateChild,
-}: {
-  ws: IrisWorkspace;
-  depth: number;
-  onCreateChild: (parentPath: string) => void;
-}): JSX.Element {
+function WorkspaceSection({ ws }: { ws: IrisWorkspace }): JSX.Element {
   const { t } = useTranslation();
   const { view, scope } = useProject();
   const prefs = useLeftPanePrefs(scope?.root ?? null);
   const projections = useSessionProjections();
-  const isRoot = depth === 0;
-  const workspacePath = isRoot ? ROOT_WS_PATH : ws.path;
-  const sectionsOpen = prefs.workspaces[workspacePath] ?? isRoot;
+  const isDefault = ws.isDefault;
+  const workspacePath = ws.path;
+  const sectionsOpen = prefs.workspaces[workspacePath] ?? isDefault;
   const toggleSections = (): void => {
-    if (scope) leftPanePrefs.setWorkspaceOpen(scope.root, workspacePath, isRoot, !sectionsOpen);
+    if (scope) leftPanePrefs.setWorkspaceOpen(scope.root, workspacePath, isDefault, !sectionsOpen);
   };
-  const byType = (t: DocType): IrisDoc[] => ws.docs.filter((d) => d.type === t);
+  const byType = (type: DocType): IrisDoc[] => ws.docs.filter((d) => d.type === type);
 
-  const isThisHubView = isRoot
+  const isThisHubView = isDefault
     ? view.kind === 'root'
     : view.kind === 'workspace' && view.path === ws.path;
   const hubKey = workspaceAnchorKey(workspacePath);
@@ -559,17 +845,15 @@ function WorkspaceSection({
   const effectiveSelectedKey = selectedItemId ?? hubSessions.at(-1)?.key ?? null;
   const hubSessionStaged = isThisHubView && hubSessions.some((session) => session.key === effectiveSelectedKey);
   const headerSelected = isThisHubView && !hubSessionStaged;
-  const hubLabel = isRoot ? t('layout.projectRoot') : ws.name;
+  const hubLabel = isDefault ? t('layout.projectRoot') : ws.name;
 
   return (
     <div>
       <WorkspaceContextMenu
         workspacePath={workspacePath}
         label={hubLabel}
-        isRoot={isRoot}
         sectionsOpen={sectionsOpen}
         onToggleSections={toggleSections}
-        onCreateChild={onCreateChild}
       >
         <div
           className={cn(
@@ -593,11 +877,11 @@ function WorkspaceSection({
           </button>
           <button
             type="button"
-            aria-label={isRoot ? t('layout.rootHubHint') : t('layout.workspaceHubHint')}
+            aria-label={isDefault ? t('layout.rootHubHint') : t('layout.workspaceHubHint')}
             onClick={() => selectHub(workspacePath)}
             className="flex min-w-0 flex-1 items-center gap-2 py-1.5 text-[13px] font-semibold"
           >
-            {isRoot && <FolderRoot className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
+            {isDefault && <FolderRoot className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
             <span className="truncate">{ws.name}</span>
           </button>
           <NewWorkspaceSessionButton workspacePath={workspacePath} label={hubLabel} />
@@ -606,38 +890,32 @@ function WorkspaceSection({
       {sectionsOpen && (
         <div className="space-y-2 pt-1">
           <WorkspaceSessionList workspacePath={workspacePath} />
-          {TYPE_ORDER.map((t) => (
-            <TypeSection
-              key={t}
-              type={t}
-              docs={byType(t)}
-              workspacePath={ws.path}
-            />
+          {TYPE_ORDER.map((type) => (
+            <TypeSection key={type} type={type} docs={byType(type)} workspacePath={ws.path} />
           ))}
           <ExternalSection external={ws.external} />
-        </div>
-      )}
-      {ws.children.length > 0 && (
-        <div className="space-y-2 pt-2">
-          {ws.children.map((c) => (
-            <WorkspaceSection key={c.path} ws={c} depth={depth + 1} onCreateChild={onCreateChild} />
-          ))}
         </div>
       )}
     </div>
   );
 }
 
-export function LensTree({ root }: { root: IrisWorkspace }): JSX.Element {
-  const [childParent, setChildParent] = useState<string | null>(null);
+export function LensTree({ workspaces }: { workspaces: readonly IrisWorkspace[] }): JSX.Element {
+  const [creatingWorkspace, setCreatingWorkspace] = useState(false);
+  const [renaming, setRenaming] = useState<SectionTarget | null>(null);
+  const [actions] = useState<LensActions>(() => ({
+    createWorkspace: () => setCreatingWorkspace(true),
+    renameSection: (target) => setRenaming(target),
+  }));
   return (
-    <div className="px-1 py-1">
-      <WorkspaceSection ws={root} depth={0} onCreateChild={setChildParent} />
-      <CreateWorkspaceDialog
-        open={childParent !== null}
-        onClose={() => setChildParent(null)}
-        defaultParent={childParent ?? undefined}
-      />
-    </div>
+    <LensActionsContext.Provider value={actions}>
+      <div className="space-y-2 px-1 py-1">
+        {workspaces.map((ws) => (
+          <WorkspaceSection key={ws.path} ws={ws} />
+        ))}
+        <CreateWorkspaceDialog open={creatingWorkspace} onClose={() => setCreatingWorkspace(false)} />
+        <RenameSectionDialog target={renaming} onClose={() => setRenaming(null)} />
+      </div>
+    </LensActionsContext.Provider>
   );
 }

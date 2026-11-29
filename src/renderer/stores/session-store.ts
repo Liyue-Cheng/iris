@@ -20,6 +20,7 @@ import { CHANNELS } from '@shared/protocol';
 import { projectScopeState, sameProjectScope } from './project-scope-state';
 import { healthStore } from './health-store';
 import { createProjectRequestTracker } from '@renderer/lib/project-request';
+import { DEFAULT_WORKSPACE_PATH } from '@shared/layout';
 
 export interface SessionStoreState {
   scope: ProjectScope | null;
@@ -183,16 +184,16 @@ export const sessionStore = {
 /**
  * Stable grouping key for a session's anchor. Doc sessions key by their doc
  * path; hub sessions (docPath null), including a session orphaned by document
- * deletion, key by `ws:<workspacePath>` (root = `.iris`). The `ws:` prefix can
+ * deletion, key by `ws:<workspacePath>` (default workspace = `.iris/default`). The `ws:` prefix can
  * never collide with a `.md` doc path, so the two namespaces stay disjoint.
  * This is the load-bearing decoupling: a hub session groups by workspace
  * WITHOUT carrying a FOCUS_DOC.
  */
 export function sessionAnchorKey(s: Pick<TerminalSessionInfo, 'docPath' | 'workspacePath'>): string {
-  return s.docPath != null ? s.docPath : `ws:${s.workspacePath ?? '.iris'}`;
+  return s.docPath != null ? s.docPath : `ws:${s.workspacePath ?? DEFAULT_WORKSPACE_PATH}`;
 }
 
-/** Anchor key for a workspace hub (project root = '.iris'). */
+/** Anchor key for a workspace hub (default workspace = DEFAULT_WORKSPACE_PATH). */
 export function workspaceAnchorKey(workspacePath: string): string {
   return `ws:${workspacePath}`;
 }
@@ -279,7 +280,7 @@ export function terminalLayoutScope(
   session: Pick<TerminalSessionInfo, 'docPath' | 'workspacePath'>,
 ): TerminalLayoutScope {
   if (session.docPath !== null) return { kind: 'doc-right-pane' };
-  if (session.workspacePath && session.workspacePath !== '.iris') {
+  if (session.workspacePath && session.workspacePath !== DEFAULT_WORKSPACE_PATH) {
     return { kind: 'workspace-hub', workspacePath: session.workspacePath };
   }
   return { kind: 'root-hub' };

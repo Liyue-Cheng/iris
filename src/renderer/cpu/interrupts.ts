@@ -31,6 +31,7 @@ import { projectSettingsStore } from '@renderer/stores/project-settings-store';
 import type { ServiceHealthChangedEvent } from '@shared/app-error';
 import { healthStore } from '@renderer/stores/health-store';
 import { refreshPromptProjectionHealth } from '@renderer/lib/project-actions';
+import { PROJECT_SETTINGS_PATH } from '@shared/layout';
 
 export function wireInterrupts(): void {
   window.api.on<ServiceHealthChangedEvent>(EVENTS.SERVICE_HEALTH_CHANGED, (event) => {
@@ -118,7 +119,7 @@ export function wireInterrupts(): void {
       const data = event.data as FsIrisChangedEvent;
       // Tree projection: rescans are cheap and idempotent — no dedup needed.
       void projectStore.refreshFromFs(data);
-      if (data.changes.some((change) => change.path === '.iris/settings.json')) {
+      if (data.changes.some((change) => change.path === PROJECT_SETTINGS_PATH)) {
         void projectSettingsStore.refresh();
       }
       // Editor projection: dedup + conflict policy live inside the store

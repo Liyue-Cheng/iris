@@ -38,13 +38,14 @@ function openProjectState(): ProjectScope {
     projectRoot: scope.root,
     projectName: 'project-agent',
     hasIris: true,
-    root: {
-      path: '.iris',
+    layoutError: null,
+    workspaces: [{
+      path: '.iris/default',
       name: 'project-agent',
+      isDefault: true,
       docs: [],
-      external: { workspacePath: '.iris', manifestPath: '.iris/external.txt', exists: false, entries: [], diagnostics: [] },
-      children: [],
-    },
+      external: { workspacePath: '.iris/default', manifestPath: '.iris/default/external.txt', exists: false, entries: [], diagnostics: [] },
+    }],
     scannedAt: 1,
   };
   projectStore.handleOpened({ scope, scan, sessions: [] });
@@ -55,7 +56,7 @@ function agentSession(scope: ProjectScope, id: string): IrisAgentSessionInfo {
   return {
     id,
     kind: 'iris-agent',
-    anchor: { kind: 'workspace', path: '.iris' },
+    anchor: { kind: 'workspace', path: '.iris/default' },
     model: null,
     projectRoot: scope.root,
     projectGeneration: scope.generation,
@@ -95,11 +96,11 @@ describe('openIrisAgent anchor navigation', () => {
     );
 
     await expect(
-      openIrisAgent({ kind: 'workspace', path: '.iris' }),
+      openIrisAgent({ kind: 'workspace', path: '.iris/default' }),
     ).resolves.toEqual(session);
 
     expect(projectStore.get().view).toEqual({ kind: 'root' });
-    expect(sessionViewStore.selected(scope, workspaceAnchorKey('.iris')))
+    expect(sessionViewStore.selected(scope, workspaceAnchorKey('.iris/default')))
       .toBe(irisAgentSessionKey('agent-1'));
     expect(irisAgentStore.get().sessions).toEqual([session]);
   });
@@ -109,7 +110,7 @@ describe('openIrisAgent anchor navigation', () => {
     vi.spyOn(projectStore, 'selectRoot').mockResolvedValue(false);
 
     await expect(
-      openIrisAgent({ kind: 'workspace', path: '.iris' }),
+      openIrisAgent({ kind: 'workspace', path: '.iris/default' }),
     ).resolves.toBeNull();
 
     expect(projectStore.get().view).toEqual({ kind: 'root' });

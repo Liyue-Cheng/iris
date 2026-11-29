@@ -42,6 +42,7 @@ import { cn } from '@renderer/lib/utils';
 import { projectStore, useProject, type MiddleView } from '@renderer/stores/project-store';
 import { usePaneStyle } from '@renderer/stores/settings-store';
 import type { PaneStyle } from '@shared/types';
+import {  } from '@shared/layout';
 
 function PaneViewport({
   children,
@@ -174,7 +175,7 @@ function DocumentCollectionShell({ paneStyle }: { paneStyle: PaneStyle }): JSX.E
     const view = projectStore.get().view;
     if (view.kind !== 'collection') return;
     const entryType = view.returnEntry.type;
-    const entryWorkspace = view.returnEntry.workspacePath ?? '.iris';
+    const entryWorkspace = view.returnEntry.workspacePath;
     void projectStore.leaveCollection().then((left) => {
       if (!left) return;
       requestAnimationFrame(() => {

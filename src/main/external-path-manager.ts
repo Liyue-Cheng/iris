@@ -18,6 +18,7 @@ import type {
   WorkspaceExternalPaths,
 } from '@shared/types';
 import { writeFileAtomic } from './atomic-write';
+import { isValidWorkspacePath } from '@shared/layout';
 
 export const EXTERNAL_PATHS_FILE = 'external.txt';
 /** Items shown per expanded directory level; the rest is reported as a count. */
@@ -359,7 +360,7 @@ function invalidEntry(
 
 async function requireWorkspace(projectRoot: string, workspacePath: string): Promise<string> {
   const portablePath = workspacePath.replace(/\\/g, '/');
-  if (portablePath !== '.iris' && !portablePath.startsWith('.iris/')) {
+  if (!isValidWorkspacePath(portablePath)) {
     throw new ExternalPathError('InvalidPayload', `Not an Iris workspace path: ${workspacePath}`);
   }
   const absolute = resolveInside(projectRoot, portablePath);

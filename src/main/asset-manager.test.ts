@@ -5,7 +5,7 @@ import { AssetManager } from './asset-manager';
 import { ProjectManager } from './project-manager';
 import { createTempDataDir, removeTempDataDir } from './persistence';
 
-const docPath = '.iris/issue/测试 文档.md';
+const docPath = '.iris/default/issue/测试 文档.md';
 const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]);
 
 let dir: string;
@@ -13,7 +13,7 @@ let assets: AssetManager;
 
 beforeEach(async () => {
   dir = await createTempDataDir('iris-assets-');
-  await fs.mkdir(join(dir, '.iris', 'issue'), { recursive: true });
+  await fs.mkdir(join(dir, '.iris', 'default', 'issue'), { recursive: true });
   await fs.writeFile(join(dir, docPath), '---\ntitle: assets\n---\n', 'utf8');
   assets = new AssetManager();
 });
@@ -52,9 +52,9 @@ describe('AssetManager', () => {
     const outside = await createTempDataDir('iris-assets-outside-');
     try {
       await fs.writeFile(join(outside, 'outside.md'), 'outside');
-      await fs.symlink(outside, join(dir, '.iris', 'issue', 'escape'), process.platform === 'win32' ? 'junction' : 'dir');
+      await fs.symlink(outside, join(dir, '.iris', 'default', 'issue', 'escape'), process.platform === 'win32' ? 'junction' : 'dir');
       await expect(assets.import(dir, {
-        docPath: '.iris/issue/escape/outside.md', name: 'image.png', mimeType: 'image/png', bytes: png,
+        docPath: '.iris/default/issue/escape/outside.md', name: 'image.png', mimeType: 'image/png', bytes: png,
       })).rejects.toMatchObject({ code: 'InvalidPayload' });
     } finally {
       await removeTempDataDir(outside);
@@ -115,8 +115,8 @@ describe('AssetManager', () => {
   });
 
   it('counts src/href references from an HTML document', async () => {
-    const htmlPath = '.iris/report/页面.html';
-    await fs.mkdir(join(dir, '.iris', 'report'), { recursive: true });
+    const htmlPath = '.iris/default/report/页面.html';
+    await fs.mkdir(join(dir, '.iris', 'default', 'report'), { recursive: true });
     await fs.writeFile(join(dir, htmlPath), '<html><head></head><body></body></html>', 'utf8');
     const imported = await assets.import(dir, {
       docPath: htmlPath,
@@ -124,7 +124,7 @@ describe('AssetManager', () => {
       mimeType: 'image/png',
       bytes: png,
     });
-    expect(imported.path).toBe('.iris/report/页面.assets/chart.png');
+    expect(imported.path).toBe('.iris/default/report/页面.assets/chart.png');
     await fs.writeFile(
       join(dir, htmlPath),
       `<html><head></head><body><img src="${imported.markdownUrl}"><a href="${imported.markdownUrl}">x</a><!-- <img src="${imported.markdownUrl}"> --></body></html>`,
@@ -149,7 +149,7 @@ describe('AssetManager', () => {
 
     expect(first).toMatchObject({ name: 'release.zip', kind: 'file', exists: true });
     expect(second).toMatchObject({ name: 'html-output', kind: 'directory', exists: true });
-    const linksPath = join(dir, '.iris', 'issue', '测试 文档.assets', 'links.txt');
+    const linksPath = join(dir, '.iris', 'default', 'issue', '测试 文档.assets', 'links.txt');
     expect(await fs.readFile(linksPath, 'utf8')).toBe('release.zip\nhtml-output\n');
 
     const inventory = await assets.list(dir, docPath);

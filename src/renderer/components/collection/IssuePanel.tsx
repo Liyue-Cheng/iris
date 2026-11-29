@@ -23,7 +23,7 @@ import {
 import type { IrisWorkspace } from '@shared/types';
 import { ISSUE_STATUSES } from '@shared/document-status';
 import { cn } from '@renderer/lib/utils';
-import { collectDocs, docDate, type CollectedDoc } from '@renderer/lib/collect-docs';
+import { collectDocs, docDate, type CollectedDoc, workspaceLabel } from '@renderer/lib/collect-docs';
 import {
   docDisplayTitle,
   isActiveIssue,
@@ -353,18 +353,18 @@ function buildGroups(rows: CollectedDoc[], groupBy: GroupBy): Group[] {
 }
 
 export function IssuePanel({
-  root,
+  workspaces,
   workspacePath,
   selectedPath,
 }: {
-  root: IrisWorkspace;
-  workspacePath: string | null;
+  workspaces: readonly IrisWorkspace[];
+  workspacePath: string;
   selectedPath: string | null;
 }): JSX.Element {
   const { t } = useTranslation();
   const { scope } = useProject();
   const detailPath = selectedPath;
-  const memoryKey = `${scope?.root ?? ''}\u0000${workspacePath ?? ''}`;
+  const memoryKey = `${scope?.root ?? ''}\u0000${workspacePath}`;
   const memory = issuePanelMemory.get(memoryKey);
   const [filter, setFilter] = useState<Filter>(memory?.filter ?? 'active');
   const [query, setQuery] = useState(memory?.query ?? '');
@@ -427,7 +427,7 @@ export function IssuePanel({
   }, [memoryKey]);
 
   const q = query.trim().toLowerCase();
-  const all = collectDocs(root, 'issue', workspacePath).filter((item) => {
+  const all = collectDocs(workspaces, 'issue', workspacePath).filter((item) => {
     if (q) {
       const hay = `${docDisplayTitle(item.doc)} ${item.doc.name}`.toLowerCase();
       if (!hay.includes(q)) return false;
@@ -507,7 +507,7 @@ export function IssuePanel({
     } else if (e.key === 'c') {
       e.preventDefault();
       openCreateDialog({
-        workspacePath: workspacePath ?? '.iris',
+        workspacePath: workspacePath,
         type: 'issue',
         destination: 'collection',
       });
@@ -515,14 +515,7 @@ export function IssuePanel({
   };
 
   const scopeControl = workspacePath ? (
-    <button
-      type="button"
-      aria-label={t('collection.clearWorkspaceFilter')}
-      className="min-w-0 max-w-28 truncate rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent"
-      onClick={() => void projectStore.openCollection('issue', null)}
-    >
-      {workspacePath} ×
-    </button>
+    <span className="min-w-0 max-w-28 truncate rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">{workspaceLabel(workspaces, workspacePath)}</span>
   ) : null;
 
   const filterControl = (
@@ -581,7 +574,7 @@ export function IssuePanel({
           className="h-7 shrink-0"
           onClick={() =>
             openCreateDialog({
-              workspacePath: workspacePath ?? '.iris',
+              workspacePath: workspacePath,
               type: 'issue',
               destination: 'collection',
             })

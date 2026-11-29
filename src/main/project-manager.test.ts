@@ -6,11 +6,11 @@ import { createTempDataDir, removeTempDataDir } from './persistence';
 
 let dir: string;
 let manager: ProjectManager;
-const relativePath = '.iris/issue/test.md';
+const relativePath = '.iris/default/issue/test.md';
 
 beforeEach(async () => {
   dir = await createTempDataDir('iris-doc-write-');
-  await fs.mkdir(join(dir, '.iris', 'issue'), { recursive: true });
+  await fs.mkdir(join(dir, '.iris', 'default', 'issue'), { recursive: true });
   await fs.writeFile(join(dir, relativePath), 'old\n', 'utf8');
   manager = new ProjectManager();
   await manager.open(dir);
@@ -68,7 +68,7 @@ describe('ProjectManager document compare-and-swap', () => {
 
 describe('ProjectManager document aggregate deletion', () => {
   it('deletes the document and companion assets as one staged aggregate', async () => {
-    const companion = join(dir, '.iris', 'issue', 'test.assets');
+    const companion = join(dir, '.iris', 'default', 'issue', 'test.assets');
     await fs.mkdir(companion);
     await fs.writeFile(join(companion, 'orphan--123456789abc.txt'), 'asset', 'utf8');
 
@@ -80,7 +80,7 @@ describe('ProjectManager document aggregate deletion', () => {
   });
 
   it('restores both names when the trash operation fails', async () => {
-    const companion = join(dir, '.iris', 'issue', 'test.assets');
+    const companion = join(dir, '.iris', 'default', 'issue', 'test.assets');
     await fs.mkdir(companion);
     await fs.writeFile(join(companion, 'orphan--123456789abc.txt'), 'asset', 'utf8');
 
@@ -97,14 +97,14 @@ describe('ProjectManager document aggregate deletion', () => {
 
 describe('ProjectManager HTML documents', () => {
   it('creates HTML pages only in report/ and avoids companion-dir collisions', async () => {
-    const md = await manager.createDoc({ workspacePath: '.iris', type: 'report', title: '评审' });
+    const md = await manager.createDoc({ workspacePath: '.iris/default', type: 'report', title: '评审' });
     const page = await manager.createDoc({
-      workspacePath: '.iris',
+      workspacePath: '.iris/default',
       type: 'report',
       title: '评审',
       format: 'html',
     });
-    expect(md.path).toMatch(/^\.iris\/report\/\d{4}-\d{2}-\d{2}-评审\.md$/);
+    expect(md.path).toMatch(/^\.iris\/default\/report\/\d{4}-\d{2}-\d{2}-评审\.md$/);
     // Same stem as the .md would share `<name>.assets/`, so the page gets -2.
     expect(page.path).toBe(md.path.replace(/\.md$/, '-2.html'));
 
@@ -114,19 +114,19 @@ describe('ProjectManager HTML documents', () => {
     expect(content.frontmatterBroken).toBe(false);
 
     await expect(
-      manager.createDoc({ workspacePath: '.iris', type: 'issue', title: 'x', format: 'html' }),
+      manager.createDoc({ workspacePath: '.iris/default', type: 'issue', title: 'x', format: 'html' }),
     ).rejects.toMatchObject({ code: 'InvalidPayload' } satisfies Partial<ProjectError>);
   });
 
   it('scans and deletes HTML documents like Markdown ones', async () => {
-    const page = '.iris/issue/page.html';
+    const page = '.iris/default/issue/page.html';
     await fs.writeFile(
       join(dir, page),
       '<html><head><title>Page</title><meta name="iris:status" content="Todo"></head><body>- [ ] not a task</body></html>',
       'utf8',
     );
-    const { root } = await manager.scan();
-    expect(root!.docs.find((doc) => doc.path === page)).toMatchObject({
+    const { workspaces } = await manager.scan();
+    expect(workspaces[0]!.docs.find((doc) => doc.path === page)).toMatchObject({
       title: 'Page',
       status: 'Todo',
       todos: [],

@@ -13,19 +13,20 @@ function scan(hasIris: boolean): IrisScanResult {
     projectRoot: scope.root,
     projectName: 'project-a',
     hasIris,
-    root: hasIris ? {
-      path: '.iris',
+    layoutError: null,
+    workspaces: hasIris ? [{
+      path: '.iris/default',
       name: 'project-a',
+      isDefault: true,
       docs: [],
       external: {
-        workspacePath: '.iris',
-        manifestPath: '.iris/external.txt',
+        workspacePath: '.iris/default',
+        manifestPath: '.iris/default/external.txt',
         exists: false,
         entries: [],
         diagnostics: [],
       },
-      children: [],
-    } : null,
+    }] : [],
     scannedAt: 1,
   };
 }
@@ -63,7 +64,7 @@ describe('folder entry view', () => {
     const result = { scope, scan: scan(true), sessions: [] };
     projectStore.handleOpened(result);
     const content: DocContent = {
-      path: '.iris/issue/a.md',
+      path: '.iris/default/issue/a.md',
       raw: '# a\n',
       body: '# a\n',
       frontmatter: null,
@@ -95,12 +96,13 @@ describe('folder entry view', () => {
 
   it('reveals the selected document in collapsed left-pane sections', async () => {
     const projectScan = scan(true);
-    const docPath = '.iris/issue/a.md';
-    projectScan.root!.docs.push({
+    const docPath = '.iris/default/issue/auth/login/a.md';
+    projectScan.workspaces[0]!.docs.push({
       path: docPath,
       name: 'a.md',
       type: 'issue',
-      workspacePath: '.iris',
+      workspacePath: '.iris/default',
+      sectionPath: 'auth/login',
       title: null,
       status: 'Todo',
       frontmatter: null,
@@ -109,8 +111,10 @@ describe('folder entry view', () => {
       mtimeMs: 1,
     });
     projectStore.handleOpened({ scope, scan: projectScan, sessions: [] });
-    leftPanePrefs.setWorkspaceOpen(scope.root, '.iris', true, false);
-    leftPanePrefs.setTypeOpen(scope.root, '.iris', 'issue', false);
+    leftPanePrefs.setWorkspaceOpen(scope.root, '.iris/default', true, false);
+    leftPanePrefs.setTypeOpen(scope.root, '.iris/default', 'issue', false);
+    leftPanePrefs.setSectionOpen(scope.root, '.iris/default', 'issue', 'auth', false);
+    leftPanePrefs.setSectionOpen(scope.root, '.iris/default', 'issue', 'auth/login', false);
     invoke.mockResolvedValue({
       path: docPath,
       raw: '# a\n',
@@ -121,7 +125,9 @@ describe('folder entry view', () => {
 
     await expect(projectStore.selectDoc(docPath)).resolves.toBe(true);
 
-    expect(leftPanePrefs.workspaceOpen(scope.root, '.iris', true)).toBe(true);
-    expect(leftPanePrefs.typeOpen(scope.root, '.iris', 'issue')).toBe(true);
+    expect(leftPanePrefs.workspaceOpen(scope.root, '.iris/default', true)).toBe(true);
+    expect(leftPanePrefs.typeOpen(scope.root, '.iris/default', 'issue')).toBe(true);
+    expect(leftPanePrefs.sectionOpen(scope.root, '.iris/default', 'issue', 'auth')).toBe(true);
+    expect(leftPanePrefs.sectionOpen(scope.root, '.iris/default', 'issue', 'auth/login')).toBe(true);
   });
 });

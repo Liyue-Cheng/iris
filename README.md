@@ -85,15 +85,18 @@ my-project/
 |-- AGENTS.md
 |-- .iris/
 |   |-- settings.json
-|   |-- external.txt
-|   |-- status/
-|   |   `-- architecture.md
-|   |-- issue/
-|   |   |-- 2026-08-08-fix-auth.md
-|   |   `-- 2026-08-08-fix-auth.assets/
-|   |-- report/
-|   |   `-- 2026-08-08-auth-review.md
-|   |-- misc/
+|   |-- default/
+|   |   |-- external.txt
+|   |   |-- status/
+|   |   |   `-- architecture.md
+|   |   |-- issue/
+|   |   |   |-- 2026-08-08-fix-auth.md
+|   |   |   |-- 2026-08-08-fix-auth.assets/
+|   |   |   `-- packaging/
+|   |   |       `-- 2026-08-09-sign-builds.md
+|   |   |-- report/
+|   |   |   `-- 2026-08-08-auth-review.md
+|   |   `-- misc/
 |   `-- spike-new-parser/
 |       |-- status/
 |       |-- issue/
@@ -101,7 +104,7 @@ my-project/
 `-- src/
 ```
 
-`.iris/` 内任何位置出现以下四种目录名时，都具有内置语义：
+路径只有一种形状：`.iris/<workspace>/<type>/<section...>/<doc>`。四种类型目录只出现在工作区根下，具有内置语义：
 
 | 目录 | 时间方向 | 用途 |
 | --- | --- | --- |
@@ -110,7 +113,7 @@ my-project/
 | `report/` | 有日期的过去 | 审查、分析、总结和其他阶段性产物 |
 | `misc/` | 工作流之外 | 没有新鲜度约束的人类草稿空间 |
 
-距离文档最近的 typed folder 决定文档类型。任何直接包含 typed folder 的目录都会被推断为 workspace，不需要 workspace manifest 或数据库。工作区不会因位于 `report/` 下而自动归档；文档是否活跃由自身状态决定。项目根 `.iris/settings.json` 保存项目提示词与工具栏配置，工作区的 `external.txt` 是可选的外部关联索引。
+`.iris/default/` 是默认工作区，`.iris/` 下其他包含 typed folder 的直接子目录是与它并列的工作区；工作区不嵌套，不需要 manifest 或数据库。类型目录下的子目录是栏目（可嵌套、名字随意），只按主题分组，不改变文档类型或工作区。项目根 `.iris/settings.json` 保存项目提示词、工具栏配置和 `layoutVersion: 2`，工作区的 `external.txt` 是可选的外部关联索引。旧布局（typed folder 直接位于 `.iris/` 下）需要先按 [手工迁移指南](./docs/手工迁移指南.md) 迁移。
 
 Frontmatter key 是按字面解析的接口，值则保持灵活：
 
@@ -140,7 +143,7 @@ Electron 应用是协议的参考实现和操作控制面，提供：
 
 - 递归扫描 `.iris/` 并实时投影文件系统变化
 - 文档 Lens 与项目文件树切换，以及工作区外部文件关联
-- 项目初始化和推断式子工作区
+- 项目初始化、并列工作区和类型内栏目（新建、拖动移动、重命名）
 - 针对不同文档类型的集合视图
 - WYSIWYG Markdown 编辑器和源码模式
 - 受管文档资产
@@ -162,7 +165,7 @@ Iris 默认运行你已经安装并完成认证的 Agent 命令。默认配置�
 文档会话会收到：
 
 ```text
-FOCUS_DOC=.iris/issue/2026-08-08-fix-auth.md
+FOCUS_DOC=.iris/default/issue/2026-08-08-fix-auth.md
 ```
 
 Workspace hub 会话会收到 `IRIS_WORKSPACE_PATH`，并且有意不设置焦点文档。
@@ -372,7 +375,7 @@ src/shared/     跨进程模型、IPC channel 名称、Markdown 工具、
 
 `0.1.0` 是首个正式版本的源码版本号，延续 beta 系列的 `.iris/` 文档、外部 Agent CLI、终端与本地 Git 工作流。`0.x` 阶段仍会继续调整协议和交互，不代表已冻结为 1.0 稳定接口。
 
-内置 Iris Agent 继续保持实验性、默认关闭。源码版本号不等于发布验收已经通过；本次检查结果与剩余验收项见[发布前检查](./.iris/issue/2026-09-28-发布前检查.md)。
+内置 Iris Agent 继续保持实验性、默认关闭。源码版本号不等于发布验收已经通过；本次检查结果与剩余验收项见[发布前检查](./.iris/default/issue/2026-09-28-发布前检查.md)。
 
 欢迎通过 [GitHub Issues](https://github.com/Liyue-Cheng/iris/issues) 提交 bug 和聚焦的设计讨论。
 

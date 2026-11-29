@@ -8,6 +8,7 @@
  */
 import { useSyncExternalStore } from 'react';
 import type { DocType, IrisWorkspace, RawTreeNode } from '@shared/types';
+import { DEFAULT_WORKSPACE_PATH, sectionAncestors } from '@shared/layout';
 
 export type LeftPaneMode = 'documents' | 'files' | 'git';
 
@@ -15,6 +16,8 @@ export interface LeftPaneProjectPrefs {
   mode?: LeftPaneMode;
   workspaces: Readonly<Record<string, boolean>>;
   types: Readonly<Record<string, boolean>>;
+  /** Collapsed sections, keyed by leftPaneSectionKey(). Closed-only. */
+  sections: Readonly<Record<string, boolean>>;
   directories: Readonly<Record<string, boolean>>;
   /** Expanded External directories, keyed by externalDirKey(). Open-only. */
   external: Readonly<Record<string, boolean>>;
@@ -24,6 +27,7 @@ interface StoredProjectPrefs {
   mode?: LeftPaneMode;
   workspaces?: Record<string, boolean>;
   types?: Record<string, boolean>;
+  sections?: Record<string, boolean>;
   directories?: Record<string, boolean>;
   external?: Record<string, boolean>;
 }
@@ -38,6 +42,7 @@ const MAX_DIRECTORY_OVERRIDES = 500;
 const EMPTY_PROJECT_PREFS: LeftPaneProjectPrefs = Object.freeze({
   workspaces: Object.freeze({}),
   types: Object.freeze({}),
+  sections: Object.freeze({}),
   directories: Object.freeze({}),
   external: Object.freeze({}),
 });
@@ -75,6 +80,7 @@ function load(storage: StorageLike | undefined): Record<string, StoredProjectPre
           ...(isMode(candidate.mode) ? { mode: candidate.mode } : {}),
           workspaces: booleanRecord(candidate.workspaces),
           types: booleanRecord(candidate.types),
+          sections: booleanRecord(candidate.sections),
           directories: booleanRecord(candidate.directories),
           external: booleanRecord(candidate.external),
         } satisfies StoredProjectPrefs]];
@@ -89,6 +95,11 @@ export function leftPaneTypeKey(workspacePath: string, type: DocType): string {
   return `${workspacePath}\u0000${type}`;
 }
 
+/** workspace + type + full section path (so nested sections stay distinct). */
+export function leftPaneSectionKey(workspacePath: string, type: DocType, sectionPath: string): string {
+  return `${workspacePath}\u0000${type}\u0000${sectionPath}`;
+}
+
 /** Project is implied by the per-project record; workspace + external.txt
  *  line text + portable child path ('' for the entry itself). */
 export function externalDirKey(workspacePath: string, storedPath: string, childPath: string): string {
@@ -99,6 +110,7 @@ function hasStoredValues(prefs: StoredProjectPrefs): boolean {
   return prefs.mode !== undefined ||
     Object.keys(prefs.workspaces ?? {}).length > 0 ||
     Object.keys(prefs.types ?? {}).length > 0 ||
+    Object.keys(prefs.sections ?? {}).length > 0 ||
     Object.keys(prefs.directories ?? {}).length > 0 ||
     Object.keys(prefs.external ?? {}).length > 0;
 }
@@ -145,6 +157,48 @@ export class LeftPanePrefsStore {
 
   typeOpen(projectRoot: string, workspacePath: string, type: DocType): boolean {
     return this.getProject(projectRoot).types[leftPaneTypeKey(workspacePath, type)] ?? true;
+  }
+
+  sectionOpen(projectRoot: string, workspacePath: string, type: DocType, sectionPath: string): boolean {
+    return this.getProject(projectRoot).sections[leftPaneSectionKey(workspacePath, type, sectionPath)] ?? true;
+  }
+
+  setSectionOpen(
+    projectRoot: string,
+    workspacePath: string,
+    type: DocType,
+    sectionPath: string,
+    open: boolean,
+  ): void {
+    const current = this.projects[projectRoot] ?? {};
+    const sections = { ...(current.sections ?? {}) };
+    const key = leftPaneSectionKey(workspacePath, type, sectionPath);
+    if (open) delete sections[key];
+    else sections[key] = false;
+    this.replace(projectRoot, { ...current, sections });
+  }
+
+  /** Carry collapse state across a section rename (the subtree's keys move). */
+  renameSection(
+    projectRoot: string,
+    workspacePath: string,
+    type: DocType,
+    fromSection: string,
+    toSection: string,
+  ): void {
+    const current = this.projects[projectRoot];
+    if (!current?.sections) return;
+    const prefix = leftPaneSectionKey(workspacePath, type, fromSection);
+    const replacement = leftPaneSectionKey(workspacePath, type, toSection);
+    const sections: Record<string, boolean> = {};
+    for (const [key, value] of Object.entries(current.sections)) {
+      if (key === prefix || key.startsWith(`${prefix}/`)) {
+        sections[replacement + key.slice(prefix.length)] = value;
+      } else {
+        sections[key] = value;
+      }
+    }
+    this.replace(projectRoot, { ...current, sections });
   }
 
   directoryOpen(projectRoot: string, path: string, isRoot: boolean): boolean {
@@ -210,20 +264,30 @@ export class LeftPanePrefsStore {
     this.replace(projectRoot, { ...current, directories });
   }
 
-  revealDocument(projectRoot: string, workspacePath: string, type: DocType): void {
+  revealDocument(
+    projectRoot: string,
+    workspacePath: string,
+    type: DocType,
+    sectionPath = '',
+  ): void {
     const current = this.projects[projectRoot] ?? {};
     const workspaces = { ...(current.workspaces ?? {}) };
     const types = { ...(current.types ?? {}) };
-    if (workspacePath === '.iris') delete workspaces[workspacePath];
+    const sections = { ...(current.sections ?? {}) };
+    if (workspacePath === DEFAULT_WORKSPACE_PATH) delete workspaces[workspacePath];
     else workspaces[workspacePath] = true;
     delete types[leftPaneTypeKey(workspacePath, type)];
-    this.replace(projectRoot, { ...current, workspaces, types });
+    for (const ancestor of sectionAncestors(sectionPath)) {
+      delete sections[leftPaneSectionKey(workspacePath, type, ancestor)];
+    }
+    this.replace(projectRoot, { ...current, workspaces, types, sections });
   }
 
   reconcileLens(
     projectRoot: string,
     workspacePaths: ReadonlySet<string>,
     typeKeys: ReadonlySet<string>,
+    sectionKeys: ReadonlySet<string> = new Set(),
   ): void {
     const current = this.projects[projectRoot];
     if (!current) return;
@@ -231,6 +295,7 @@ export class LeftPanePrefsStore {
       ...current,
       workspaces: pruneRecord(current.workspaces ?? {}, workspacePaths),
       types: pruneRecord(current.types ?? {}, typeKeys),
+      sections: pruneRecord(current.sections ?? {}, sectionKeys),
     });
   }
 
@@ -248,6 +313,7 @@ export class LeftPanePrefsStore {
       ...(prefs.mode ? { mode: prefs.mode } : {}),
       workspaces: prefs.workspaces ?? {},
       types: prefs.types ?? {},
+      sections: prefs.sections ?? {},
       directories: prefs.directories ?? {},
       external: prefs.external ?? {},
     };
@@ -288,16 +354,20 @@ export function useLeftPanePrefs(projectRoot: string | null): LeftPaneProjectPre
 
 const DOC_TYPES: DocType[] = ['status', 'issue', 'report', 'misc'];
 
-export function reconcileLensPrefs(projectRoot: string, root: IrisWorkspace | null): void {
+export function reconcileLensPrefs(projectRoot: string, workspaceList: readonly IrisWorkspace[]): void {
   const workspaces = new Set<string>();
   const types = new Set<string>();
-  const visit = (workspace: IrisWorkspace): void => {
+  const sections = new Set<string>();
+  for (const workspace of workspaceList) {
     workspaces.add(workspace.path);
     DOC_TYPES.forEach((type) => types.add(leftPaneTypeKey(workspace.path, type)));
-    workspace.children.forEach(visit);
-  };
-  if (root) visit(root);
-  leftPanePrefs.reconcileLens(projectRoot, workspaces, types);
+    for (const doc of workspace.docs) {
+      for (const ancestor of sectionAncestors(doc.sectionPath)) {
+        sections.add(leftPaneSectionKey(workspace.path, doc.type, ancestor));
+      }
+    }
+  }
+  leftPanePrefs.reconcileLens(projectRoot, workspaces, types, sections);
 }
 
 export function reconcileDirectoryPrefs(projectRoot: string, root: RawTreeNode | null): void {

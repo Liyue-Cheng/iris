@@ -6,11 +6,6 @@ export interface RawTreeExternalConnection {
   entry: IrisWorkspace['external']['entries'][number];
 }
 
-export function collectExternalWorkspaces(root: IrisWorkspace | null): IrisWorkspace[] {
-  if (!root) return [];
-  return [root, ...root.children.flatMap(collectExternalWorkspaces)];
-}
-
 export function externalTargetKey(path: string, windows = navigator.platform.toLowerCase().includes('win')): string {
   return windows ? path.toLowerCase() : path;
 }

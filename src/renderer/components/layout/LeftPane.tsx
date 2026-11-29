@@ -37,7 +37,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@renderer/components/ui/tooltip';
-import { projectStore, useProject } from '@renderer/stores/project-store';
+import { projectStore, useProject, workspaceOfView } from '@renderer/stores/project-store';
 import { lensPrefs, useLensPrefs } from '@renderer/stores/lens-prefs';
 import {
   openProject,
@@ -196,8 +196,8 @@ export function LeftPane(): JSX.Element {
     }
   }, [phase]);
 
-  const todoCount =
-    phase === 'ready' && scan?.root ? collectTodos(scan.root, null).length : 0;
+  const hasLens = phase === 'ready' && !!scan && !scan.layoutError && scan.workspaces.length > 0;
+  const todoCount = hasLens && scan ? collectTodos(scan.workspaces, workspaceOfView(view)).length : 0;
 
   const gitCount = gitSnapshot
     ? Object.values(gitSnapshot.groups).reduce((total, resources) => total + resources.length, 0)
@@ -308,7 +308,7 @@ export function LeftPane(): JSX.Element {
                 </TooltipTrigger>
                 <TooltipContent>{t('layout.newWorkspaceHuman')}</TooltipContent>
               </Tooltip>
-              {scan.root && (
+              {hasLens && (
                 <>
                   {/* Sort and filter only apply to documents/files; in Git view they stay
                       in place but disabled so the buttons after them don't shift. */}
@@ -373,7 +373,7 @@ export function LeftPane(): JSX.Element {
                   </Tooltip>
                 </>
               )}
-              {scan.root && (
+              {hasLens && (
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Button
@@ -501,6 +501,14 @@ export function LeftPane(): JSX.Element {
             </EmptyState>
           )}
 
+          {phase === 'ready' && scan?.layoutError && (
+            <EmptyState>
+              <p className="font-medium text-destructive">{t('layout.legacyLayoutTitle')}</p>
+              <p className="max-w-56 text-muted-foreground">{scan.layoutError.message}</p>
+              <p className="max-w-56 text-muted-foreground">{t('layout.legacyLayoutHint')}</p>
+            </EmptyState>
+          )}
+
           {phase === 'ready' && scan && !scan.hasIris && (
             <EmptyState>
               <p>{t('layout.noIris')}</p>
@@ -516,8 +524,8 @@ export function LeftPane(): JSX.Element {
           {phase === 'ready' && scan?.hasIris && filesOpen && rawTree && (
             <RawTree key={rawTree.absolutePath} root={rawTree} />
           )}
-          {phase === 'ready' && scan?.hasIris && mode === 'documents' && scan.root && (
-            <LensTree root={scan.root} />
+          {hasLens && mode === 'documents' && scan && (
+            <LensTree workspaces={scan.workspaces} />
           )}
         </div>
       )}

@@ -45,7 +45,7 @@ function session(
   return {
     id,
     docPath: null,
-    workspacePath: '.iris',
+    workspacePath: '.iris/default',
     agentId: 'shell',
     displayName: 'Shell',
     terminalTitle: null,
@@ -64,7 +64,7 @@ beforeEach(() => {
   vi.restoreAllMocks();
   invoke.mockReset();
   invoke.mockImplementation((_channel: string, payload: { path?: string }) =>
-    Promise.resolve(docContent(payload.path ?? '.iris/issue/default.md')),
+    Promise.resolve(docContent(payload.path ?? '.iris/default/issue/default.md')),
   );
   editorStore.closeSession();
   projectScopeState.set(null);
@@ -84,12 +84,13 @@ function docContent(path: string): DocContent {
   };
 }
 
-function scanDoc(path: string, type: IrisDoc['type'], workspacePath = '.iris'): IrisDoc {
+function scanDoc(path: string, type: IrisDoc['type'], workspacePath = '.iris/default'): IrisDoc {
   return {
     path,
     name: path.split('/').pop()!,
     type,
     workspacePath,
+    sectionPath: '',
     title: null,
     status: null,
     frontmatter: null,
@@ -105,21 +106,23 @@ function openProjectState(docs: IrisDoc[] = []): ProjectScope {
     projectRoot: scope.root,
     projectName: 'project-a',
     hasIris: true,
-    root: {
-      path: '.iris',
-      name: 'project-a',
-      docs: docs.filter((doc) => doc.workspacePath === '.iris'),
-      external: { workspacePath: '.iris', manifestPath: '.iris/external.txt', exists: false, entries: [], diagnostics: [] },
-      children: [
-        {
-          path: '.iris/spike',
-          name: 'spike',
-          docs: docs.filter((doc) => doc.workspacePath === '.iris/spike'),
-          external: { workspacePath: '.iris/spike', manifestPath: '.iris/spike/external.txt', exists: false, entries: [], diagnostics: [] },
-          children: [],
-        },
-      ],
-    },
+    layoutError: null,
+    workspaces: [
+      {
+        path: '.iris/default',
+        name: 'project-a',
+        isDefault: true,
+        docs: docs.filter((doc) => doc.workspacePath === '.iris/default'),
+        external: { workspacePath: '.iris/default', manifestPath: '.iris/default/external.txt', exists: false, entries: [], diagnostics: [] },
+      },
+      {
+        path: '.iris/spike',
+        name: 'spike',
+        isDefault: false,
+        docs: docs.filter((doc) => doc.workspacePath === '.iris/spike'),
+        external: { workspacePath: '.iris/spike', manifestPath: '.iris/spike/external.txt', exists: false, entries: [], diagnostics: [] },
+      },
+    ],
     scannedAt: 1,
   };
   projectStore.handleOpened({ scope, scan, sessions: [] });
@@ -140,18 +143,18 @@ function deferredBoolean(): {
 describe('project scope boundary', () => {
   it('gives project.open a write lock and project mutations a read lock', () => {
     const switchResources = projectISA['project.open']!.meta.resourceIdentifier({ root: 'B' });
-    const saveResources = docISA['doc.save']!.meta.resourceIdentifier({ path: '.iris/issue/a.md' });
+    const saveResources = docISA['doc.save']!.meta.resourceIdentifier({ path: '.iris/default/issue/a.md' });
 
     expect(switchResources).toContainEqual({ id: PROJECT_SCOPE_RESOURCE, mode: 'write' });
     expect(saveResources).toContainEqual({ id: PROJECT_SCOPE_RESOURCE, mode: 'read' });
     expect(
       appISA['shell.reveal-project-item']!.meta.resourceIdentifier({
-        path: '.iris/issue/a.md',
+        path: '.iris/default/issue/a.md',
       }),
     ).toContainEqual({ id: PROJECT_SCOPE_RESOURCE, mode: 'read' });
     expect(
       appISA['shell.open-project-item']!.meta.resourceIdentifier({
-        path: '.iris/issue/a.md',
+        path: '.iris/default/issue/a.md',
       }),
     ).toContainEqual({ id: PROJECT_SCOPE_RESOURCE, mode: 'read' });
     expect(projectISA['window.open-project']).toBeDefined();
@@ -184,8 +187,8 @@ describe('project scope boundary', () => {
 describe('session selection by anchor', () => {
   it('restores the selected terminal when returning to a document', () => {
     const scope = { root: 'E:\\project-a', generation: 2 };
-    const docA = '.iris/issue/a.md';
-    const docB = '.iris/issue/b.md';
+    const docA = '.iris/default/issue/a.md';
+    const docB = '.iris/default/issue/b.md';
     projectScopeState.set(scope);
     sessionStore.reset(
       [
@@ -206,7 +209,7 @@ describe('session selection by anchor', () => {
 
   it('forgets a remembered terminal after it is closed', () => {
     const scope = { root: 'E:\\project-a', generation: 2 };
-    const docPath = '.iris/issue/a.md';
+    const docPath = '.iris/default/issue/a.md';
     projectScopeState.set(scope);
     sessionStore.reset(
       [
@@ -224,7 +227,7 @@ describe('session selection by anchor', () => {
 
   it('does not let lifecycle state changes steal an explicit selection', () => {
     const scope = { root: 'E:\\project-a', generation: 2 };
-    const docPath = '.iris/issue/a.md';
+    const docPath = '.iris/default/issue/a.md';
     projectScopeState.set(scope);
     sessionStore.reset(
       [
@@ -242,7 +245,7 @@ describe('session selection by anchor', () => {
 
   it('does not let a newly created sibling steal an explicit selection', () => {
     const scope = { root: 'E:\\project-a', generation: 2 };
-    const docPath = '.iris/issue/a.md';
+    const docPath = '.iris/default/issue/a.md';
     projectScopeState.set(scope);
     sessionStore.reset([session(scope, 'a-1', { docPath })], scope);
     sessionViewStore.select(scope, docPath, terminalSessionKey('a-1'));
@@ -254,7 +257,7 @@ describe('session selection by anchor', () => {
 
   it('moves an explicit selection with a re-anchored session', () => {
     const scope = { root: 'E:\\project-a', generation: 2 };
-    const docPath = '.iris/issue/a.md';
+    const docPath = '.iris/default/issue/a.md';
     const workspacePath = '.iris/spike';
     projectScopeState.set(scope);
     sessionStore.reset([session(scope, 'a-1', { docPath })], scope);
@@ -271,12 +274,12 @@ describe('session selection by anchor', () => {
     const second = { root: 'E:\\project-b', generation: 3 };
     projectScopeState.set(first);
     sessionStore.reset([session(first, 'a-1')], first);
-    sessionViewStore.select(first, workspaceAnchorKey('.iris'), terminalSessionKey('a-1'));
+    sessionViewStore.select(first, workspaceAnchorKey('.iris/default'), terminalSessionKey('a-1'));
 
     projectScopeState.set(second);
     sessionStore.reset([session(second, 'b-1')], second);
 
-    expect(sessionViewStore.selected(second, workspaceAnchorKey('.iris'))).toBeNull();
+    expect(sessionViewStore.selected(second, workspaceAnchorKey('.iris/default'))).toBeNull();
   });
 });
 
@@ -289,7 +292,7 @@ describe('session activation transaction', () => {
     await expect(projectStore.activateSession('root-1')).resolves.toBe(true);
 
     expect(projectStore.get().view).toEqual({ kind: 'root' });
-    expect(sessionViewStore.selected(scope, workspaceAnchorKey('.iris'))).toBe('terminal:root-1');
+    expect(sessionViewStore.selected(scope, workspaceAnchorKey('.iris/default'))).toBe('terminal:root-1');
   });
 
   it('uses the same activation transaction for a sub-workspace', async () => {
@@ -308,26 +311,26 @@ describe('session activation transaction', () => {
 
   it('changes neither view nor selection when leaving the editor is rejected', async () => {
     const scope = openProjectState();
-    const docPath = '.iris/issue/a.md';
+    const docPath = '.iris/default/issue/a.md';
     sessionStore.reset(
       [session(scope, 'doc-1', { docPath }), session(scope, 'root-1')],
       scope,
     );
     await projectStore.selectDoc(docPath);
     sessionViewStore.select(scope, docPath, terminalSessionKey('doc-1'));
-    const rootSelectionBefore = sessionViewStore.selected(scope, workspaceAnchorKey('.iris'));
+    const rootSelectionBefore = sessionViewStore.selected(scope, workspaceAnchorKey('.iris/default'));
     vi.spyOn(editorStore, 'flushBeforeSwitch').mockResolvedValue(false);
 
     await expect(projectStore.activateSession('root-1')).resolves.toBe(false);
 
     expect(projectStore.get().view).toEqual({ kind: 'doc', path: docPath });
     expect(sessionViewStore.selected(scope, docPath)).toBe('terminal:doc-1');
-    expect(sessionViewStore.selected(scope, workspaceAnchorKey('.iris'))).toBe(rootSelectionBefore);
+    expect(sessionViewStore.selected(scope, workspaceAnchorKey('.iris/default'))).toBe(rootSelectionBefore);
   });
 
   it('keeps the latest intent when an older navigation gate resolves later', async () => {
     const scope = openProjectState();
-    const docPath = '.iris/issue/a.md';
+    const docPath = '.iris/default/issue/a.md';
     sessionStore.reset(
       [
         session(scope, 'doc-1', { docPath }),
@@ -353,17 +356,17 @@ describe('session activation transaction', () => {
 
 describe('external document deletion recovery', () => {
   it('moves the selected document view to the surviving workspace hub', async () => {
-    const docPath = '.iris/issue/a.md';
+    const docPath = '.iris/default/issue/a.md';
     const scope = openProjectState([scanDoc(docPath, 'issue')]);
     sessionStore.reset(
-      [session(scope, 'doc-1', { docPath, workspacePath: '.iris' })],
+      [session(scope, 'doc-1', { docPath, workspacePath: '.iris/default' })],
       scope,
     );
     await projectStore.selectDoc(docPath);
     sessionViewStore.select(scope, docPath, terminalSessionKey('doc-1'));
     sessionStore.handlePatch('doc-1', {
       docPath: null,
-      workspacePath: '.iris',
+      workspacePath: '.iris/default',
       orphanedDocPath: docPath,
     });
 
@@ -372,7 +375,7 @@ describe('external document deletion recovery', () => {
       channel === CHANNELS.PROJECT_SCAN
         ? Promise.resolve({
             ...scan,
-            root: { ...scan.root!, docs: [] },
+            workspaces: scan.workspaces.map((ws) => ({ ...ws, docs: [] })),
           })
         : Promise.resolve(docContent(docPath)),
     );
@@ -384,13 +387,13 @@ describe('external document deletion recovery', () => {
     });
 
     expect(projectStore.get().view).toEqual({ kind: 'root' });
-    expect(sessionViewStore.selected(scope, workspaceAnchorKey('.iris'))).toBe(
+    expect(sessionViewStore.selected(scope, workspaceAnchorKey('.iris/default'))).toBe(
       terminalSessionKey('doc-1'),
     );
   });
 
   it('keeps the current view when a deleted document has no linked session', async () => {
-    const docPath = '.iris/issue/a.md';
+    const docPath = '.iris/default/issue/a.md';
     const scope = openProjectState([scanDoc(docPath, 'issue')]);
     await projectStore.selectDoc(docPath);
     const scan = projectStore.get().scan!;
@@ -398,7 +401,7 @@ describe('external document deletion recovery', () => {
       channel === CHANNELS.PROJECT_SCAN
         ? Promise.resolve({
             ...scan,
-            root: { ...scan.root!, docs: [] },
+            workspaces: scan.workspaces.map((ws) => ({ ...ws, docs: [] })),
           })
         : Promise.resolve(docContent(docPath)),
     );
@@ -415,7 +418,7 @@ describe('external document deletion recovery', () => {
 
 describe('Markdown document navigation', () => {
   it('publishes a fragment only after the matching editor session is ready', async () => {
-    const docPath = '.iris/issue/a.md';
+    const docPath = '.iris/default/issue/a.md';
     openProjectState([scanDoc(docPath, 'issue')]);
 
     await expect(projectStore.navigateDoc({ path: docPath, fragment: 'details' })).resolves.toBe(true);
@@ -428,8 +431,8 @@ describe('Markdown document navigation', () => {
   });
 
   it('clears a fragment target when a newer ordinary navigation begins', async () => {
-    const first = '.iris/issue/a.md';
-    const second = '.iris/issue/b.md';
+    const first = '.iris/default/issue/a.md';
+    const second = '.iris/default/issue/b.md';
     openProjectState([scanDoc(first, 'issue'), scanDoc(second, 'issue')]);
     await projectStore.navigateDoc({ path: first, fragment: 'details' });
 
@@ -442,13 +445,13 @@ describe('Markdown document navigation', () => {
 
 describe('todo view memory', () => {
   it('restores the source document with fresh content and its selected terminal', async () => {
-    const doc = scanDoc('.iris/issue/a.md', 'issue');
+    const doc = scanDoc('.iris/default/issue/a.md', 'issue');
     const scope = openProjectState([doc]);
     await projectStore.selectDoc(doc.path);
     sessionViewStore.select(scope, doc.path, terminalSessionKey('doc-terminal'));
 
     await expect(projectStore.toggleTodos()).resolves.toBe(true);
-    expect(projectStore.get().view).toEqual({ kind: 'todos', workspacePath: null });
+    expect(projectStore.get().view).toEqual({ kind: 'todos', workspacePath: '.iris/default' });
     expect(editorStore.get()).toBeNull();
     invoke.mockResolvedValue({ ...docContent(doc.path), raw: '# updated\n', body: '# updated\n' });
 
@@ -477,10 +480,10 @@ describe('todo view memory', () => {
   });
 
   it('restores a collection selection and preserves its original return destination', async () => {
-    const doc = scanDoc('.iris/issue/a.md', 'issue');
+    const doc = scanDoc('.iris/default/issue/a.md', 'issue');
     openProjectState([doc]);
     await projectStore.selectWorkspace('.iris/spike');
-    await projectStore.openCollection('issue', null);
+    await projectStore.openCollection('issue', '.iris/default');
     await projectStore.selectCollectionDoc(doc.path);
     const source = projectStore.get().view;
 
@@ -496,15 +499,15 @@ describe('todo view memory', () => {
     openProjectState();
     await projectStore.selectRoot();
     await projectStore.openTodos('.iris/spike');
-    await projectStore.openTodos(null);
-    await projectStore.openCollection('issue', null);
+    await projectStore.openTodos('.iris/default');
+    await projectStore.openCollection('issue', '.iris/default');
     await projectStore.leaveCollection();
     await projectStore.toggleTodos();
     expect(projectStore.get().view).toEqual({ kind: 'root' });
   });
 
   it('remembers the new document after navigating out of todos', async () => {
-    const doc = scanDoc('.iris/issue/a.md', 'issue');
+    const doc = scanDoc('.iris/default/issue/a.md', 'issue');
     openProjectState([doc]);
     await projectStore.selectRoot();
     await projectStore.toggleTodos();
@@ -558,11 +561,11 @@ describe('todo view memory', () => {
     openProjectState([doc]);
     await projectStore.selectDoc(doc.path);
     await projectStore.toggleTodos();
-    projectStore.get().scan!.root!.children[0]!.docs = [];
+    projectStore.get().scan!.workspaces[1]!.docs = [];
     await projectStore.toggleTodos();
     expect(projectStore.get().view).toEqual({ kind: 'workspace', path: '.iris/spike' });
     await projectStore.toggleTodos();
-    projectStore.get().scan!.root!.children = [];
+    projectStore.get().scan!.workspaces.splice(1);
     await projectStore.toggleTodos();
     expect(projectStore.get().view).toEqual({ kind: 'root' });
   });
@@ -573,12 +576,12 @@ describe('todo view memory', () => {
     await projectStore.openCollection('issue', '.iris/spike');
     await projectStore.selectCollectionDoc(doc.path);
     await projectStore.toggleTodos();
-    projectStore.get().scan!.root!.children[0]!.docs = [];
+    projectStore.get().scan!.workspaces[1]!.docs = [];
     await projectStore.toggleTodos();
     expect(projectStore.get().view).toMatchObject({ kind: 'collection', selectedPath: null });
     expect(editorStore.get()).toBeNull();
     await projectStore.toggleTodos();
-    projectStore.get().scan!.root!.children = [];
+    projectStore.get().scan!.workspaces.splice(1);
     await projectStore.toggleTodos();
     expect(projectStore.get().view).toEqual({ kind: 'root' });
   });
@@ -586,10 +589,10 @@ describe('todo view memory', () => {
 
 describe('document collection navigation', () => {
   it('restores the Todo main page after leaving a collection', async () => {
-    openProjectState([scanDoc('.iris/issue/a.md', 'issue')]);
+    openProjectState([scanDoc('.iris/default/issue/a.md', 'issue')]);
     await projectStore.openTodos('.iris/spike');
 
-    await expect(projectStore.openCollection('issue', null)).resolves.toBe(true);
+    await expect(projectStore.openCollection('issue', '.iris/default')).resolves.toBe(true);
     expect(projectStore.get().view).toMatchObject({
       kind: 'collection',
       type: 'issue',
@@ -604,7 +607,7 @@ describe('document collection navigation', () => {
     const source = scanDoc('.iris/spike/issue/source.md', 'issue', '.iris/spike');
     openProjectState([source]);
     await projectStore.selectDoc(source.path);
-    await projectStore.openCollection('report', null);
+    await projectStore.openCollection('report', '.iris/default');
     await projectStore.leaveCollection();
     expect(projectStore.get().view).toEqual({ kind: 'doc', path: source.path });
     expect(editorStore.get()?.path).toBe(source.path);
@@ -616,16 +619,16 @@ describe('document collection navigation', () => {
   });
 
   it('does not enter or leave a collection when the editor refuses the switch', async () => {
-    const issue = scanDoc('.iris/issue/a.md', 'issue');
+    const issue = scanDoc('.iris/default/issue/a.md', 'issue');
     openProjectState([issue]);
     await projectStore.selectRoot();
     vi.spyOn(editorStore, 'flushBeforeSwitch').mockResolvedValue(false);
 
-    await expect(projectStore.openCollection('issue', null)).resolves.toBe(false);
+    await expect(projectStore.openCollection('issue', '.iris/default')).resolves.toBe(false);
     expect(projectStore.get().view).toEqual({ kind: 'root' });
 
     vi.mocked(editorStore.flushBeforeSwitch).mockResolvedValue(true);
-    await projectStore.openCollection('issue', null);
+    await projectStore.openCollection('issue', '.iris/default');
     vi.mocked(editorStore.flushBeforeSwitch).mockResolvedValue(false);
     await expect(projectStore.leaveCollection()).resolves.toBe(false);
     expect(projectStore.get().view).toMatchObject({ kind: 'collection', type: 'issue' });
@@ -633,18 +636,18 @@ describe('document collection navigation', () => {
 
   it('keeps the original main-page target when changing collection type', async () => {
     openProjectState([
-      scanDoc('.iris/issue/a.md', 'issue'),
-      scanDoc('.iris/report/a.md', 'report'),
+      scanDoc('.iris/default/issue/a.md', 'issue'),
+      scanDoc('.iris/default/report/a.md', 'report'),
     ]);
     await projectStore.selectRoot();
-    await projectStore.openCollection('issue', null);
+    await projectStore.openCollection('issue', '.iris/default');
 
-    await expect(projectStore.openCollection('report', null)).resolves.toBe(true);
+    await expect(projectStore.openCollection('report', '.iris/default')).resolves.toBe(true);
     expect(projectStore.get().view).toMatchObject({
       kind: 'collection',
       type: 'report',
       returnTo: { kind: 'root' },
-      returnEntry: { type: 'issue', workspacePath: null },
+      returnEntry: { type: 'issue', workspacePath: '.iris/default' },
     });
 
     await projectStore.leaveCollection();
@@ -652,11 +655,11 @@ describe('document collection navigation', () => {
   });
 
   it('selects only documents matching the collection type and workspace scope', async () => {
-    const rootIssue = scanDoc('.iris/issue/a.md', 'issue');
-    const rootReport = scanDoc('.iris/report/a.md', 'report');
+    const rootIssue = scanDoc('.iris/default/issue/a.md', 'issue');
+    const rootReport = scanDoc('.iris/default/report/a.md', 'report');
     const nestedIssue = scanDoc('.iris/spike/issue/a.md', 'issue', '.iris/spike');
     openProjectState([rootIssue, rootReport, nestedIssue]);
-    await projectStore.openCollection('issue', '.iris');
+    await projectStore.openCollection('issue', '.iris/default');
 
     await expect(projectStore.selectCollectionDoc(rootReport.path)).resolves.toBe(false);
     await expect(projectStore.selectCollectionDoc(nestedIssue.path)).resolves.toBe(false);
@@ -664,21 +667,21 @@ describe('document collection navigation', () => {
     expect(projectStore.get().view).toMatchObject({
       kind: 'collection',
       type: 'issue',
-      workspacePath: '.iris',
+      workspacePath: '.iris/default',
       selectedPath: rootIssue.path,
     });
   });
 
   it('remembers selection per type and opens the selected document in the main shell', async () => {
-    const issue = scanDoc('.iris/issue/a.md', 'issue');
-    const report = scanDoc('.iris/report/a.md', 'report');
+    const issue = scanDoc('.iris/default/issue/a.md', 'issue');
+    const report = scanDoc('.iris/default/report/a.md', 'report');
     openProjectState([issue, report]);
-    await projectStore.openCollection('issue', null);
+    await projectStore.openCollection('issue', '.iris/default');
     await projectStore.selectCollectionDoc(issue.path);
-    await projectStore.openCollection('report', null);
+    await projectStore.openCollection('report', '.iris/default');
     await projectStore.selectCollectionDoc(report.path);
 
-    await projectStore.openCollection('issue', null);
+    await projectStore.openCollection('issue', '.iris/default');
     expect(projectStore.get().view).toMatchObject({ selectedPath: issue.path });
     await expect(projectStore.openCollectionDocInDefaultView()).resolves.toBe(true);
     expect(projectStore.get().view).toEqual({ kind: 'doc', path: issue.path });
@@ -687,13 +690,13 @@ describe('document collection navigation', () => {
 
   it('falls back to the source workspace when the return document disappears', async () => {
     const source = scanDoc('.iris/spike/issue/source.md', 'issue', '.iris/spike');
-    const report = scanDoc('.iris/report/a.md', 'report');
+    const report = scanDoc('.iris/default/report/a.md', 'report');
     openProjectState([source, report]);
     await projectStore.selectDoc(source.path);
-    await projectStore.openCollection('report', null);
+    await projectStore.openCollection('report', '.iris/default');
 
     const scan = projectStore.get().scan!;
-    const spike = scan.root!.children[0]!;
+    const spike = scan.workspaces[1]!;
     spike.docs = [];
     await expect(projectStore.leaveCollection()).resolves.toBe(true);
     expect(projectStore.get().view).toEqual({ kind: 'workspace', path: '.iris/spike' });
@@ -704,7 +707,7 @@ describe('document collection navigation', () => {
     await projectStore.selectWorkspace('.iris/spike');
     await projectStore.openCollection('issue', '.iris/spike');
 
-    projectStore.get().scan!.root!.children = [];
+    projectStore.get().scan!.workspaces.splice(1);
     await expect(projectStore.leaveCollection()).resolves.toBe(true);
     expect(projectStore.get().view).toEqual({ kind: 'root' });
   });

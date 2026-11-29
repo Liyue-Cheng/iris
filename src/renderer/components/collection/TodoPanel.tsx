@@ -10,7 +10,7 @@ import { useTranslation } from 'react-i18next';
 import { Loader2, Square } from 'lucide-react';
 import type { IrisWorkspace } from '@shared/types';
 import { cn } from '@renderer/lib/utils';
-import { collectTodos, docDate, type CollectedTodo } from '@renderer/lib/collect-docs';
+import { collectTodos, docDate, type CollectedTodo, workspaceLabel } from '@renderer/lib/collect-docs';
 import { docDisplayTitle } from '@renderer/lib/doc-utils';
 import { checkTodo } from '@renderer/lib/todo-actions';
 import { projectStore } from '@renderer/stores/project-store';
@@ -47,18 +47,18 @@ function groupByDoc(todos: CollectedTodo[]): TodoGroup[] {
 }
 
 export function TodoPanel({
-  root,
+  workspaces,
   workspacePath,
 }: {
-  root: IrisWorkspace;
-  workspacePath: string | null;
+  workspaces: readonly IrisWorkspace[];
+  workspacePath: string;
 }): JSX.Element {
   const { t } = useTranslation();
   // Lines with a write in flight: render checked+spinner until the rescan
   // removes the row (or the surgery refuses and the key is dropped).
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
 
-  const todos = collectTodos(root, workspacePath);
+  const todos = collectTodos(workspaces, workspacePath);
   const groups = groupByDoc(todos);
 
   const onCheck = async (item: CollectedTodo): Promise<void> => {
@@ -88,14 +88,7 @@ export function TodoPanel({
         <h2 className="text-sm font-semibold">
           {t('collection.todos')}
           {workspacePath && (
-            <button
-              type="button"
-              aria-label={t('collection.clearWorkspaceFilter')}
-              className="ml-2 rounded bg-muted px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground hover:bg-accent"
-              onClick={() => projectStore.openTodos(null)}
-            >
-              {workspacePath} ✕
-            </button>
+            <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">{workspaceLabel(workspaces, workspacePath)}</span>
           )}
         </h2>
         <span className="text-[11px] text-muted-foreground">{todos.length}</span>

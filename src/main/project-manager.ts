@@ -31,6 +31,7 @@ import type {
   WorkspaceExternalPaths,
   DocContent,
   DocImageResult,
+  DocMoveResult,
   DocType,
   FsIrisChangedEvent,
   IrisScanResult,
@@ -43,6 +44,21 @@ import type {
   SoftwarePromptState,
 } from '@shared/types';
 import { DOC_TYPES } from '@shared/types';
+import {
+  DEFAULT_WORKSPACE_PATH,
+  IRIS_DIR,
+  isDocType,
+  isInsideIris,
+  isValidWorkspacePath,
+  normalizeSectionPath,
+  parentSectionPath,
+  parseDocPath,
+  PROJECT_SETTINGS_PATH,
+  rebaseMarkdownLinks,
+  sectionDirPath,
+  validateWorkspaceName,
+  workspaceRootPath,
+} from '@shared/layout';
 import { slugify, splitFrontmatter } from '@shared/markdown-utils';
 import {
   docFormatOf,
@@ -52,7 +68,7 @@ import {
   type DocFormat,
 } from '@shared/html-doc';
 import { REPORT_STATUS } from '@shared/document-status';
-import { parseFrontmatter, scanProject, scanRawTree } from './iris-scanner';
+import { detectLayout, parseFrontmatter, scanProject, scanRawTree } from './iris-scanner';
 import { FOREIGN_AGENT_ENTRIES } from './iris-templates';
 import {
   assembleContextPreview,
@@ -73,6 +89,7 @@ import { EXTERNAL_PATHS_FILE, ExternalPathManager } from './external-path-manage
 import { mainT } from './i18n';
 import { writeFileAtomic } from './atomic-write';
 import {
+  ensureProjectLayoutVersion,
   MISSING_PROJECT_SETTINGS_REVISION,
   readProjectSettings,
   initializeProjectSettingsFile,
@@ -110,7 +127,8 @@ export class ProjectError<TDetails = unknown> extends AppError<TDetails> {
       | 'ReadFailed'
       | 'WriteConflict'
       | 'WriteFailed'
-      | 'InvalidPayload',
+      | 'InvalidPayload'
+      | 'LegacyLayout',
     message: string,
     options: {
       domain?: AppErrorDomain;
@@ -180,7 +198,11 @@ export class ProjectManager extends EventEmitter {
     // services, so failures here degrade the opened project instead of
     // stranding main on B while renderer rolls back to A.
     try {
-      if (prepared.scan.hasIris) await this.initializeProjectSettings(prepared.root);
+      // A legacy/mixed layout is refused read-only: no settings, prompt or
+      // entry-file writes until the user migrates it by hand.
+      if (prepared.scan.hasIris && !prepared.scan.layoutError) {
+        await this.initializeProjectSettings(prepared.root);
+      }
       this.emit('healthChanged', { domain: 'prompt-projection', state: 'healthy' });
     } catch (err) {
       logger.warn('project', `initial project prompt reconciliation failed for ${prepared.root}`, err);
@@ -424,24 +446,36 @@ export class ProjectManager extends EventEmitter {
     type: DocType;
     title: string;
     format?: DocFormat;
+    /** Optional section below the type folder ('a' or 'a/b'); '' = type root. */
+    sectionPath?: string;
   }): Promise<{ path: string }> {
     const root = this.requireRoot();
     const { workspacePath, type, title } = payload;
     const format = payload.format ?? 'markdown';
+    const sectionPath =
+      payload.sectionPath === undefined
+        ? ''
+        : typeof payload.sectionPath === 'string'
+          ? normalizeSectionPath(payload.sectionPath)
+          : null;
     if (
-      !workspacePath || !type || typeof title !== 'string' ||
+      typeof workspacePath !== 'string' || !isValidWorkspacePath(workspacePath) ||
+      typeof type !== 'string' || !isDocType(type) || typeof title !== 'string' ||
+      sectionPath === null ||
       (format !== 'markdown' && format !== 'html') ||
       (format === 'html' && type !== 'report')
     ) {
       throw new ProjectError('InvalidPayload', mainT('error.projectCreatePayload'));
     }
+    await this.requireV2Layout(root);
     const extension = format === 'html' ? '.html' : '.md';
     const slug = slugify(title);
     const today = new Date();
     const datePrefix = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}-`;
     const baseName = (type === 'issue' || type === 'report' ? datePrefix : '') + slug;
 
-    const dirAbs = this.resolveInside(root, `${workspacePath}/${type}`);
+    const dirRel = sectionDirPath(workspacePath, type, sectionPath);
+    const dirAbs = this.resolveInside(root, dirRel);
     await fs.mkdir(dirAbs, { recursive: true });
 
     // A sibling of either format claims the shared `<name>.assets/` directory.
@@ -457,7 +491,7 @@ export class ProjectManager extends EventEmitter {
     // standalone page, so its skeleton carries its own visible heading.
     const content = format === 'html' ? htmlDocSkeleton(title, REPORT_STATUS.active) : docSkeleton(type, title);
 
-    const relPath = `${workspacePath}/${type}/${fileName}`;
+    const relPath = `${dirRel}/${fileName}`;
     const abs = this.resolveInside(root, relPath);
     try {
       // wx: fail rather than overwrite if a race sneaks in after the probe
@@ -486,7 +520,7 @@ export class ProjectManager extends EventEmitter {
       fs.rm(path, { recursive: true }),
   ): Promise<{ path: string; assetCount: number }> {
     const root = this.requireRoot();
-    if (!isIrisDocFileName(relPath) || !relPath.replace(/\\/g, '/').startsWith('.iris/')) {
+    if (!isIrisDocFileName(relPath) || !isInsideIris(relPath)) {
       throw new ProjectError('InvalidPayload', mainT('error.projectDeleteRefused', { path: relPath }));
     }
     const abs = this.resolveInside(root, relPath);
@@ -533,6 +567,195 @@ export class ProjectManager extends EventEmitter {
   }
 
   /**
+   * Move a document to another section of the SAME workspace and type
+   * (doc.move — a human gesture; '' = the type root). The companion
+   * `.assets/` directory moves with it, and the document's own relative
+   * links are rebased so they keep resolving from the new depth. Changing
+   * the type or the workspace is not a move.
+   */
+  async moveDoc(payload: { path: string; sectionPath: string }): Promise<DocMoveResult> {
+    const root = this.requireRoot();
+    const parsed = typeof payload?.path === 'string' ? parseDocPath(payload.path) : null;
+    const target = typeof payload?.sectionPath === 'string' ? normalizeSectionPath(payload.sectionPath) : null;
+    if (!parsed || target === null || !isIrisDocFileName(parsed.fileName)) {
+      throw new ProjectError('InvalidPayload', mainT('error.projectMovePayload'));
+    }
+    await this.requireV2Layout(root);
+    if (target === parsed.sectionPath) return { moves: [] };
+
+    const from = payload.path.replace(/\\/g, '/');
+    const toDir = sectionDirPath(parsed.workspacePath, parsed.type, target);
+    const to = `${toDir}/${parsed.fileName}`;
+    const fromAbs = this.resolveInside(root, from);
+    const toAbs = this.resolveInside(root, to);
+    const companionFrom = this.assetManager.companionPath(from);
+    const companionTo = this.assetManager.companionPath(to);
+    const companionFromAbs = this.resolveInside(root, companionFrom);
+    const companionToAbs = this.resolveInside(root, companionTo);
+
+    const stat = await fs.lstat(fromAbs).catch(() => null);
+    if (!stat?.isFile()) {
+      throw new ProjectError('WriteFailed', mainT('error.projectMoveMissing', { path: from }));
+    }
+    const companionStat = await fs.lstat(companionFromAbs).catch(() => null);
+    if (companionStat && (!companionStat.isDirectory() || companionStat.isSymbolicLink())) {
+      throw new ProjectError('InvalidPayload', mainT('error.projectUnsafeCompanion', { path: companionFrom }));
+    }
+    // A sibling of either format claims the shared `<name>.assets/` folder,
+    // so any same-stem document or companion at the target is a conflict.
+    const stem = parsed.fileName.replace(/\.(md|html?)$/i, '');
+    const occupied = await Promise.all(
+      [...['.md', '.html', '.htm'].map((ext) => join(dirname(toAbs), stem + ext)), companionToAbs].map(exists),
+    );
+    if (occupied.some(Boolean)) {
+      throw new ProjectError('WriteConflict', mainT('error.projectMoveExists', { path: to }));
+    }
+
+    await fs.mkdir(dirname(toAbs), { recursive: true });
+    try {
+      await fs.rename(fromAbs, toAbs);
+    } catch (err) {
+      throw new ProjectError('WriteFailed', mainT('error.projectMoveFailed', { path: from, error: errorText(err) }));
+    }
+    if (companionStat) {
+      try {
+        await renameDirRobust(companionFromAbs, companionToAbs);
+      } catch (err) {
+        await fs.rename(toAbs, fromAbs).catch(() => {});
+        throw new ProjectError('WriteFailed', mainT('error.projectMoveFailed', { path: from, error: errorText(err) }));
+      }
+    }
+    await this.rebaseMovedDocLinks(toAbs, from, to, companionFrom, companionTo);
+    await this.removeEmptySectionDirs(root, parsed.workspacePath, parsed.type, parsed.sectionPath);
+    return { moves: [{ from, to }] };
+  }
+
+  /**
+   * Rename one section folder in place (section.rename). Only the leaf name
+   * changes, so every document keeps its depth and relative links stay
+   * valid. The target name must not exist yet.
+   */
+  async renameSection(payload: {
+    workspacePath: string;
+    type: DocType;
+    sectionPath: string;
+    newName: string;
+  }): Promise<DocMoveResult & { sectionPath: string }> {
+    const root = this.requireRoot();
+    const { workspacePath, type } = payload ?? {};
+    const sectionPath = typeof payload?.sectionPath === 'string' ? normalizeSectionPath(payload.sectionPath) : null;
+    const newName = typeof payload?.newName === 'string' ? normalizeSectionPath(payload.newName) : null;
+    if (
+      typeof workspacePath !== 'string' || !isValidWorkspacePath(workspacePath) ||
+      typeof type !== 'string' || !isDocType(type) ||
+      !sectionPath || !newName || newName.includes('/')
+    ) {
+      throw new ProjectError('InvalidPayload', mainT('error.sectionRenamePayload'));
+    }
+    await this.requireV2Layout(root);
+    const parent = parentSectionPath(sectionPath);
+    const nextPath = parent === '' ? newName : `${parent}/${newName}`;
+    if (nextPath === sectionPath) return { moves: [], sectionPath };
+
+    const fromRel = sectionDirPath(workspacePath, type, sectionPath);
+    const toRel = sectionDirPath(workspacePath, type, nextPath);
+    const fromAbs = this.resolveInside(root, fromRel);
+    const toAbs = this.resolveInside(root, toRel);
+    const stat = await fs.lstat(fromAbs).catch(() => null);
+    if (!stat?.isDirectory() || stat.isSymbolicLink()) {
+      throw new ProjectError('WriteFailed', mainT('error.sectionMissing', { path: fromRel }));
+    }
+    // Case-only renames are legal (`auth` → `Auth`); anything else that
+    // already exists — on any file system — is a conflict.
+    const caseOnly = nextPath.toLowerCase() === sectionPath.toLowerCase();
+    const siblings = await fs.readdir(dirname(toAbs)).catch(() => [] as string[]);
+    if (!caseOnly && siblings.some((name) => name.toLowerCase() === newName.toLowerCase())) {
+      throw new ProjectError('WriteConflict', mainT('error.sectionExists', { path: toRel }));
+    }
+
+    const docs: string[] = [];
+    const walk = async (abs: string, rel: string): Promise<void> => {
+      for (const entry of await fs.readdir(abs, { withFileTypes: true })) {
+        if (entry.isDirectory() && !entry.name.toLowerCase().endsWith('.assets')) {
+          await walk(join(abs, entry.name), `${rel}/${entry.name}`);
+        } else if (entry.isFile() && isIrisDocFileName(entry.name)) {
+          docs.push(`${rel}/${entry.name}`);
+        }
+      }
+    };
+    await walk(fromAbs, fromRel);
+
+    try {
+      if (caseOnly) {
+        // Windows/macOS treat both spellings as one entry: hop through a
+        // temporary name so the case change actually lands.
+        const hop = `${fromAbs}.rename-${process.pid}-${randomUUID()}`;
+        await renameDirRobust(fromAbs, hop);
+        await renameDirRobust(hop, toAbs);
+      } else {
+        await renameDirRobust(fromAbs, toAbs);
+      }
+    } catch (err) {
+      throw new ProjectError('WriteFailed', mainT('error.sectionRenameFailed', { path: fromRel, error: errorText(err) }));
+    }
+    return {
+      sectionPath: nextPath,
+      moves: docs.map((from) => ({ from, to: `${toRel}${from.slice(fromRel.length)}` })),
+    };
+  }
+
+  /** Rebase a moved Markdown document's relative links; best effort. */
+  private async rebaseMovedDocLinks(
+    abs: string,
+    from: string,
+    to: string,
+    companionFrom: string,
+    companionTo: string,
+  ): Promise<void> {
+    if (docFormatOf(to) !== 'markdown') return;
+    try {
+      const text = await fs.readFile(abs, 'utf8');
+      const next = rebaseMarkdownLinks(text, from, to, (target) =>
+        target === from
+          ? to
+          : target === companionFrom || target.startsWith(`${companionFrom}/`)
+            ? companionTo + target.slice(companionFrom.length)
+            : target,
+      );
+      if (next !== text) await writeFileAtomic(abs, next);
+    } catch (err) {
+      logger.warn('project', `link rebase failed after moving ${from} -> ${to}`, err);
+    }
+  }
+
+  /** Drop section folders a move left empty (never the type folder itself). */
+  private async removeEmptySectionDirs(
+    root: string,
+    workspacePath: string,
+    type: DocType,
+    sectionPath: string,
+  ): Promise<void> {
+    let current = sectionPath;
+    while (current !== '') {
+      const abs = this.resolveInside(root, sectionDirPath(workspacePath, type, current));
+      try {
+        await fs.rmdir(abs); // fails (and stops) when not empty
+      } catch {
+        return;
+      }
+      current = parentSectionPath(current);
+    }
+  }
+
+  /** Refuse writes into a project whose .iris/ is not layout v2. */
+  private async requireV2Layout(root: string): Promise<void> {
+    const state = await detectLayout(root);
+    if (state === 'legacy' || state === 'mixed') {
+      throw new ProjectError('LegacyLayout', mainT('error.projectLegacyLayout'));
+    }
+  }
+
+  /**
    * Idempotent protocol scaffold (project.init / cold start §4 冷启动):
    * ensure the four typed folders and write/refresh the
    * `<iris-software>` block in AGENTS.md plus any existing vendor entry files
@@ -543,22 +766,24 @@ export class ProjectManager extends EventEmitter {
    */
   async initIris(): Promise<ProjectInitResult> {
     const root = this.requireRoot();
-    const irisAbs = join(root, '.iris');
+    await this.requireV2Layout(root);
+    const defaultAbs = this.resolveInside(root, DEFAULT_WORKSPACE_PATH);
 
     const createdFolders: string[] = [];
     for (const t of DOC_TYPES) {
-      const dir = join(irisAbs, t);
+      const dir = join(defaultAbs, t);
       if (!(await exists(dir))) {
         await fs.mkdir(dir, { recursive: true });
-        createdFolders.push(`.iris/${t}`);
+        createdFolders.push(`${DEFAULT_WORKSPACE_PATH}/${t}`);
       }
     }
 
-    const externalPath = join(irisAbs, EXTERNAL_PATHS_FILE);
+    const externalPath = join(defaultAbs, EXTERNAL_PATHS_FILE);
     const createdExternalFile = !(await exists(externalPath));
     if (createdExternalFile) await writeFileAtomic(externalPath, '');
 
     await this.initializeProjectSettings(root);
+    if (this.projectPromptConflicts.length === 0) await ensureProjectLayoutVersion(root);
     const settings = await readProjectSettings(root);
     const participants = settings.settings.agentContext.entries;
 
@@ -793,42 +1018,36 @@ export class ProjectManager extends EventEmitter {
   }
 
   /**
-   * Create a sub-workspace (workspace.create — a HUMAN gesture, agents
-   * never create workspaces unasked). Templates: 'standard' = the four
-   * typed folders; 'empty' = bare folder the user shapes later.
+   * Create a peer workspace `.iris/<name>/` (workspace.create — a HUMAN
+   * gesture, agents never create workspaces unasked). Workspaces never nest
+   * and always start with the four typed folders plus external.txt, so a
+   * new workspace is immediately visible.
    */
-  async createWorkspace(payload: {
-    parentPath: string;
-    name: string;
-    template: 'standard' | 'empty';
-  }): Promise<{ path: string }> {
+  async createWorkspace(payload: { name: string }): Promise<{ path: string }> {
     const root = this.requireRoot();
-    const { parentPath, name, template } = payload;
-    const trimmed = (name ?? '').trim();
-    if (!trimmed || /[\\/:*?"<>|]/.test(trimmed) || trimmed.startsWith('.')) {
-      throw new ProjectError('InvalidPayload', mainT('error.workspaceInvalidName', { name }));
+    const trimmed = typeof payload?.name === 'string' ? payload.name.trim() : '';
+    const nameError = validateWorkspaceName(trimmed);
+    if (nameError === 'invalid') {
+      throw new ProjectError('InvalidPayload', mainT('error.workspaceInvalidName', { name: trimmed }));
     }
-    if ((DOC_TYPES as readonly string[]).includes(trimmed)) {
-      throw new ProjectError(
-        'InvalidPayload',
-        mainT('error.workspaceReservedName', { name: trimmed }),
-      );
+    if (nameError === 'reserved') {
+      throw new ProjectError('InvalidPayload', mainT('error.workspaceReservedName', { name: trimmed }));
     }
-    const wsAbs = this.resolveInside(root, `${parentPath}/${trimmed}`);
-    if (await exists(wsAbs)) {
-      throw new ProjectError(
-        'WriteFailed',
-        mainT('error.workspaceExists', { path: `${parentPath}/${trimmed}` }),
-      );
+    await this.requireV2Layout(root);
+    const wsPath = workspaceRootPath(trimmed);
+    const wsAbs = this.resolveInside(root, wsPath);
+    // Case-insensitive collision check, so `Spike` and `spike` cannot both
+    // exist on a case-sensitive file system either.
+    const siblings = await fs.readdir(this.resolveInside(root, IRIS_DIR)).catch(() => [] as string[]);
+    if (siblings.some((entry) => entry.toLowerCase() === trimmed.toLowerCase()) || (await exists(wsAbs))) {
+      throw new ProjectError('WriteFailed', mainT('error.workspaceExists', { path: wsPath }));
     }
     await fs.mkdir(wsAbs, { recursive: true });
-    if (template === 'standard') {
-      for (const t of DOC_TYPES) {
-        await fs.mkdir(join(wsAbs, t), { recursive: true });
-      }
-      await writeFileAtomic(join(wsAbs, EXTERNAL_PATHS_FILE), '');
+    for (const t of DOC_TYPES) {
+      await fs.mkdir(join(wsAbs, t), { recursive: true });
     }
-    return { path: `${parentPath}/${trimmed}` };
+    await writeFileAtomic(join(wsAbs, EXTERNAL_PATHS_FILE), '');
+    return { path: wsPath };
   }
 
   // ──────────────────────────────────────────────────────────────────
@@ -982,7 +1201,7 @@ export class ProjectManager extends EventEmitter {
   }
 
   private startWatcher(root: string, generation: number): void {
-    const irisAbs = join(root, '.iris');
+    const irisAbs = join(root, IRIS_DIR);
     const entryPaths = WRITABLE_ENTRIES.map((rel) => join(root, rel));
     this.watcher = chokidar.watch([irisAbs, ...entryPaths], {
       ignoreInitial: true,
@@ -1058,7 +1277,7 @@ export class ProjectManager extends EventEmitter {
         this.emit('irisChanged', { projectRoot: root, changes: irisChanges } satisfies FsIrisChangedEvent);
       }
       const settingsChanged = irisChanges.some(
-        (change) => change.path === '.iris/settings.json',
+        (change) => change.path === PROJECT_SETTINGS_PATH,
       );
       if (promptChanges.length > 0 || settingsChanged) {
         this.promptReconcileTail = this.promptReconcileTail
@@ -1087,6 +1306,36 @@ export class ProjectManager extends EventEmitter {
  *  lines are stripped identically on both sides. */
 export function stripFrontmatter(raw: string): string {
   return splitFrontmatter(raw).body;
+}
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * Rename a directory. On Windows a watched directory (chokidar holds a
+ * handle on it) refuses `rename` with EPERM/EACCES/EBUSY even though its
+ * entries can still be moved; fall back to moving the entries one by one
+ * and removing the emptied source.
+ */
+export async function renameDirRobust(from: string, to: string): Promise<void> {
+  try {
+    await fs.rename(from, to);
+    return;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY') throw err;
+  }
+  await fs.mkdir(to, { recursive: true });
+  for (const entry of await fs.readdir(from, { withFileTypes: true })) {
+    const src = join(from, entry.name);
+    const dst = join(to, entry.name);
+    if (entry.isDirectory()) await renameDirRobust(src, dst);
+    else await fs.rename(src, dst);
+  }
+  await fs.rmdir(from).catch((err) => {
+    logger.warn('project', `could not remove emptied directory ${from}`, err);
+  });
 }
 
 async function exists(path: string): Promise<boolean> {

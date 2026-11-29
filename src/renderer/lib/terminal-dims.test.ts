@@ -23,11 +23,11 @@ describe('terminal dimension history', () => {
   it('isolates projects and individual workspace hubs', () => {
     const alphaWorkspace: TerminalLayoutScope = {
       kind: 'workspace-hub',
-      workspacePath: '.iris/issue/alpha',
+      workspacePath: '.iris/default/issue/alpha',
     };
     const betaWorkspace: TerminalLayoutScope = {
       kind: 'workspace-hub',
-      workspacePath: '.iris/issue/beta',
+      workspacePath: '.iris/default/issue/beta',
     };
     setLastTerminalDims('C:\\projects\\alpha', alphaWorkspace, { cols: 180, rows: 44 });
 
@@ -46,13 +46,13 @@ describe('terminal dimension history', () => {
   });
 
   it('derives the layout scope from the immutable session anchor', () => {
-    expect(terminalLayoutScope({ docPath: '.iris/issue/task.md', workspacePath: null })).toEqual(
+    expect(terminalLayoutScope({ docPath: '.iris/default/issue/task.md', workspacePath: '.iris/default' })).toEqual(
       docRightPane,
     );
-    expect(terminalLayoutScope({ docPath: null, workspacePath: '.iris' })).toEqual(rootHub);
-    expect(terminalLayoutScope({ docPath: null, workspacePath: '.iris/report/archive' })).toEqual({
+    expect(terminalLayoutScope({ docPath: null, workspacePath: '.iris/default' })).toEqual(rootHub);
+    expect(terminalLayoutScope({ docPath: null, workspacePath: '.iris/archive' })).toEqual({
       kind: 'workspace-hub',
-      workspacePath: '.iris/report/archive',
+      workspacePath: '.iris/archive',
     });
   });
 });

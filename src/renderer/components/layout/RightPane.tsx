@@ -41,6 +41,7 @@ import { openSession, openWorkspaceSession } from '@renderer/lib/session-actions
 import { openIrisAgent } from '@renderer/lib/iris-agent-actions';
 import { closeProjectedSession } from '@renderer/lib/session-projection-actions';
 import { docDisplayTitle, findDocByPath } from '@renderer/lib/doc-utils';
+import { DEFAULT_WORKSPACE_PATH } from '@shared/layout';
 import { ProjectedSessionView } from '@renderer/components/layout/ProjectedSessionView';
 import { AgentHistoryDialog } from '@renderer/components/agent/AgentHistoryDialog';
 import { Button } from '@renderer/components/ui/button';
@@ -127,16 +128,16 @@ export function RightPane(): JSX.Element {
   // hub (root node / sub-workspace selected). Hub sessions carry no FOCUS_DOC;
   // they group by `ws:<workspacePath>` key. Doc sessions key by their path.
   const isHub = view.kind === 'root' || view.kind === 'workspace';
-  const hubWorkspacePath = view.kind === 'workspace' ? view.path : '.iris';
+  const hubWorkspacePath = view.kind === 'workspace' ? view.path : DEFAULT_WORKSPACE_PATH;
   const selectedPath = view.kind === 'doc' ? view.path : null;
   const anchorKey: string | null =
     view.kind === 'root'
-      ? workspaceAnchorKey('.iris')
+      ? workspaceAnchorKey(DEFAULT_WORKSPACE_PATH)
       : view.kind === 'workspace'
         ? workspaceAnchorKey(view.path)
         : selectedPath;
   // D5: show the doc's display title (frontmatter title), not the filename.
-  const anchorDoc = !isHub && selectedPath && scan?.root ? findDocByPath(scan.root, selectedPath) : null;
+  const anchorDoc = !isHub && selectedPath && scan ? findDocByPath(scan.workspaces, selectedPath) : null;
   const anchorName = isHub
     ? view.kind === 'workspace'
       ? (view.path.split('/').pop() ?? view.path)
@@ -182,7 +183,7 @@ export function RightPane(): JSX.Element {
       ? { kind: 'workspace' as const, path: hubWorkspacePath }
       : selectedPath
         ? { kind: 'document' as const, path: selectedPath }
-        : { kind: 'workspace' as const, path: '.iris' };
+        : { kind: 'workspace' as const, path: DEFAULT_WORKSPACE_PATH };
     // Navigation and selection live in openIrisAgent so every entry point
     // (left-pane +, this +, launch pad) behaves the same; the render-time
     // anchorKey captured here is stale once the view navigates.

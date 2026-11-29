@@ -436,11 +436,7 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
     CHANNELS.WORKSPACE_CREATE,
     (
       event,
-      payload: {
-        parentPath: string;
-        name: string;
-        template: 'standard' | 'empty';
-      } & ProjectScopedPayload,
+      payload: { name: string } & ProjectScopedPayload,
     ) => {
       const ctx = requireContext(event);
       requireProjectScope(ctx, payload, CHANNELS.WORKSPACE_CREATE);
@@ -815,6 +811,7 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
         type: import('@shared/types').DocType;
         title: string;
         format?: import('@shared/html-doc').DocFormat;
+        sectionPath?: string;
       } & ProjectScopedPayload,
     ): Promise<{ path: string }> => {
       const ctx = requireContext(event);
@@ -832,6 +829,41 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
       const ctx = requireContext(event);
       requireProjectScope(ctx, payload, CHANNELS.DOC_DELETE);
       return ctx.projectManager.deleteDoc(payload.path, (path) => shell.trashItem(path));
+    },
+  );
+
+  ipcMain.handle(
+    CHANNELS.DOC_MOVE,
+    async (
+      event,
+      payload: { path: string; sectionPath: string } & ProjectScopedPayload,
+    ): Promise<import('@shared/types').DocMoveResult> => {
+      const ctx = requireContext(event);
+      const scope = requireProjectScope(ctx, payload, CHANNELS.DOC_MOVE);
+      const result = await ctx.projectManager.moveDoc(payload);
+      // Retarget live sessions BEFORE the watcher reports the unlink, so a
+      // moved document never orphans its terminals.
+      ctx.terminalSessionManager.retargetDocuments(result.moves, scope);
+      return result;
+    },
+  );
+
+  ipcMain.handle(
+    CHANNELS.SECTION_RENAME,
+    async (
+      event,
+      payload: {
+        workspacePath: string;
+        type: import('@shared/types').DocType;
+        sectionPath: string;
+        newName: string;
+      } & ProjectScopedPayload,
+    ): Promise<import('@shared/types').DocMoveResult & { sectionPath: string }> => {
+      const ctx = requireContext(event);
+      const scope = requireProjectScope(ctx, payload, CHANNELS.SECTION_RENAME);
+      const result = await ctx.projectManager.renameSection(payload);
+      ctx.terminalSessionManager.retargetDocuments(result.moves, scope);
+      return result;
     },
   );
 

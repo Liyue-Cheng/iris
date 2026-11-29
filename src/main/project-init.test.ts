@@ -13,7 +13,8 @@ let pm: ProjectManager;
 
 beforeEach(async () => {
   dir = await createTempDataDir('iris-init-');
-  await fs.mkdir(join(dir, '.iris'));
+  // A layout-v2 project whose default workspace has no typed folders yet.
+  await fs.mkdir(join(dir, '.iris', 'default'), { recursive: true });
   pm = new ProjectManager();
   await pm.open(dir);
 });
@@ -36,11 +37,11 @@ describe('initIris', () => {
   it('creates folders, software guidance, and versioned project settings', async () => {
     const result = await init(pm);
     expect(result.createdFolders.sort()).toEqual(
-      ['.iris/issue', '.iris/misc', '.iris/report', '.iris/status'].sort(),
+      ['.iris/default/issue', '.iris/default/misc', '.iris/default/report', '.iris/default/status'].sort(),
     );
     expect(result.agentsMd).toBe('created');
     expect(result.createdExternalFile).toBe(true);
-    await expect(fs.readFile(join(dir, '.iris', 'external.txt'), 'utf8')).resolves.toBe('');
+    await expect(fs.readFile(join(dir, '.iris', 'default', 'external.txt'), 'utf8')).resolves.toBe('');
     await expect(fs.access(join(dir, '.iris', 'CONVENTIONS.md'))).rejects.toThrow();
     await expect(fs.access(join(dir, '.iris', 'styles.json'))).rejects.toThrow();
     expect(await readProjectSettings(dir)).toMatchObject({
@@ -314,26 +315,23 @@ describe('createWorkspace', () => {
     await init(pm);
   });
 
-  it('creates standard and empty workspace shapes', async () => {
-    await pm.createWorkspace({ parentPath: '.iris', name: 'spike-x', template: 'standard' });
-    await pm.createWorkspace({ parentPath: '.iris', name: 'notes', template: 'empty' });
+  it('creates a visible peer workspace with the standard shape', async () => {
+    await pm.createWorkspace({ name: 'spike-x' });
     await expect(fs.readFile(join(dir, '.iris', 'spike-x', 'external.txt'), 'utf8')).resolves.toBe('');
-    await expect(fs.access(join(dir, '.iris', 'notes', 'external.txt'))).rejects.toThrow();
     const scan = await pm.scan();
-    expect(scan.root!.children.map((child) => child.path)).toContain('.iris/spike-x');
-    expect(scan.root!.children.map((child) => child.path)).not.toContain('.iris/notes');
+    expect(scan.workspaces.map((ws) => ws.path)).toEqual(['.iris/default', '.iris/spike-x']);
   });
 
   it('rejects reserved and duplicate names', async () => {
     await expect(
-      pm.createWorkspace({ parentPath: '.iris', name: 'status', template: 'standard' }),
+      pm.createWorkspace({ name: 'status' }),
     ).rejects.toMatchObject({ code: 'InvalidPayload' } satisfies Partial<ProjectError>);
     await expect(
-      pm.createWorkspace({ parentPath: '.iris', name: 'a/b', template: 'standard' }),
+      pm.createWorkspace({ name: 'a/b' }),
     ).rejects.toMatchObject({ code: 'InvalidPayload' } satisfies Partial<ProjectError>);
-    await pm.createWorkspace({ parentPath: '.iris', name: 'spike-x', template: 'standard' });
+    await pm.createWorkspace({ name: 'spike-x' });
     await expect(
-      pm.createWorkspace({ parentPath: '.iris', name: 'spike-x', template: 'standard' }),
+      pm.createWorkspace({ name: 'spike-x' }),
     ).rejects.toMatchObject({ code: 'WriteFailed' } satisfies Partial<ProjectError>);
   });
 });

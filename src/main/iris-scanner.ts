@@ -1,15 +1,20 @@
 /**
  * @file src/main/iris-scanner.ts
- * @purpose The protocol's read side — project the .iris/ tree into the
- *   workspace/type/doc data model. This is the deterministic rendering
- *   layer's load-bearing wall (software-definition.md §2/§3):
+ * @purpose The protocol's read side — project `.iris/` (layout v2) into the
+ *   flat workspace/type/section/doc data model. This is the deterministic
+ *   rendering layer's load-bearing wall (software-definition.md §2/§3):
  *
- *   - Name-is-type, recursive: a folder named status/issue/report/misc at
- *     ANY depth is a typed folder; a doc's type comes from its NEAREST
- *     enclosing typed folder.
- *   - Workspaces are inferred, never declared: any folder containing at
- *     least one typed folder is a workspace. `.iris/` is the root workspace.
- *   - A doc belongs to the nearest enclosing workspace.
+ *     .iris/<workspace>/<type>/<section...>/<doc>
+ *
+ *   - Position decides meaning; nothing is inferred from folder contents
+ *     below the workspace level. `.iris/default/` is the default workspace;
+ *     every other direct child of `.iris/` holding a typed folder is a peer.
+ *   - Typed folders exist only directly under a workspace root.
+ *   - Every directory below a typed folder is a section, whatever its name:
+ *     `issue/report/` is the section `report`, never a re-typed subtree.
+ *   - The legacy layout (typed folders directly under `.iris/`) is refused
+ *     with a LegacyLayout error and no partial projection. See
+ *     src/shared/layout.ts for the grammar.
  *
  *   Keys are hard (folder names, frontmatter keys parsed literally); values
  *   are soft (`status:` etc. pass through verbatim — no validation here,
@@ -32,23 +37,35 @@ import {
   DOC_TYPES,
   type DocType,
   type IrisDoc,
+  type IrisLayoutError,
   type IrisScanResult,
   type IrisWorkspace,
   type RawTreeNode,
 } from '@shared/types';
+import {
+  classifyLayout,
+  DEFAULT_WORKSPACE_NAME,
+  IRIS_DIR,
+  isDocType,
+  LEGACY_LAYOUT_MESSAGE,
+  MIXED_LAYOUT_MESSAGE,
+  validateWorkspaceName,
+  workspaceRootPath,
+  type LayoutState,
+} from '@shared/layout';
 import { logger } from './logger';
 import { ExternalPathManager } from './external-path-manager';
 
-const IRIS_DIR = '.iris';
 const externalPathManager = new ExternalPathManager();
-
-function isDocType(name: string): name is DocType {
-  return (DOC_TYPES as readonly string[]).includes(name);
-}
 
 /** Companion asset directories are opaque leaves to the PM projection. */
 function isAssetDir(name: string): boolean {
   return name.toLowerCase().endsWith('.assets');
+}
+
+/** Hidden directories (staging, tooling) never become sections. */
+function isHiddenDir(name: string): boolean {
+  return name.startsWith('.');
 }
 
 /** Project-relative path with forward slashes (protocol portable form). */
@@ -136,6 +153,7 @@ async function readDocMeta(
   absPath: string,
   type: DocType,
   workspacePath: string,
+  sectionPath: string,
 ): Promise<IrisDoc> {
   let text = '';
   let mtimeMs = 0;
@@ -158,6 +176,7 @@ async function readDocMeta(
     name: basename(absPath),
     type,
     workspacePath,
+    sectionPath,
     title: fmString(frontmatter, 'title'),
     status: fmString(frontmatter, 'status'),
     frontmatter,
@@ -168,166 +187,116 @@ async function readDocMeta(
 }
 
 /**
- * Recursively collect docs inside a typed folder. Sub-DIRECTORIES inside a
- * typed folder are free-form (tree shape is soft) — UNLESS a subdir is
- * itself a workspace (contains typed folders): that subtree belongs to the
- * nested workspace and is handled by scanWorkspaceDir, not here.
+ * Collect docs below a typed folder. Every non-hidden, non-asset
+ * subdirectory is a section (recursively); its name never changes the type
+ * or the workspace.
  */
 async function collectTypedDocs(
   projectRoot: string,
-  typedDirAbs: string,
+  dirAbs: string,
   type: DocType,
   workspacePath: string,
-  nestedWorkspaces: IrisWorkspace[],
+  sectionPath: string,
 ): Promise<IrisDoc[]> {
   const docs: IrisDoc[] = [];
-  const { dirs, files } = await listDir(typedDirAbs);
+  const { dirs, files } = await listDir(dirAbs);
 
   for (const f of files) {
     if (!isIrisDocFileName(f.name)) continue;
-    docs.push(await readDocMeta(projectRoot, f.abs, type, workspacePath));
+    docs.push(await readDocMeta(projectRoot, f.abs, type, workspacePath, sectionPath));
   }
 
   for (const d of dirs) {
-    if (isAssetDir(d.name)) continue;
-    if (await isWorkspaceDir(d.abs)) {
-      // Nested workspaces retain their own document types in every folder.
-      nestedWorkspaces.push(
-        await scanWorkspaceDir(projectRoot, d.abs),
-      );
-    } else if (isDocType(d.name)) {
-      // A typed folder nested directly inside another typed folder re-types
-      // its subtree (nearest-typed-folder rule).
-      docs.push(
-        ...(await collectTypedDocs(
-          projectRoot,
-          d.abs,
-          d.name,
-          workspacePath,
-          nestedWorkspaces,
-        )),
-      );
-    } else {
-      // Free-form subdir: same type continues to apply.
-      docs.push(
-        ...(await collectTypedDocs(
-          projectRoot,
-          d.abs,
-          type,
-          workspacePath,
-          nestedWorkspaces,
-        )),
-      );
-    }
+    if (isAssetDir(d.name) || isHiddenDir(d.name)) continue;
+    const child = sectionPath === '' ? d.name : `${sectionPath}/${d.name}`;
+    docs.push(...(await collectTypedDocs(projectRoot, d.abs, type, workspacePath, child)));
   }
   return docs;
 }
 
-/** A folder is a workspace iff it directly contains at least one typed folder. */
-async function isWorkspaceDir(abs: string): Promise<boolean> {
-  const { dirs } = await listDir(abs);
-  return dirs.some((d) => isDocType(d.name));
-}
-
-/**
- * Scan a workspace directory: typed-folder children become this workspace's
- * docs; non-typed dirs are searched for nested workspaces; loose .md files
- * at a workspace root (for example, index.md) are not typed docs and
- * stay out of the lens tree (visible via the raw tree).
- */
+/** Scan one workspace root: only its direct typed folders hold docs. */
 async function scanWorkspaceDir(
   projectRoot: string,
   wsAbs: string,
+  typedDirs: readonly { name: DocType; abs: string }[],
+  isDefault: boolean,
 ): Promise<IrisWorkspace> {
   const wsRel = toRel(projectRoot, wsAbs);
   const ws: IrisWorkspace = {
     path: wsRel,
     name: basename(wsAbs),
+    isDefault,
     docs: [],
     external: await externalPathManager.list(projectRoot, wsRel),
-    children: [],
   };
-
-  const { dirs } = await listDir(wsAbs);
-  for (const d of dirs) {
-    if (isAssetDir(d.name)) continue;
-    if (isDocType(d.name)) {
-      ws.docs.push(
-        ...(await collectTypedDocs(
-          projectRoot,
-          d.abs,
-          d.name,
-          wsRel,
-          ws.children,
-        )),
-      );
-    } else if (await containsWorkspaceSomewhere(d.abs)) {
-      // Non-typed folder that (transitively) holds workspaces: descend so
-      // arbitrarily organized sub-workspaces are still found.
-      ws.children.push(...(await findWorkspaces(projectRoot, d.abs)));
-    }
+  for (const d of typedDirs) {
+    ws.docs.push(...(await collectTypedDocs(projectRoot, d.abs, d.name, wsRel, '')));
   }
-
   ws.docs.sort((a, b) => a.path.localeCompare(b.path));
-  ws.children.sort((a, b) => a.path.localeCompare(b.path));
   return ws;
 }
 
-/** Depth-first: does any descendant folder qualify as a workspace? */
-async function containsWorkspaceSomewhere(abs: string): Promise<boolean> {
-  if (await isWorkspaceDir(abs)) return true;
-  const { dirs } = await listDir(abs);
-  for (const d of dirs) {
-    if (isAssetDir(d.name)) continue;
-    if (await containsWorkspaceSomewhere(d.abs)) return true;
-  }
-  return false;
+function typedChildren(listing: DirListing): { name: DocType; abs: string }[] {
+  return listing.dirs
+    .filter((d): d is { name: DocType; abs: string } => isDocType(d.name))
+    .sort((a, b) => DOC_TYPES.indexOf(a.name) - DOC_TYPES.indexOf(b.name));
 }
 
-/** Collect the SHALLOWEST workspaces under a non-typed dir. */
-async function findWorkspaces(
-  projectRoot: string,
-  abs: string,
-): Promise<IrisWorkspace[]> {
-  if (await isWorkspaceDir(abs)) {
-    return [await scanWorkspaceDir(projectRoot, abs)];
+function layoutError(state: LayoutState): IrisLayoutError | null {
+  if (state === 'legacy') return { code: 'LegacyLayout', message: LEGACY_LAYOUT_MESSAGE };
+  if (state === 'mixed') return { code: 'MixedLayout', message: MIXED_LAYOUT_MESSAGE };
+  return null;
+}
+
+/** Classify `.iris/` by its top level (no writes, no recursion). */
+export async function detectLayout(projectRoot: string): Promise<LayoutState> {
+  const irisAbs = join(projectRoot, IRIS_DIR);
+  let dirs: string[] | null = null;
+  try {
+    if ((await fs.stat(irisAbs)).isDirectory()) dirs = (await listDir(irisAbs)).dirs.map((d) => d.name);
+  } catch {
+    dirs = null;
   }
-  const out: IrisWorkspace[] = [];
-  const { dirs } = await listDir(abs);
-  for (const d of dirs) {
-    if (isAssetDir(d.name)) continue;
-    out.push(...(await findWorkspaces(projectRoot, d.abs)));
-  }
-  return out;
+  return classifyLayout({ dirs });
 }
 
 /** Scan a project. Cheap full rescan (M1 granularity — .iris trees are small). */
 export async function scanProject(projectRoot: string): Promise<IrisScanResult> {
   const projectName = basename(projectRoot);
   const irisAbs = join(projectRoot, IRIS_DIR);
+  const base = { projectRoot, projectName, workspaces: [] as IrisWorkspace[], scannedAt: Date.now() };
 
-  let hasIris = false;
+  let irisListing: DirListing | null = null;
   try {
-    hasIris = (await fs.stat(irisAbs)).isDirectory();
+    if ((await fs.stat(irisAbs)).isDirectory()) irisListing = await listDir(irisAbs);
   } catch {
-    hasIris = false;
+    irisListing = null;
   }
 
-  if (!hasIris) {
-    const result = {
-      projectRoot,
-      projectName,
-      hasIris: false,
-      root: null,
-      scannedAt: Date.now(),
-    };
-    return result;
-  }
+  const state = classifyLayout({ dirs: irisListing?.dirs.map((d) => d.name) ?? null });
+  const error = layoutError(state);
+  if (error) return { ...base, hasIris: true, layoutError: error };
+  if (state !== 'v2' || !irisListing) return { ...base, hasIris: false, layoutError: null };
 
-  const root = await scanWorkspaceDir(projectRoot, irisAbs);
-  root.name = projectName; // root workspace displays the project's name
-  const result = { projectRoot, projectName, hasIris: true, root, scannedAt: Date.now() };
-  return result;
+  const workspaces: IrisWorkspace[] = [];
+  const peers = [...irisListing.dirs].sort((a, b) => a.name.localeCompare(b.name));
+  for (const d of peers) {
+    const isDefault = d.name === DEFAULT_WORKSPACE_NAME;
+    if (!isDefault && validateWorkspaceName(d.name) !== null) continue;
+    const listing = await listDir(d.abs);
+    const typed = typedChildren(listing);
+    // The default workspace is recognized by name; a peer needs a typed folder.
+    if (!isDefault && typed.length === 0) continue;
+    const ws = await scanWorkspaceDir(projectRoot, d.abs, typed, isDefault);
+    if (isDefault) {
+      ws.name = projectName; // the default workspace displays the project's name
+      ws.path = workspaceRootPath(DEFAULT_WORKSPACE_NAME);
+      workspaces.unshift(ws);
+    } else {
+      workspaces.push(ws);
+    }
+  }
+  return { ...base, hasIris: true, workspaces, layoutError: null };
 }
 
 /** Raw file tree of the complete project (escape-hatch view). Dirs first, then files. */

@@ -30,6 +30,7 @@ import {
 import { logger } from './logger';
 import { mainT } from './i18n';
 import { writeFileAtomic } from './atomic-write';
+import { DEFAULT_WORKSPACE_PATH } from '@shared/layout';
 
 /** ~/.iris/focus-context.ps1 — always the REAL ~/.iris (hooks written into
  *  agent configs must keep working whether Iris runs as dev or packaged). */
@@ -71,8 +72,8 @@ if ($focus) {
   } else {
   Write-Output ('Iris: This terminal was started by Iris; project root: ' + $root + '; workspace: ' + $workspace)
   Write-Output ('<iris-workspace path="' + $workspace + '">')
-  if ($workspace -eq '.iris') {
-    Write-Output 'This is a project-root hub session. This session has no focused document. FOCUS_DOC is unset, and no <iris-focus> block is injected. Do not read or infer a focused document; use the user''s request to determine what to inspect or change.'
+  if ($workspace -eq '${DEFAULT_WORKSPACE_PATH}') {
+    Write-Output 'This is a project-root hub session (default workspace). This session has no focused document. FOCUS_DOC is unset, and no <iris-focus> block is injected. Do not read or infer a focused document; use the user''s request to determine what to inspect or change.'
   } else {
     Write-Output ('This is a workspace hub session opened from ' + $workspace + '. This session has no focused document. FOCUS_DOC is unset, and no <iris-focus> block is injected. Do not read or infer a focused document; use the user''s request to determine what to inspect or change.')
   }

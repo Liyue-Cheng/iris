@@ -85,15 +85,18 @@ my-project/
 |-- AGENTS.md
 |-- .iris/
 |   |-- settings.json
-|   |-- external.txt
-|   |-- status/
-|   |   `-- architecture.md
-|   |-- issue/
-|   |   |-- 2026-08-08-fix-auth.md
-|   |   `-- 2026-08-08-fix-auth.assets/
-|   |-- report/
-|   |   `-- 2026-08-08-auth-review.md
-|   |-- misc/
+|   |-- default/
+|   |   |-- external.txt
+|   |   |-- status/
+|   |   |   `-- architecture.md
+|   |   |-- issue/
+|   |   |   |-- 2026-08-08-fix-auth.md
+|   |   |   |-- 2026-08-08-fix-auth.assets/
+|   |   |   `-- packaging/
+|   |   |       `-- 2026-08-09-sign-builds.md
+|   |   |-- report/
+|   |   |   `-- 2026-08-08-auth-review.md
+|   |   `-- misc/
 |   `-- spike-new-parser/
 |       |-- status/
 |       |-- issue/
@@ -101,7 +104,7 @@ my-project/
 `-- src/
 ```
 
-Four folder names have built-in meaning wherever they appear inside `.iris/`:
+Every document path has one shape: `.iris/<workspace>/<type>/<section...>/<doc>`. The four typed folders sit directly in a workspace root and have built-in meaning:
 
 | Folder | Time orientation | Purpose |
 | --- | --- | --- |
@@ -110,7 +113,7 @@ Four folder names have built-in meaning wherever they appear inside `.iris/`:
 | `report/` | Dated past | Reviews, analyses, summaries, and other deliverables |
 | `misc/` | Outside the workflow | Human scratch space with no freshness contract |
 
-The nearest typed folder decides a document's type. Any directory that directly contains a typed folder is inferred as a workspace. There is no workspace manifest or database. A workspace under `report/` is not automatically archived; activity depends on each document's status. The project root's `.iris/settings.json` stores project prompts and toolbar configuration. Each workspace may have an optional `external.txt` association index.
+`.iris/default/` is the default workspace; every other direct child of `.iris/` that contains a typed folder is a peer workspace. Workspaces never nest, and there is no workspace manifest or database. Folders below a typed folder are sections (nestable, any name) that group documents by topic without changing their type or workspace. The project root's `.iris/settings.json` stores project prompts, toolbar configuration and `layoutVersion: 2`. Each workspace may have an optional `external.txt` association index. Projects in the legacy layout (typed folders directly under `.iris/`) must be migrated first; see the [manual migration guide](./docs/手工迁移指南.md).
 
 Frontmatter keys are literal interfaces, while values remain flexible:
 
@@ -142,7 +145,7 @@ The Electron app is the reference implementation and operational control plane f
 
 - Recursive `.iris/` scanning and live filesystem projection
 - A document lens, a project file tree, and workspace external file associations
-- Project initialization and inferred sub-workspaces
+- Project initialization, peer workspaces and sections inside each type (create, drag to move, rename)
 - Type-specific collection views
 - WYSIWYG Markdown editing with a source-mode escape hatch
 - Managed document assets
@@ -164,7 +167,7 @@ The embedded Iris Agent is disabled by default and requires your own model provi
 A document session receives:
 
 ```text
-FOCUS_DOC=.iris/issue/2026-08-08-fix-auth.md
+FOCUS_DOC=.iris/default/issue/2026-08-08-fix-auth.md
 ```
 
 A workspace hub session receives `IRIS_WORKSPACE_PATH` and deliberately has no focused document.
@@ -374,7 +377,7 @@ Key technologies include Electron, TypeScript, React 18, Tailwind CSS, Radix UI,
 
 `0.1.0` is the source version selected for the first release without a prerelease suffix, continuing the beta series' workflow of `.iris/` documents, external agent CLIs, terminals, and local Git. Protocols and interactions may continue to evolve during `0.x`; this is not a frozen 1.0 interface.
 
-The embedded Iris Agent remains experimental and disabled by default. A source version number does not establish release readiness; see the [release review](./.iris/issue/2026-09-28-发布前检查.md) for findings and outstanding verification.
+The embedded Iris Agent remains experimental and disabled by default. A source version number does not establish release readiness; see the [release review](./.iris/default/issue/2026-09-28-发布前检查.md) for findings and outstanding verification.
 
 Bug reports and focused design discussions are welcome through [GitHub Issues](https://github.com/Liyue-Cheng/iris/issues).
 

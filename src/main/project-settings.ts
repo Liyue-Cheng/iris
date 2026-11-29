@@ -9,8 +9,9 @@ import type {
 } from '@shared/types';
 import { FOREIGN_AGENT_ENTRIES } from './iris-templates';
 import { writeFileAtomic } from './atomic-write';
+import { LAYOUT_VERSION, PROJECT_SETTINGS_PATH } from '@shared/layout';
 
-export const PROJECT_SETTINGS_RELATIVE_PATH = '.iris/settings.json';
+export const PROJECT_SETTINGS_RELATIVE_PATH = PROJECT_SETTINGS_PATH;
 export const MISSING_PROJECT_SETTINGS_REVISION = 'missing';
 export const MAX_PROJECT_TOOLBAR_ACTIONS = 32;
 export const MAX_PROJECT_ICON_LENGTH = 80;
@@ -390,6 +391,25 @@ export async function updateProjectEntries(
     prompts: isRecord(raw.prompts) ? raw.prompts : { project: '' },
     agentContext: { entries: normalized },
     toolbar: isRecord(raw.toolbar) ? raw.toolbar : { actions: [] },
+  }));
+}
+
+/**
+ * Stamp the .iris layout version (layout v2) into settings.json, keeping every
+ * other field. Independent from the settings schema `version`.
+ */
+export async function ensureProjectLayoutVersion(root: string): Promise<ProjectSettingsFileSnapshot> {
+  const current = await readProjectSettings(root);
+  if (current.error) throw new ProjectSettingsError('InvalidSettings', current.error);
+  const file = await readFile(root);
+  if (file.text !== null) {
+    const parsed = parseSettings(file.text);
+    if (parsed.raw?.layoutVersion === LAYOUT_VERSION) return current;
+  }
+  return updateProjectSettings(root, current.revision, (raw) => ({
+    ...raw,
+    version: 1,
+    layoutVersion: LAYOUT_VERSION,
   }));
 }
 

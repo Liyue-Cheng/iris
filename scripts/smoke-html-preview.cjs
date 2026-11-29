@@ -5,7 +5,7 @@ const { join, dirname } = require('node:path');
 const { createServer } = require('node:http');
 const assert = require('node:assert/strict');
 
-const path = '.iris/report/preview.html';
+const path = '.iris/default/report/preview.html';
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j7WQAAAAASUVORK5CYII=', 'base64');
 
 function page(remote = '') {
@@ -23,7 +23,7 @@ catch { document.body.dataset.parent = 'blocked'; }
 
 exports.prepare = (profile) => {
   const root = join(profile, 'project');
-  const assets = join(root, '.iris/report/preview.assets');
+  const assets = join(root, '.iris/default/report/preview.assets');
   mkdirSync(assets, { recursive: true });
   writeFileSync(join(assets, 'pixel.png'), png);
   writeFileSync(join(root, path), page());

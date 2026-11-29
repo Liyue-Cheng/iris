@@ -18,7 +18,8 @@ function scan(root: string): IrisScanResult {
     projectRoot: root,
     projectName: root.split(/[\\/]/).at(-1) ?? root,
     hasIris: false,
-    root: null,
+    workspaces: [],
+    layoutError: null,
     scannedAt: 1,
   };
 }

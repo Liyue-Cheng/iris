@@ -61,8 +61,8 @@ function deferred() {
 const scope = { root: 'E:/audit/a', generation: 501 };
 function opened() {
   projectStore.handleOpened({ scope, sessions: [], scan: { projectRoot: scope.root, projectName: 'audit', hasIris: true,
-    scannedAt: 1, root: { path: '.iris', name: 'audit', docs: [], children: [],
-      external: { workspacePath: '.iris', manifestPath: '.iris/external.txt', exists: false, entries: [], diagnostics: [] } } } });
+    scannedAt: 1, layoutError: null, workspaces: [{ path: '.iris/default', name: 'audit', isDefault: true, docs: [],
+      external: { workspacePath: '.iris/default', manifestPath: '.iris/default/external.txt', exists: false, entries: [], diagnostics: [] } }] } });
   irisAgentStore.reset([{
     id: 'agent-1', projectRoot: scope.root, projectGeneration: scope.generation,
     revision: 1, state: 'ready',
@@ -73,12 +73,12 @@ it('AssetPanel for document B discards the late error from document A after B su
   opened();
   const old = deferred(); const current = deferred();
   mocks.invoke.mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise);
-  await act(async () => root.render(createElement(AssetPanel, { docPath: '.iris/issue/a.md', open: true, onOpenChange: () => {} })));
-  await act(async () => root.render(createElement(AssetPanel, { docPath: '.iris/issue/b.md', open: true, onOpenChange: () => {} })));
+  await act(async () => root.render(createElement(AssetPanel, { docPath: '.iris/default/issue/a.md', open: true, onOpenChange: () => {} })));
+  await act(async () => root.render(createElement(AssetPanel, { docPath: '.iris/default/issue/b.md', open: true, onOpenChange: () => {} })));
   expect(mocks.invoke.mock.calls.map(([channel, payload]) => [channel, payload.docPath])).toEqual([
-    [CHANNELS.ASSET_LIST, '.iris/issue/a.md'], [CHANNELS.ASSET_LIST, '.iris/issue/b.md'],
+    [CHANNELS.ASSET_LIST, '.iris/default/issue/a.md'], [CHANNELS.ASSET_LIST, '.iris/default/issue/b.md'],
   ]);
-  await act(async () => current.resolve({ docPath: '.iris/issue/b.md', directoryPath: '.iris/issue/b.assets', assets: [], associated: [] }));
+  await act(async () => current.resolve({ docPath: '.iris/default/issue/b.md', directoryPath: '.iris/default/issue/b.assets', assets: [], associated: [] }));
   expect(host.textContent).not.toContain('old document A failed');
   await act(async () => old.reject(new Error('old document A failed')));
   expect(host.textContent).not.toContain('old document A failed');
@@ -111,11 +111,11 @@ it('an older refresh cannot restore an error after a watcher refresh succeeds', 
   opened();
   const old = deferred(); const current = deferred();
   mocks.invoke.mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise);
-  const path = '.iris/issue/a.md';
+  const path = '.iris/default/issue/a.md';
   await act(async () => root.render(createElement(AssetPanel, { docPath: path, open: true, onOpenChange: () => {} })));
   const listener = (mocks.on.mock.calls[0] as unknown as [string, (event: unknown) => void])[1];
   await act(async () => listener({ changes: [{ path }] }));
-  await act(async () => current.resolve({ directoryPath: '.iris/issue/a.assets', assets: [], associated: [] }));
+  await act(async () => current.resolve({ directoryPath: '.iris/default/issue/a.assets', assets: [], associated: [] }));
   await act(async () => old.reject(new Error('older refresh failed')));
   expect(host.textContent).not.toContain('older refresh failed');
   expect(mocks.invoke).toHaveBeenCalledTimes(2);
@@ -125,7 +125,7 @@ it('the same document path in a new project does not inherit the old resource er
   opened();
   const old = deferred();
   mocks.invoke.mockReturnValueOnce(old.promise).mockResolvedValue({ assets: [], associated: [] });
-  await act(async () => root.render(createElement(AssetPanel, { docPath: '.iris/issue/a.md', open: true, onOpenChange: () => {} })));
+  await act(async () => root.render(createElement(AssetPanel, { docPath: '.iris/default/issue/a.md', open: true, onOpenChange: () => {} })));
   const next = { root: 'E:/audit/b', generation: 502 };
   await act(async () => projectScopeState.set(next));
   await act(async () => old.reject(new Error('old project error')));
@@ -138,8 +138,8 @@ it('closing and reopening the panel retires a pending path picker without linkin
   opened();
   const picker = deferred();
   mocks.invoke.mockImplementation((channel: string) => channel === CHANNELS.DIALOG_PICK_ASSET_PATH
-    ? picker.promise : Promise.resolve({ directoryPath: '.iris/issue/a.assets', assets: [], associated: [] }));
-  const props = { docPath: '.iris/issue/a.md', open: true, onOpenChange: () => {} };
+    ? picker.promise : Promise.resolve({ directoryPath: '.iris/default/issue/a.assets', assets: [], associated: [] }));
+  const props = { docPath: '.iris/default/issue/a.md', open: true, onOpenChange: () => {} };
   await act(async () => root.render(createElement(AssetPanel, props)));
   const add = Array.from(host.querySelectorAll('button')).find(el => el.textContent?.includes('editor.addAssociatedFile'))!;
   await act(async () => add.click());
@@ -152,13 +152,13 @@ it('closing and reopening the panel retires a pending path picker without linkin
 it('a delayed file read cannot import into a document or project after its panel is retired', async () => {
   opened();
   const bytes = deferred();
-  mocks.invoke.mockResolvedValue({ directoryPath: '.iris/issue/a.assets', assets: [], associated: [] });
-  const props = { docPath: '.iris/issue/a.md', open: true, onOpenChange: () => {} };
+  mocks.invoke.mockResolvedValue({ directoryPath: '.iris/default/issue/a.assets', assets: [], associated: [] });
+  const props = { docPath: '.iris/default/issue/a.md', open: true, onOpenChange: () => {} };
   await act(async () => root.render(createElement(AssetPanel, props)));
   const input = host.querySelector('input')!;
   Object.defineProperty(input, 'files', { value: [{ name: 'test.png', type: 'image/png', arrayBuffer: () => bytes.promise }] });
   await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })));
-  await act(async () => root.render(createElement(AssetPanel, { ...props, docPath: '.iris/issue/b.md' })));
+  await act(async () => root.render(createElement(AssetPanel, { ...props, docPath: '.iris/default/issue/b.md' })));
   await act(async () => bytes.resolve(new Uint8Array([1]).buffer));
   expect(mocks.dispatch).not.toHaveBeenCalled();
   expect(host.textContent).not.toContain('Asset import belongs');

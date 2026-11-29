@@ -85,12 +85,9 @@ export const projectISA: Record<string, InstructionDefinition> = {
 
   'workspace.create': {
     meta: {
-      description: 'Create a sub-workspace (standard four folders / empty) — human gesture only',
+      description: 'Create a peer workspace .iris/<name>/ with the four typed folders — human gesture only',
       category: 'system',
-      resourceIdentifier: (p: { parentPath: string }) => [
-        projectScopeRead(),
-        `docdir:${p.parentPath}`,
-      ],
+      resourceIdentifier: () => [projectScopeRead(), 'docdir:workspaces'],
       schedulingStrategy: 'read-write',
       priority: 5,
       timeout: 10000,

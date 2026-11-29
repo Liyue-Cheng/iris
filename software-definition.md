@@ -53,36 +53,57 @@ App 关了,文件夹还是好用的纯文本;`$FOCUS_DOC` 没被读,人补一句
 
 ```
 my-project/
-├── AGENTS.md                 # 项目级标准入口(非 Iris 拥有)。只追加一段引导。
-├── .iris/                    # Iris 的项目级命名空间(根工作区)
-│   ├── CONVENTIONS.md        # 宪法本体。手写一次。App 只读,agent 不许动。
-│   ├── external.txt          # 工作区级外部文件/目录引用，一行一个路径。
-│   ├── status/               # 当前真相。AI 实时维护。带 commit 戳。
-│   ├── issue/                # 待处理的事和已知问题。
-│   │   ├── auth.md
-│   │   └── auth.assets/      # auth.md 独占的资产目录,不参与 PM 扫描。
-│   ├── report/               # 一次性快照,只追加归档。
-│   ├── misc/                 # 人的草稿。系统外。
-│   └── spike-auth/           # ← 一个子工作区(任意名字,内含类型文件夹)
+├── AGENTS.md                 # 项目级标准入口(非 Iris 拥有)。Iris 只维护其中的 <iris-software>/<iris-project> 块。
+├── .iris/                    # Iris 的项目级命名空间
+│   ├── settings.json         # 项目设置(含 layoutVersion: 2)
+│   ├── styles.json           # 项目样式(可选)
+│   ├── default/              # 默认工作区(保留名)
+│   │   ├── external.txt      # 工作区级外部文件/目录引用，一行一个路径。
+│   │   ├── index.md          # 工作区级元数据(可选)
+│   │   ├── status/           # 当前真相。AI 实时维护。带 commit 戳。
+│   │   ├── issue/            # 待处理的事和已知问题。
+│   │   │   ├── auth.md
+│   │   │   ├── auth.assets/  # auth.md 独占的资产目录,不参与 PM 扫描。
+│   │   │   └── packaging/    # ← 栏目:类型文件夹下的子目录,可嵌套
+│   │   ├── report/           # 一次性快照,只追加归档。
+│   │   └── misc/             # 人的草稿。系统外。
+│   └── spike-auth/           # ← 一个并列工作区(任意名字,内含类型文件夹)
 │       ├── status/
 │       ├── issue/
 │       └── report/
 └── (你的代码和其他文件)
 ```
 
-### 一条递归规则:名字即类型
+### 布局 v2:位置决定语义
 
-协议最承重的一条规则,递归生效:**叫 `status/`、`issue/`、`report/`、`misc/` 的文件夹,无论出现在 `.iris/` 树的任何深度,都按对应类型解析、渲染、分类。** 每篇 md 的类型由"最近的类型文件夹"决定。
+路径只有一种形状:
 
-### 工作区:推断,不声明
+```
+.iris/<workspace>/<type>/<section...>/<doc>
+```
 
-**任何包含了类型文件夹的文件夹,自动是一个工作区。** 没有注册表、没有 manifest——结构全部从文件系统本身读出。`.iris/` 根是默认工作区;子文件夹工作区用于独立探索、临时攻坚等子项目场景。
+- **workspace**:`.iris/` 的直接子目录。`default` 是保留的默认工作区;其他包含类型文件夹的直接子目录是与它**并列**的工作区。工作区不嵌套。
+- **type**:`status/`、`issue/`、`report/`、`misc/`,只能是工作区根的直接子目录。
+- **section(栏目)**:类型文件夹下的任意子目录,可嵌套,名字随意(包括 `report`、`status` 这类类型名)。栏目只用于按主题分组,**永远不改变文档的类型或工作区**。
+- **doc**:`.md` / `.html` 文件。
 
-- **创建是人的手势**(走软件向导;模板:标准四文件夹 / 空自定义)。agent 未经要求不创建新工作区。
-- **作用域(词法)**:agent 写回时,写到包含 `$FOCUS_DOC` 的**最近一层工作区**。`$FOCUS_DOC` 的路径同时编码了类型和作用域。
-- **生死同域**:探索失败,删掉整个工作区文件夹一了百了;成功,把有价值的文档晋升到父级。
-- **工作区位置不改变行为**:位于 `report/` 等类型目录下的子工作区仍是普通工作区。文档按自身类型和状态展示，目录位置不触发灰化、操作限制或待办排除。
+`.iris/` 根上只放工作区目录与项目级文件(`settings.json`、`styles.json`)。保留名(大小写不敏感):`default`、四个类型名、项目级文件名。语义只由位置决定,不再从目录内容递归推断——这样外部文件管理器、git 拉取或 agent 新建的目录不会静默改变文档归属。布局的唯一实现是 `src/shared/layout.ts`。
+
+**旧布局**(类型文件夹直接位于 `.iris/` 下)不被兼容:App 打开时只报 `LegacyLayout` 错误,不渲染、不写入。迁移在 App 外手工完成,见 `docs/手工迁移指南.md`。
+
+### 工作区:并列,不嵌套
+
+工作区没有注册表、没有 manifest;`.iris/default/` 按名字识别,并列工作区按"直接子目录 + 至少一个类型文件夹"识别。并列工作区用于独立探索、临时攻坚等子项目场景。
+
+- **创建是人的手势**(走软件向导,总是创建四个类型文件夹和 `external.txt`)。agent 未经要求不创建新工作区。
+- **作用域(词法)**:agent 写回时,写到包含 `$FOCUS_DOC` 的工作区。`$FOCUS_DOC` 的路径同时编码了工作区、类型和栏目。
+- **生死同域**:探索失败,删掉整个工作区文件夹一了百了;成功,把有价值的文档移到默认工作区。
+- **集合与待办只属于一个工作区**:默认工作区的集合不包含并列工作区的文档。
 - **工作区级元数据**用一篇普通 `index.md` 放在工作区根上,目前不打算引入 manifest。
+
+### 栏目
+
+栏目由文档路径派生,没有文档的目录不显示(第一版不追踪空栏目)。人在左栏可以新建落在栏目里的文档、把文档拖到同类型的另一个栏目(或拖回类型根)、重命名栏目;移动会带上 companion 目录、重算该文档自身的相对链接,并让挂在该文档上的会话跟随新路径。跨类型移动不是移动,不提供。agent 默认把新文档写在类型文件夹本身,除非人或已有栏目明确要求。
 
 ### 四种新鲜度契约
 
@@ -129,24 +150,14 @@ companion 目录的内部文件，以及 `links.txt` 中登记的外部关联文
 
 左栏在对应工作区显示 External 区域。条目可由系统默认应用打开、在文件管理器中定位，并可拖入 Markdown 编辑器或终端以插入解析后的绝对路径。Raw 文件树只显示真实的 `external.txt` 并联动到该区域，不递归投影外部目录。Iris 只拥有引用行，不拥有目标生命周期；移除引用、删除文档或删除工作区都不得删除外部目标。
 
-### 规约的作用域链
+### 提示词的两层
 
-规约按"最近作用域优先"解析,从内到外:**工作区 ⊂ 项目 ⊂ 机器**。
+给 agent 的静态契约住在入口文件里(`AGENTS.md` 为标准入口,`CLAUDE.md` 等为镜像),分两块:
 
-**项目层** `.iris/CONVENTIONS.md`(进 git,团队共享)——描述**工作本身**的契约:文件夹语义、盖戳规则、写回作用域。凡是协作者解读这些文件时需要知道的东西,放在这一层。
+- **`<iris-software>`**:Iris 的不变协议(文件夹语义、布局文法、写回作用域、状态规则)。随软件发布,由 App 维护;内容见 `src/main/iris-templates.ts`。
+- **`<iris-project>`**:人写的项目指引,唯一真相在 `.iris/settings.json` 的 `prompts.project`,App 只做投影,不改写内容。
 
-**机器层** `~/.iris/CONVENTIONS.md`(不进 git,跟机器走)——描述**工作发生的环境**:本机事实清单。主体是 Environment 一节:公司加密软件(名称、干扰方式、白名单目录、绕法)、网络代理、虚拟机/真机、资源限制、权限、工具链怪癖。品味偏好放末尾当附注。
-
-- **归层试金石(可移植性)**:"换一台机器这句话就不成立"→ 机器层;"在任何机器上 checkout 都必须成立"→ 项目层。
-- **写法纪律**:写事实,别写规则。事实老化慢、agent 怎么用都行;规则会打架、更吃预算。
-- **为什么值得**:环境怪癖是 agent 误诊的头号来源(加密软件悄悄损坏构建产物 → agent 反复"修"一个不存在的 bug)。这层把灵异故障变成预期行为。同时它是泄压阀:机器噪声留在本地,项目宪法保持干净;代理地址、内网工具名等半敏感信息天然不进 git。
-- 一个资深工程师脑里装着两种知识:关于项目的、关于这台机器的。项目层外化前者,机器层外化后者——agent 两者都读,才像"在这台机器上干过活的人"。
-
-`~/.iris/` 与 `.iris/` 同构地各有两类公民:**CONVENTIONS.md 给 agent 读(协议的一部分);settings / templates 给 App 读(软件配置)。** 各读各的,谁也不解析谁。
-
-### 宪法的注入链与版本
-
-根 AGENTS.md(一段引导)→ `.iris/CONVENTIONS.md` → `~/.iris/CONVENTIONS.md`(若存在)。三跳,每跳有遵守率衰减,所以机器层最好是三份里最短的,项目宪法也值得刻意写短。宪法 frontmatter 带 `protocol: 1` 版本号:协议升级倾向于留给人的手势——软件检测到旧版只**提示** diff,不代改。
+`.iris/CONVENTIONS.md`(项目层宪法)与 `~/.iris/CONVENTIONS.md`(机器层)已于 2026-08 废弃:App 不创建、不读取。旧项目里若还留着,只是普通文件。动态上下文(`FOCUS_DOC`、`IRIS_WORKSPACE_PATH`)走环境变量和 SessionStart hook,与静态契约各走各的管道。
 
 ---
 
@@ -155,9 +166,9 @@ companion 目录的内部文件，以及 `links.txt` 中登记的外部关联文
 核心动词:**选中文档 → 右键 → 用 X 打开**。
 
 - 新开一个终端会话,工作目录为项目根,环境变量 `FOCUS_DOC=<被选中文档的相对路径>`,**裸启动** agent(不传任务 prompt;可经用户自己的 agent 配置注入上下文)。
-- agent 按注入链读宪法 → 按协议读 `$FOCUS_DOC` → 上下文到手 → **停住等用户指令**。打开 ≠ 开跑:没有 user message 就没有任务。
+- agent 从入口文件读 `<iris-software>`/`<iris-project>` → 按协议读 `$FOCUS_DOC` → 上下文到手 → **停住等用户指令**。打开 ≠ 开跑:没有 user message 就没有任务。
 - **上下文注入是渲染层适配,不是协议**:壳依然只设 `FOCUS_DOC`。有 SessionStart hook 的 agent 用 hook 把指针变成内容(零轮次,内容进上下文但模型不被调用),没 hook 的用启动 flag;hook 配置住在用户自己的 agent 配置文件里,Iris 只检测、建议、经确认代写。两者皆无的 agent 降级回"按 AGENTS.md 引导自己读"——协议本来就允许。
-- 动态聚焦走环境变量(随进程生、随进程死),静态契约走宪法文件——两个生命周期,两条管道,各走各的。
+- 动态聚焦走环境变量(随进程生、随进程死),静态契约走入口文件中的托管块——两个生命周期,两条管道,各走各的。
 - 价值重心在这个手势上:它消灭"每次开 agent 手动粘贴上下文"的摩擦。
 
 ### 会话模型:多会话,detach 而非 dispatch
@@ -169,7 +180,7 @@ companion 目录的内部文件，以及 `links.txt` 中登记的外部关联文
 
 ### 冷启动
 
-不需要专门功能。脚手架建好后,对项目根开一个会话说一句"读这个代码库,按 `.iris/CONVENTIONS.md` 生成初始 status 文档并盖 HEAD 戳"——协议自举。向导级 onboarding 留待后续。
+不需要专门功能。脚手架(`.iris/default/` 四个类型文件夹 + `settings.json` + 入口文件托管块)建好后,对默认工作区开一个会话说一句"读这个代码库,生成初始 status 文档并盖 HEAD 戳"——协议自举。向导级 onboarding 留待后续。
 
 ---
 
@@ -177,7 +188,7 @@ companion 目录的内部文件，以及 `links.txt` 中登记的外部关联文
 
 三栏:
 
-- **左栏**:按透镜组织的文档树——工作区为分组层级,组内按类型分类。issue 栏展开只显示**活动中**的 issue,已解决的不占视野。**每篇文档旁有会话状态点**(● 工作中 / ◐ 空闲或等输入):左栏即注意力调度面板,告诉人"哪件事在等你"。裸文件树是 toggle 出的逃生舱。
+- **左栏**:按透镜组织的文档树——默认工作区与并列工作区平铺在同一层级,组内按类型分类,类型内再按栏目分组(栏目可折叠、可嵌套,只在类型内缩进;未分组文档排在栏目之前)。issue 栏展开只显示**活动中**的 issue,已解决的不占视野。**每篇文档旁有会话状态点**(● 工作中 / ◐ 空闲或等输入):左栏即注意力调度面板,告诉人"哪件事在等你"。裸文件树是 toggle 出的逃生舱。
 - **中栏**:两个层级。**点类型栏标题 → 类型级集合视图**:issue 是重头戏——Linear 风格的管理面板,在这里处理所有 issue(列表起步,可扩展看板视图);其余类型从简,一行一文件的列表。**点单篇文档 → 单篇视图**:类型化头部(徽章、字段)+ 正文,Typora 式所见即所得编辑,另有源码模式作精确编辑的逃生舱;**frontmatter 不进正文编辑器**,由头部拥有。
 - **右栏**:垂直 AI 对话面板。点左栏文档即切到它的会话;一篇文档可挂多个会话时,右栏含会话列表与切换。
 
@@ -216,7 +227,7 @@ v1 只有四个内建类型。自定义类型(如学习笔记 `note/`)的方向�
 - 不做笔记 vault(Obsidian / Tolaria)、会话编排看板(Vibe Kanban 类)、代码编辑器——别人已经做得很好的,不重做。
 - 不解析 agent 输出——文件才是契约。
 - 不做 schema 校验、不给工作区加 manifest——约束留在规范层。
-- 不代写宪法(两层宪法均为用户手写,App 只读)。
+- 不代写项目指引(`<iris-project>` 由人写,App 只投影)。
 - ~~v1 不做多项目管理——一次打开一个项目。~~ **v1.1 起支持 VS Code 式多窗口/多项目**（产品负责人 2026-06-23 拍板）：一个主进程 + N 个窗口，每窗口绑一个项目、各自拥有 ProjectManager/TerminalSessionManager/文件监听；机器级设置仍全局共享。详见 issue「多窗口/多项目（v1.1）」。
 
 ---
@@ -226,104 +237,22 @@ v1 只有四个内建类型。自定义类型(如学习笔记 `note/`)的方向�
 - **命名**:`.iris/` 为占位,定名后全局替换;这个名字会出现在所有用户项目里。
 - **散文规约的测试**:宪法没有测试套件,坏了只有沉默的违约。可能的方向:"宪法 CI"——固定剧本 × 每个支持的 agent,改措辞即回归。产品的"代码"一半是 prose,prose 也需要回归测试。此领域无前人经验。
 - **注入面**:`.iris/` 是所有 agent 共读的外部记忆,被污染的文档可能携带注入指令。当前交互模型(detach、人必回访)使风险可控;若未来引入任何低监督运行形态,需先有应对方案。
-- **协议升级**:宪法用户拥有,软件不代改。靠 `protocol: 1` + 提示 diff、人工合入。
+- **协议升级**:`<iris-software>` 随软件升级同步;`<iris-project>` 与人写文件不代改。数据布局升级(如 layout v2)走手工迁移,App 对旧布局只报错不适配。
 
 ---
 
-## 附录 A:根目录 AGENTS.md 中追加的引导段
+## 附录 A:入口文件中的托管块
 
-````markdown
-## Project management (Iris)
+Iris 在 `AGENTS.md`(以及用户选择参与的 `CLAUDE.md` 等镜像)里维护两块内容:
 
-This project uses Iris (an AI-native PM tool). All PM documents live under
-`.iris/` in typed folders: `status/`, `issue/`, `report/`, `misc/` —
-possibly nested inside sub-workspaces.
+```markdown
+<iris-software>
+…Iris 的不变协议,原文见 src/main/iris-templates.ts 的 SOFTWARE_PROMPT_TEMPLATE…
+</iris-software>
 
-Before doing work in this project:
+<iris-project>
+…人写的项目指引,真相在 .iris/settings.json 的 prompts.project…
+</iris-project>
+```
 
-1. Read `.iris/CONVENTIONS.md` for folder semantics and write-back rules.
-2. If `~/.iris/CONVENTIONS.md` exists, read it for machine-specific facts
-   (proxy, encryption software, VM constraints). Nearer scope wins on
-   conflict.
-3. Check the environment variable `$FOCUS_DOC`. If set, it points to the
-   document the user is currently focused on (path relative to project
-   root). Read it before acting.
-
-Do not modify `.iris/CONVENTIONS.md` — it is the human-authored contract.
-````
-
-## 附录 B:`.iris/CONVENTIONS.md`(项目宪法模板)
-
-````markdown
----
-protocol: 1
----
-
-# Iris Project Conventions
-
-Every PM artifact is a markdown file inside a typed folder (`status/`,
-`issue/`, `report/`, `misc/`) under `.iris/`. Typed folders may appear at
-any depth: any folder containing typed folders is a **workspace**.
-
-## Folder semantics
-
-- `status/` — Current state of the codebase. **Keep in sync with
-  reality.** Every status doc carries `reflects: <git-commit-sha>` in
-  frontmatter, stamped with the HEAD it reflects.
-- `issue/` — Things to do, bugs, open questions. Mark resolved by
-  updating `status:` in frontmatter; do not delete.
-- `report/` — Append-only snapshots and session journals. Never edit an
-  existing report; add new files.
-- `misc/` — Human scratch space. Do not touch unless asked.
-
-## Rules for you (the agent)
-
-1. **Focus protocol.** If `$FOCUS_DOC` is set, `cat` it first; its path
-   tells you both its type and its workspace. Then **wait for the user's
-   instruction** — context loading is not a task.
-2. **Write-back scope.** Write results into the **nearest workspace
-   enclosing `$FOCUS_DOC`**. Do not create new workspaces unless asked.
-3. **Stamping.** After changing anything a status doc tracks, regenerate
-   that doc and restamp `reflects:` with current `git HEAD`.
-4. **Session journal.** After completing a task, append a short report
-   (`report/YYYY-MM-DD-<slug>.md`): what you did and why.
-5. **Naming.** New files in `issue/` and `report/` use a
-   `YYYY-MM-DD-<slug>.md` prefix.
-6. **Soft state machine** for the `status:` field (deviate only when
-   reality demands): `todo` → `in_progress` → `blocked` / `done`.
-7. **After a git merge**, do not hand-merge status docs — regenerate and
-   restamp them.
-8. **Trust calibration.** Before relying on a status doc, compare its
-   `reflects:` stamp to `git HEAD`. Large gap → treat as weak prior and
-   verify against the code.
-9. **Markdown style.** Write plain CommonMark; the app's editor
-   serializes with fixed remark defaults — match them to keep diffs
-   quiet.
-10. **Off-limits.** Never modify this file. Never write outside typed
-    folders. Never touch code directories unless explicitly asked.
-````
-
-## 附录 C:`~/.iris/CONVENTIONS.md`(机器层模板)
-
-````markdown
-# Machine Conventions (this machine only — not in git)
-
-## Environment facts
-
-State **facts**, not rules. Keep this file the shortest of the three.
-
-- Encryption: this machine runs <NAME> transparent file encryption.
-  Files created outside whitelisted dirs (<DIRS>) get silently
-  encrypted; corrupted-looking build artifacts are usually this, not
-  your code. Workaround: <HOW>.
-- Network: outbound traffic requires proxy `http://127.0.0.1:<PORT>`;
-  npm/pip use mirrors <URLS>.
-- Machine: corporate VM; snapshots nightly — `/tmp` does not persist.
-- Resources: 8 GB RAM — do not run the full test suite in parallel.
-- Permissions: no sudo on this box.
-- Toolchain: node via nvm; system python locked at 3.9.
-
-## Personal preferences (optional, keep short)
-
-- Write issue/report documents in Chinese.
-````
+`<iris-software>` 中的“Folder semantics”一节描述 layout v2 文法(`.iris/<workspace>/<type>/<section...>/<doc>`、`.iris/default/` 默认工作区、栏目不改变类型和工作区)。旧版附录里的 `.iris/CONVENTIONS.md` 项目宪法模板与 `~/.iris/CONVENTIONS.md` 机器层模板已随 2026-08 的提示词治理废弃,不再提供。

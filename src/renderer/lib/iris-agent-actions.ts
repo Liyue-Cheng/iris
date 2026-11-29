@@ -21,6 +21,7 @@ import { runProjectAction, type ActionOutcome } from './action-runtime';
 import { projectScopeState, sameProjectScope } from '@renderer/stores/project-scope-state';
 import { confirmDialog } from '@renderer/components/ui/confirm-dialog';
 import { sessionCloseOutcome, type SessionCloseOutcome } from './session-close-outcome';
+import { DEFAULT_WORKSPACE_PATH } from '@shared/layout';
 
 function scopeOrThrow(): ProjectScope {
   const scope = projectStore.get().scope;
@@ -60,7 +61,7 @@ function intentPrecondition(sessionId: string): {
  */
 async function navigateToAnchor(anchor: IrisAgentAnchor): Promise<boolean> {
   if (anchor.kind === 'document') return projectStore.selectDoc(anchor.path);
-  if (anchor.path === '.iris') return projectStore.selectRoot();
+  if (anchor.path === DEFAULT_WORKSPACE_PATH) return projectStore.selectRoot();
   return projectStore.selectWorkspace(anchor.path);
 }
 

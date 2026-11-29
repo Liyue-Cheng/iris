@@ -34,7 +34,7 @@ vi.mock('@renderer/stores/session-view-store', () => ({
 vi.mock('@renderer/lib/session-projection', () => ({
   useSessionProjections: () => [{
     key: 'terminal:root-session', kind: 'terminal', id: 'root-session',
-    anchor: { kind: 'workspace', path: '.iris' }, title: 'Root terminal',
+    anchor: { kind: 'workspace', path: '.iris/default' }, title: 'Root terminal',
     subtitle: 'Shell', indicator: 'idle', busy: false, createdAt: 1, updatedAt: 1,
     capabilities: { close: true, select: true },
   }],
@@ -57,17 +57,15 @@ vi.mock('@renderer/components/doc/DocContextMenu', () => ({
   DocContextMenu: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock('@renderer/components/project/CreateWorkspaceDialog', () => ({
-  CreateWorkspaceDialog: ({ open, defaultParent }: { open: boolean; defaultParent?: string }) =>
-    open ? createElement('div', { 'data-testid': 'create-workspace' }, defaultParent) : null,
+  CreateWorkspaceDialog: ({ open }: { open: boolean }) =>
+    open ? createElement('div', { 'data-testid': 'create-workspace' }, 'new workspace') : null,
 }));
 
-const external = { workspacePath: '.iris', entries: [] };
-const tree = {
-  name: 'project', path: '.iris', docs: [], external,
-  children: [
-    { name: 'spike', path: '.iris/spike', docs: [], children: [], external: { ...external, workspacePath: '.iris/spike' } },
-  ],
-} as unknown as IrisWorkspace;
+const external = { workspacePath: '.iris/default', entries: [] };
+const tree = [
+  { name: 'project', path: '.iris/default', isDefault: true, docs: [], external },
+  { name: 'spike', path: '.iris/spike', isDefault: false, docs: [], external: { ...external, workspacePath: '.iris/spike' } },
+] as unknown as IrisWorkspace[];
 
 let host: HTMLDivElement;
 let root: Root;
@@ -115,7 +113,7 @@ beforeEach(async () => {
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
-  await act(async () => root.render(createElement(TooltipProvider, null, createElement(LensTree, { root: tree }))));
+  await act(async () => root.render(createElement(TooltipProvider, null, createElement(LensTree, { workspaces: tree }))));
 });
 
 afterEach(async () => {
@@ -130,19 +128,19 @@ describe('workspace header context menu', () => {
     expect(menu.textContent).toContain('layout.projectRoot');
 
     await act(async () => item(menu, 'common.copyPath').click());
-    expect(writeClipboardText).toHaveBeenCalledWith('.iris');
+    expect(writeClipboardText).toHaveBeenCalledWith('.iris/default');
 
     await choose('layout.rootHubHint', 'layout.copyAbsolutePath');
-    expect(writeClipboardText).toHaveBeenLastCalledWith('C:\\project\\.iris');
+    expect(writeClipboardText).toHaveBeenLastCalledWith('C:\\project\\.iris\\default');
 
     await choose('layout.rootHubHint', 'layout.openFolder');
-    expect(openProjectItem).toHaveBeenCalledWith('.iris');
+    expect(openProjectItem).toHaveBeenCalledWith('.iris/default');
 
     await choose('layout.rootHubHint', 'common.reveal');
-    expect(revealProjectItem).toHaveBeenCalledWith('.iris');
+    expect(revealProjectItem).toHaveBeenCalledWith('.iris/default');
 
     await choose('layout.rootHubHint', 'layout.workspaceTodos');
-    expect(projectStore.openTodos).toHaveBeenCalledWith(null);
+    expect(projectStore.openTodos).toHaveBeenCalledWith('.iris/default');
   });
 
   it('scopes create actions to the right-clicked workspace', async () => {
@@ -158,7 +156,7 @@ describe('workspace header context menu', () => {
     expect(openWorkspaceSession).toHaveBeenCalledWith('.iris/spike', 'claude');
 
     await choose('layout.workspaceHubHint', 'layout.newSubWorkspace');
-    expect(host.querySelector('[data-testid="create-workspace"]')?.textContent).toBe('.iris/spike');
+    expect(host.querySelector('[data-testid="create-workspace"]')).not.toBeNull();
 
     await choose('layout.workspaceHubHint', 'layout.workspaceTodos');
     expect(projectStore.openTodos).toHaveBeenCalledWith('.iris/spike');

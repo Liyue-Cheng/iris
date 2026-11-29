@@ -26,8 +26,8 @@ let agentActions: typeof import('@renderer/lib/iris-agent-actions');
 function opened(scope = scopeA) {
   projectStore.handleOpened({ scope, sessions: [], scan: {
     projectRoot: scope.root, projectName: 'audit', hasIris: true, scannedAt: 1,
-    root: { path: '.iris', name: 'audit', docs: [], children: [],
-      external: { workspacePath: '.iris', manifestPath: '.iris/external.txt', exists: false, entries: [], diagnostics: [] } },
+    layoutError: null, workspaces: [{ path: '.iris/default', name: 'audit', isDefault: true, docs: [],
+      external: { workspacePath: '.iris/default', manifestPath: '.iris/default/external.txt', exists: false, entries: [], diagnostics: [] } }],
   } });
 }
 function deferred() {
@@ -122,7 +122,7 @@ describe('error ownership and recovery', () => {
     const { editorStore } = await import('@renderer/stores/editor-store');
     const pending = deferred();
     vi.spyOn(editorStore, 'flushBeforeSwitch').mockReturnValueOnce(pending.promise as Promise<boolean>);
-    const work = agentActions.openIrisAgent({ kind: 'workspace', path: '.iris' });
+    const work = agentActions.openIrisAgent({ kind: 'workspace', path: '.iris/default' });
     opened(scopeB); pending.resolve(true);
     expect(await work).toBeNull();
     expect(mocks.invoke).not.toHaveBeenCalled();

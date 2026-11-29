@@ -18,6 +18,7 @@ import type {
 } from '@shared/types';
 import { isDeepStrictEqual } from 'node:util';
 import type { AgentProviderReplay, JtpBuiltinInput, JtpBuiltinResult } from '@shared/agent-protocol';
+import { IRIS_DIR } from '@shared/layout';
 
 export interface AgentSessionAggregate {
   id: string;
@@ -743,7 +744,7 @@ function fileAction(activity: AgentToolActivity): Extract<
 
 function normalizeDisplayedPath(path: string): string {
   const normalized = path.replaceAll('\\', '/');
-  const marker = '/.iris/';
+  const marker = `/${IRIS_DIR}/`;
   const index = normalized.indexOf(marker);
   if (index >= 0) return normalized.slice(index + 1);
   return normalized;

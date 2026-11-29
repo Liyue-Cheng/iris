@@ -21,6 +21,7 @@ import {
   DialogTitle,
 } from '@renderer/components/ui/dialog';
 import { listAssets } from '@renderer/lib/asset-actions';
+import { DEFAULT_WORKSPACE_PATH, workspaceOf } from '@shared/layout';
 
 interface DeleteTarget {
   docPath: string;
@@ -96,7 +97,7 @@ export function DeleteDocDialog(): JSX.Element | null {
           await pipeline.dispatch('session.reanchor', {
             sessionId: s.id,
             docPath: null,
-            workspacePath: '.iris',
+            workspacePath: workspaceOf(t.docPath) ?? DEFAULT_WORKSPACE_PATH,
           });
         }
       }
