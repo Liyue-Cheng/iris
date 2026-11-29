@@ -3,6 +3,7 @@ import {
   checkAllTaskCheckboxes,
   extractTodos,
   getFrontmatterKey,
+  looksLikeFrontmatterHeader,
   setFrontmatterKey,
   setFrontmatterRawKey,
   slugify,
@@ -31,6 +32,42 @@ describe('splitFrontmatter', () => {
     expect(body).toBe('body');
     expect(fmBlock + body).toBe(raw);
   });
+
+  it('keeps a leading UTF-8 BOM with the block instead of the body', () => {
+    const raw = '﻿---\ntitle: a\nstatus: Todo\n---\nbody\n';
+    const { fmBlock, body } = splitFrontmatter(raw);
+    expect(fmBlock).toBe('﻿---\ntitle: a\nstatus: Todo\n---\n');
+    expect(body).toBe('body\n');
+    expect(fmBlock + body).toBe(raw);
+  });
+
+  it('tolerates zero-width prefixes and blank padding on fence lines', () => {
+    const zeroWidth = '​---\ntitle: a\n---\nbody';
+    expect(splitFrontmatter(zeroWidth).body).toBe('body');
+    const padded = '---  \ntitle: a\n--- \t\nbody';
+    expect(splitFrontmatter(padded).body).toBe('body');
+    expect(splitFrontmatter(padded).fmBlock + 'body').toBe(padded);
+  });
+
+  it('accepts a closing fence at EOF without a trailing newline', () => {
+    const raw = '---\ntitle: a\n---';
+    expect(splitFrontmatter(raw)).toEqual({ fmBlock: raw, body: '' });
+  });
+});
+
+describe('looksLikeFrontmatterHeader', () => {
+  it('flags header-shaped text the splitter could not take apart', () => {
+    expect(looksLikeFrontmatterHeader('---\ntitle: a\nstatus: Todo\n')).toBe(true);
+    expect(looksLikeFrontmatterHeader('﻿---\ntitle: a\n')).toBe(true);
+    expect(looksLikeFrontmatterHeader('\n---\ntitle: a\n---\nbody')).toBe(true);
+    expect(looksLikeFrontmatterHeader('ï»¿---\ntitle: a\n---\n')).toBe(true);
+  });
+
+  it('does not flag plain body text or a leading thematic break with prose', () => {
+    expect(looksLikeFrontmatterHeader('just a body\n')).toBe(false);
+    expect(looksLikeFrontmatterHeader('---\n\nA paragraph.\n\nAnother one.\n')).toBe(false);
+    expect(looksLikeFrontmatterHeader('')).toBe(false);
+  });
 });
 
 describe('setFrontmatterKey', () => {
@@ -47,6 +84,11 @@ describe('setFrontmatterKey', () => {
 
   it('creates a block from nothing', () => {
     expect(setFrontmatterKey('', 'title', 'hello')).toBe('---\ntitle: hello\n---\n');
+  });
+
+  it('edits a BOM-prefixed block without dropping the BOM', () => {
+    const fm = '﻿---\ntitle: x\n---\n';
+    expect(setFrontmatterKey(fm, 'status', 'todo')).toBe('﻿---\ntitle: x\nstatus: todo\n---\n');
   });
 
   it('quotes values that need it', () => {

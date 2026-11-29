@@ -183,7 +183,7 @@ export function TypedHeader({
   // (HTML head metadata has no such state: a missing element is inserted.)
   const visibleFmBlock =
     session.mode === 'source' ? splitFrontmatter(session.sourceText).fmBlock : session.fmBlock;
-  const fmEditable = html || !looksBroken(visibleFmBlock);
+  const fmEditable = html || (!session.headerUnrecognized && !looksBroken(visibleFmBlock));
   // Rendered view: the WYSIWYG body for Markdown, the preview for HTML.
   const rendered = html ? session.htmlPreview : session.mode === 'wysiwyg';
 

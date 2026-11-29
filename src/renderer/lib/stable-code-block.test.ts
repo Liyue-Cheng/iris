@@ -107,4 +107,23 @@ describe('retainInitializedCodeBlock', () => {
 
     expect(selections).toEqual([[0, 3]]);
   });
+
+  it('makes the code block opaque to ProseMirror DOM mutation parsing', () => {
+    // A code block owns its DOM (CodeMirror, Vue preview, Mermaid). External
+    // attribute churn — for example Radix's aria-hidden stamping while a
+    // dialog is open — must never be read back as a document edit; otherwise
+    // ProseMirror dirty-marks ranges and rebuilds the node view.
+    const prototype = {
+      scheduleTeardown(): void {},
+      setSelection(): void {},
+    };
+    const block = Object.create(prototype) as object;
+
+    retainInitializedCodeBlock(block);
+    const ignoreMutation = Reflect.get(block, 'ignoreMutation');
+    expect(typeof ignoreMutation).toBe('function');
+    expect(Reflect.apply(ignoreMutation, block, [{ type: 'attributes' }])).toBe(true);
+    expect(Reflect.apply(ignoreMutation, block, [{ type: 'childList' }])).toBe(true);
+    expect(Reflect.apply(ignoreMutation, block, [{ type: 'characterData' }])).toBe(true);
+  });
 });

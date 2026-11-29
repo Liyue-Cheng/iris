@@ -239,6 +239,12 @@ async function waitForSaveDrain(path: string): Promise<void> {
 
 async function applyFmBlock(fmBlock: string): Promise<void> {
   if (!session) return;
+  if (session.headerUnrecognized) {
+    // The header never reached a parseable block. Writing a fresh one here
+    // would stack a second header above the original bytes; refuse loudly.
+    patch({ saveError: translate('editor.frontmatterBroken') });
+    return;
+  }
   if (session.mode === 'source') {
     const { body } = splitFrontmatter(session.sourceText);
     const next = updateSourceText(session, fmBlock + body);
@@ -387,8 +393,11 @@ export const editorStore = {
       });
       return;
     }
-    clearAutosave();
     const next = toggleEditorMode(session);
+    // A header the splitter cannot read stays in source mode (the pending
+    // autosave stays scheduled — nothing about the buffer changed).
+    if (next === session) return;
+    clearAutosave();
     replaceDocument(next, {
       generation: session.generation + 1,
       bodyHydrating: next.mode === 'wysiwyg',

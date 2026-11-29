@@ -123,6 +123,24 @@ export function retainInitializedCodeBlock(block: object): void {
     writable: false,
     value: true,
   });
+  Object.defineProperty(block, 'ignoreMutation', {
+    configurable: false,
+    enumerable: false,
+    writable: false,
+    // A code block owns its DOM: CodeMirror, the Vue preview and Mermaid all
+    // rewrite it after mount (layout passes, `data-v-app`, `aria-live`,
+    // preview results). Code edits reach the ProseMirror document through
+    // CodeMirrorBlock.forwardUpdate, never through DOM parsing. Without this,
+    // ProseMirror's DOMObserver reads any such churn as a document change,
+    // marks ranges dirty and rebuilds the node view, camera-flashing the
+    // code block. This is not hypothetical: Radix modal dialogs call
+    // aria-hidden/hideOthers, which walks the ancestors of CodeMirror's
+    // `.cm-announced` live region (it lives inside every code block) and
+    // stamps aria-hidden onto siblings along that path — the editor's own
+    // paragraphs, widgets and code-block internals. That alone used to
+    // destroy every code block on any dialog open (asset panel, confirm).
+    value: (): true => true,
+  });
 }
 
 /**

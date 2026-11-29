@@ -87,4 +87,36 @@ describe('editor document state', () => {
     expect(composeEditorDocument(advanced)).toBe('second\n');
     expect(isEditorDocumentDirty(advanced)).toBe(true);
   });
+
+  it('keeps a BOM-prefixed header out of the WYSIWYG body', () => {
+    const raw = '﻿---\ntitle: x\nstatus: Todo\n---\nbody\n';
+    const opened = createEditorDocument(content(raw));
+
+    expect(opened.mode).toBe('wysiwyg');
+    expect(opened.headerUnrecognized).toBe(false);
+    expect(opened.fmBlock).toBe('﻿---\ntitle: x\nstatus: Todo\n---\n');
+    expect(opened.originalBody).toBe('body\n');
+    expect(composeEditorDocument(opened)).toBe(raw);
+  });
+
+  it('opens a header-shaped but unparseable document in source mode and never hands it to the WYSIWYG', () => {
+    const raw = '---\ntitle: x\nstatus: Todo\n'; // missing closing fence
+    const opened = createEditorDocument(content(raw));
+
+    expect(opened.mode).toBe('source');
+    expect(opened.headerUnrecognized).toBe(true);
+    expect(composeEditorDocument(opened)).toBe(raw);
+    expect(toggleEditorMode(opened)).toBe(opened);
+  });
+
+  it('releases source mode once the header becomes parseable again', () => {
+    const raw = '---\ntitle: x\nstatus: Todo\n';
+    const opened = createEditorDocument(content(raw));
+    const fixed = updateSourceText(opened, '---\ntitle: x\nstatus: Todo\n---\nbody\n');
+
+    expect(fixed.headerUnrecognized).toBe(false);
+    const wysiwyg = toggleEditorMode(fixed);
+    expect(wysiwyg.mode).toBe('wysiwyg');
+    expect(composeEditorDocument(wysiwyg)).toBe('---\ntitle: x\nstatus: Todo\n---\nbody\n');
+  });
 });

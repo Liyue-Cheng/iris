@@ -43,7 +43,7 @@ import type {
   SoftwarePromptState,
 } from '@shared/types';
 import { DOC_TYPES } from '@shared/types';
-import { slugify } from '@shared/markdown-utils';
+import { slugify, splitFrontmatter } from '@shared/markdown-utils';
 import {
   docFormatOf,
   htmlDocSkeleton,
@@ -1082,10 +1082,11 @@ export class ProjectManager extends EventEmitter {
   }
 }
 
-/** Remove the frontmatter block (first `--- ... ---`) from raw text. */
+/** Remove the frontmatter block (first `--- ... ---`) from raw text.
+ *  Shares the renderer's splitter so BOM-bearing and trailing-blank fence
+ *  lines are stripped identically on both sides. */
 export function stripFrontmatter(raw: string): string {
-  const m = /^---\r?\n[\s\S]*?\r?\n---\r?\n?/.exec(raw);
-  return m ? raw.slice(m[0].length) : raw;
+  return splitFrontmatter(raw).body;
 }
 
 async function exists(path: string): Promise<boolean> {

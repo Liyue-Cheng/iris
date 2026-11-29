@@ -21,12 +21,45 @@ export interface SplitDoc {
   body: string;
 }
 
-const FM_RE = /^---\r?\n[\s\S]*?\r?\n---\r?\n?/;
+/**
+ * Invisible prefixes a real file can carry before the opening fence: a UTF-8
+ * BOM (Windows editors) and the zero-width/format characters that survive
+ * copy-paste. They stay part of `fmBlock` so saving preserves the bytes.
+ */
+const FM_PREFIX_CLASS = '\\uFEFF\\u200B\\u200C\\u200D\\u2060';
+const FM_PREFIX_RE = new RegExp(`^[${FM_PREFIX_CLASS}]*`);
+/** Fence lines tolerate trailing blanks — gray-matter accepts them too. */
+const FM_RE = new RegExp(
+  `^[${FM_PREFIX_CLASS}]*---[ \\t]*\\r?\\n[\\s\\S]*?\\r?\\n---[ \\t]*(?:\\r?\\n|$)`,
+);
 
 export function splitFrontmatter(raw: string): SplitDoc {
   const m = FM_RE.exec(raw);
   if (!m) return { fmBlock: '', body: raw };
   return { fmBlock: m[0], body: raw.slice(m[0].length) };
+}
+
+/** Drop the leading invisible prefix for YAML parsing only. */
+export function stripFrontmatterPrefix(text: string): string {
+  return text.replace(FM_PREFIX_RE, '');
+}
+
+/**
+ * True when a document that `splitFrontmatter` could NOT take apart still
+ * looks like it carries a frontmatter header: a `---` fence near the start
+ * (a few stray characters are tolerated) followed within the next few lines
+ * by a YAML-looking `key:` line.
+ *
+ * Callers use this to keep such text away from the WYSIWYG editor: Crepe
+ * treats the header as body content and serializes the fences into `***` /
+ * setext-heading forms on the next save, which destroys the header for good.
+ */
+const HEADER_PROBE_RE = new RegExp(
+  `^[\\s\\S]{0,8}?---[ \\t]*\\r?\\n(?:[^\\n]*\\r?\\n){0,3}[ \\t]*[\\w-]+[ \\t]*:`,
+);
+
+export function looksLikeFrontmatterHeader(raw: string): boolean {
+  return HEADER_PROBE_RE.test(raw.slice(0, 2048));
 }
 
 /** Minimal YAML scalar quoting: plain when safe, JSON-quoted otherwise. */

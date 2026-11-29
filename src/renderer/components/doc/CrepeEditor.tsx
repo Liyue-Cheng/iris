@@ -278,6 +278,13 @@ export function CrepeEditor({
     <div
       ref={rootRef}
       data-body-align={bodyAlign}
+      // Radix modals call `hideOthers` (aliased to the boundary-aware shim in
+      // electron.vite.config.ts). This attribute keeps their aria-hidden
+      // traversal out of the editing surface: CodeMirror's own live region
+      // would otherwise pull the whole editor into the keep path and stamp
+      // aria-hidden onto ProseMirror's nodes, which ProseMirror reads as
+      // document edits and answers by rebuilding every node view.
+      data-editor-isolation="crepe"
       className="crepe-host h-full min-w-0 w-full overflow-y-auto"
     />
   );

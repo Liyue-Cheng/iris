@@ -1,5 +1,8 @@
 import type { DocContent, EditorConflictPolicy } from '@shared/types';
-import { splitFrontmatter } from '@shared/markdown-utils';
+import {
+  looksLikeFrontmatterHeader,
+  splitFrontmatter,
+} from '@shared/markdown-utils';
 import { docFormatOf } from '@shared/html-doc';
 
 export type EditorMode = 'wysiwyg' | 'source';
@@ -16,6 +19,12 @@ export interface EditorDocumentState {
   mode: EditorMode;
   sourceText: string;
   revision: number;
+  /** Markdown only: the text starts like a frontmatter header that could not
+   *  be split off (missing closing fence, or a stray character before the
+   *  opening `---`). The WYSIWYG editor must never receive these bytes — it
+   *  would parse the header as body content and serialize the fences into
+   *  `***` / setext-heading forms on the next save. */
+  headerUnrecognized: boolean;
 }
 
 export type SaveDecision =
@@ -37,9 +46,11 @@ export function createEditorDocument(content: DocContent): EditorDocumentState {
       mode: 'source',
       sourceText: content.raw,
       revision: 0,
+      headerUnrecognized: false,
     };
   }
   const { fmBlock, body } = splitFrontmatter(content.raw);
+  const headerUnrecognized = fmBlock === '' && looksLikeFrontmatterHeader(content.raw);
   return {
     path: content.path,
     baselineRaw: content.raw,
@@ -47,9 +58,11 @@ export function createEditorDocument(content: DocContent): EditorDocumentState {
     originalBody: body,
     bodyBaseline: null,
     bodyCurrent: null,
-    mode: 'wysiwyg',
+    // An unreadable header stays in source mode: the WYSIWYG would rewrite it.
+    mode: headerUnrecognized ? 'source' : 'wysiwyg',
     sourceText: content.raw,
     revision: 0,
+    headerUnrecognized,
   };
 }
 
@@ -93,7 +106,12 @@ export function updateSourceText(
   text: string,
 ): EditorDocumentState {
   if (state.mode !== 'source' || state.sourceText === text) return state;
-  return { ...state, sourceText: text, revision: state.revision + 1 };
+  return {
+    ...state,
+    sourceText: text,
+    revision: state.revision + 1,
+    headerUnrecognized: splitFrontmatter(text).fmBlock === '' && looksLikeFrontmatterHeader(text),
+  };
 }
 
 export function updateFrontmatterBlock(
@@ -110,6 +128,9 @@ export function toggleEditorMode(state: EditorDocumentState): EditorDocumentStat
   }
 
   const { fmBlock, body } = splitFrontmatter(state.sourceText);
+  // A header we cannot split off must stay in source mode; handing it to
+  // Crepe would destroy it on the next save.
+  if (fmBlock === '' && looksLikeFrontmatterHeader(state.sourceText)) return state;
   return {
     ...state,
     mode: 'wysiwyg',
@@ -117,6 +138,7 @@ export function toggleEditorMode(state: EditorDocumentState): EditorDocumentStat
     originalBody: body,
     bodyBaseline: null,
     bodyCurrent: null,
+    headerUnrecognized: false,
   };
 }
 
@@ -135,6 +157,7 @@ export function rebaseAfterSave(
       fmBlock,
       originalBody: body,
       sourceText: content,
+      headerUnrecognized: fmBlock === '' && looksLikeFrontmatterHeader(content),
     };
   }
   return {
@@ -159,7 +182,13 @@ export function advanceBaselineAfterSave(
   if (state.revision === savedRevision) {
     return rebaseAfterSave(state, content, savedBodySerialization);
   }
-  if (state.mode === 'source') return { ...state, baselineRaw: content };
+  if (state.mode === 'source') {
+    return {
+      ...state,
+      baselineRaw: content,
+      headerUnrecognized: splitFrontmatter(content).fmBlock === '' && looksLikeFrontmatterHeader(content),
+    };
+  }
   const { body } = splitFrontmatter(content);
   return {
     ...state,

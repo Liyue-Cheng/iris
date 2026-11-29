@@ -111,6 +111,11 @@ export default defineConfig({
       alias: {
         '@shared': resolve('src/shared'),
         '@renderer': resolve('src/renderer'),
+        // Radix modals call `hideOthers` from `aria-hidden`; the upstream
+        // traversal stamps attributes inside the editor because CodeMirror's
+        // live region lives in every code block. The boundary-aware shim
+        // treats an editing surface as one opaque node (issue 2026-11-28).
+        'aria-hidden': resolve('src/renderer/lib/aria-hidden-boundary.ts'),
       },
     },
     build: {

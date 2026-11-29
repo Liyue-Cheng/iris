@@ -83,5 +83,14 @@ export function SourceEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, generation, onEditorAdapterChange]);
 
-  return <div ref={hostRef} className="cm-host h-full overflow-hidden" />;
+  return (
+    <div
+      ref={hostRef}
+      // Keep Radix's aria-hidden traversal out of the editing surface — see
+      // the matching attribute in CrepeEditor and the shim in
+      // src/renderer/lib/aria-hidden-boundary.ts.
+      data-editor-isolation="source"
+      className="cm-host h-full overflow-hidden"
+    />
+  );
 }

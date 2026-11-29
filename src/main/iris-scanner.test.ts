@@ -210,6 +210,21 @@ describe('parseFrontmatter', () => {
     expect(r.broken).toBe(true);
     expect(r.frontmatter).toBeNull();
   });
+  it('reads a BOM-prefixed block instead of ignoring it', () => {
+    const r = parseFrontmatter('﻿---\ntitle: hi\nstatus: Todo\n---\nbody');
+    expect(r.broken).toBe(false);
+    expect(r.frontmatter).toEqual({ title: 'hi', status: 'Todo' });
+  });
+  it('reads fence lines padded with blanks', () => {
+    const r = parseFrontmatter('---  \ntitle: hi\n--- \nbody');
+    expect(r.broken).toBe(false);
+    expect(r.frontmatter).toEqual({ title: 'hi' });
+  });
+  it('reports a header with no closing fence as broken instead of silently ignoring it', () => {
+    const r = parseFrontmatter('---\ntitle: hi\nstatus: Todo\n');
+    expect(r.broken).toBe(true);
+    expect(r.frontmatter).toBeNull();
+  });
 });
 
 describe('companion asset isolation', () => {

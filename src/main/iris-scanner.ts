@@ -21,7 +21,12 @@
 import { promises as fs } from 'node:fs';
 import { basename, join, sep } from 'node:path';
 import matter from 'gray-matter';
-import { extractTodos } from '@shared/markdown-utils';
+import {
+  extractTodos,
+  looksLikeFrontmatterHeader,
+  splitFrontmatter,
+  stripFrontmatterPrefix,
+} from '@shared/markdown-utils';
 import { docFormatOf, isIrisDocFileName, readHtmlDocMetadata } from '@shared/html-doc';
 import {
   DOC_TYPES,
@@ -83,16 +88,23 @@ interface ParsedFrontmatter {
  * the broken flag set — the doc still shows up (degrade loudly-visible,
  * never swallow silently). Pure function, no logging — callers attach the
  * file path to any warning (a pathless YAML error blames the wrong doc).
+ *
+ * Fence detection is shared with the renderer (`splitFrontmatter`) so the
+ * scanner and the editor always agree on where the header ends. A header we
+ * cannot split off is reported as broken instead of silently ignored: the
+ * editor must not later treat it as body text and rewrite it.
  */
 export function parseFrontmatter(text: string): ParsedFrontmatter {
-  const hasFmFence = /^---\r?\n/.test(text);
-  if (!hasFmFence) return { frontmatter: null, broken: false };
+  const { fmBlock } = splitFrontmatter(text);
+  if (fmBlock === '') {
+    return { frontmatter: null, broken: looksLikeFrontmatterHeader(text) };
+  }
   try {
     // Always pass an options object: gray-matter's no-options path writes
     // its cache BEFORE parsing, so a file whose YAML throws poisons the
     // cache and every later parse of the same content silently "succeeds"
     // with empty data. Any options object bypasses that cache entirely.
-    const parsed = matter(text, {});
+    const parsed = matter(stripFrontmatterPrefix(fmBlock), {});
     const data = parsed.data as Record<string, unknown>;
     return {
       frontmatter: Object.keys(data).length > 0 ? data : null,
