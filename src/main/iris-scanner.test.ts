@@ -134,6 +134,24 @@ describe('layout v2 grammar', () => {
     ]);
   });
 
+  it('lists empty section folders but never hidden or asset folders', async () => {
+    temp = await createTempDataDir('iris-scanner-empty-sections-');
+    await writeDoc(temp, '.iris/default/issue/auth/a.md');
+    await writeDoc(temp, '.iris/default/issue/a.md');
+    await fs.mkdir(join(temp, '.iris/default/issue/empty/nested'), { recursive: true });
+    await fs.mkdir(join(temp, '.iris/default/issue/a.assets'), { recursive: true });
+    await fs.mkdir(join(temp, '.iris/default/issue/.stage'), { recursive: true });
+    await fs.mkdir(join(temp, '.iris/default/report/2026'), { recursive: true });
+
+    const scan = await scanProject(temp);
+    expect(defaultWs(scan).sections).toEqual([
+      { type: 'issue', path: 'auth' },
+      { type: 'issue', path: 'empty' },
+      { type: 'issue', path: 'empty/nested' },
+      { type: 'report', path: '2026' },
+    ]);
+  });
+
   it('does not discover workspaces below a peer or inside a type folder', async () => {
     temp = await createTempDataDir('iris-scanner-flat-');
     await writeDoc(temp, '.iris/default/status/s.md');

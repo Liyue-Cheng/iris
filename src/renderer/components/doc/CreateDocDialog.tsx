@@ -2,9 +2,9 @@
  * "New doc" dialog. Opened from a type section's or a section's + button in
  * the lens tree. The verb is the doc.create instruction (date-prefixed names
  * in issue/ and report/, collision-safe in main); the new doc is selected on
- * success and the tree lights up via the watcher loop. The optional section
- * path (`auth` or `auth/login`) places the doc below the type folder; it
- * can be typed or picked from the sections that already exist there.
+ * success and the tree lights up via the watcher loop. The section is picked
+ * from a dropdown of the sections that already exist in that workspace + type
+ * (or the type root); new sections are created from the lens context menus.
  */
 import { useMemo, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -12,7 +12,7 @@ import type { DocType } from '@shared/types';
 import type { DocFormat } from '@shared/html-doc';
 import { pipeline } from '@renderer/cpu';
 import { projectStore, useProject } from '@renderer/stores/project-store';
-import { normalizeSectionPath, sectionAncestors, sectionDirPath } from '@shared/layout';
+import { sectionAncestors, sectionDirPath } from '@shared/layout';
 import { Button } from '@renderer/components/ui/button';
 import {
   Dialog,
@@ -69,6 +69,9 @@ export function CreateDocDialog(): JSX.Element | null {
     if (!t || !scan) return [];
     const ws = scan.workspaces.find((candidate) => candidate.path === t.workspacePath);
     const out = new Set<string>();
+    for (const section of ws?.sections ?? []) {
+      if (section.type === t.type) out.add(section.path);
+    }
     for (const doc of ws?.docs ?? []) {
       if (doc.type === t.type) sectionAncestors(doc.sectionPath).forEach((path) => out.add(path));
     }
@@ -76,7 +79,8 @@ export function CreateDocDialog(): JSX.Element | null {
   }, [t, scan]);
 
   if (!t) return null;
-  const sectionPath = normalizeSectionPath(section);
+  // A preselected section that has since disappeared falls back to the root.
+  const sectionPath = section === '' || knownSections.includes(section) ? section : '';
   // HTML pages are created only in report/ (issues and status docs stay
   // Markdown); main enforces the same rule.
   const formatChoice = t.type === 'report';
@@ -92,7 +96,7 @@ export function CreateDocDialog(): JSX.Element | null {
   };
 
   const create = async (): Promise<void> => {
-    if (!title.trim() || busy || sectionPath === null) return;
+    if (!title.trim() || busy) return;
     setBusy(true);
     setError(null);
     try {
@@ -123,7 +127,7 @@ export function CreateDocDialog(): JSX.Element | null {
           <DialogTitle>
             {tr('project.newDocument', { type: t.type })}
             <span className="ml-2 text-xs font-normal text-muted-foreground">
-              {sectionDirPath(t.workspacePath, t.type, sectionPath ?? '')}/
+              {sectionDirPath(t.workspacePath, t.type, sectionPath)}/
             </span>
           </DialogTitle>
         </DialogHeader>
@@ -138,23 +142,21 @@ export function CreateDocDialog(): JSX.Element | null {
           <label className="text-xs text-muted-foreground" htmlFor="create-doc-section">
             {tr('project.section')}
           </label>
-          <Input
+          <select
             id="create-doc-section"
-            list="create-doc-sections"
-            placeholder={tr('project.sectionPlaceholder')}
-            value={section}
+            value={sectionPath}
             onChange={(e) => setSection(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && void create()}
-            aria-invalid={sectionPath === null}
-          />
-          <datalist id="create-doc-sections">
+            className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          >
+            <option value="" className="bg-popover">
+              {tr('project.sectionRoot')}
+            </option>
             {knownSections.map((path) => (
-              <option key={path} value={path} />
+              <option key={path} value={path} className="bg-popover">
+                {path}
+              </option>
             ))}
-          </datalist>
-          {sectionPath === null && (
-            <p className="text-xs text-destructive">{tr('layout.sectionNameInvalid')}</p>
-          )}
+          </select>
         </div>
         {formatChoice && (
           <div className="flex items-center gap-2 text-xs">
@@ -178,7 +180,7 @@ export function CreateDocDialog(): JSX.Element | null {
           <Button variant="ghost" onClick={close}>
             {tr('common.cancel')}
           </Button>
-          <Button onClick={() => void create()} disabled={!title.trim() || busy || sectionPath === null}>
+          <Button onClick={() => void create()} disabled={!title.trim() || busy}>
             {tr('common.create')}
           </Button>
         </DialogFooter>

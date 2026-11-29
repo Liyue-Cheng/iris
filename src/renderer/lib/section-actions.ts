@@ -72,6 +72,19 @@ export async function moveDocToSection(path: string, sectionPath: string): Promi
   }
 }
 
+/** Create an empty section; failures propagate to the dialog. */
+export async function createSection(target: {
+  workspacePath: string;
+  type: DocType;
+  sectionPath: string;
+}): Promise<string> {
+  const result = (await pipeline.dispatch('section.create', target)) as { sectionPath: string };
+  const scope = projectStore.get().scope;
+  if (scope) leftPanePrefs.revealDocument(scope.root, target.workspacePath, target.type, result.sectionPath);
+  await projectStore.rescan();
+  return result.sectionPath;
+}
+
 export async function renameSection(target: {
   workspacePath: string;
   type: DocType;

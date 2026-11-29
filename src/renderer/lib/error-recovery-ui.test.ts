@@ -61,7 +61,7 @@ function deferred() {
 const scope = { root: 'E:/audit/a', generation: 501 };
 function opened() {
   projectStore.handleOpened({ scope, sessions: [], scan: { projectRoot: scope.root, projectName: 'audit', hasIris: true,
-    scannedAt: 1, layoutError: null, workspaces: [{ path: '.iris/default', name: 'audit', isDefault: true, docs: [],
+    scannedAt: 1, layoutError: null, workspaces: [{ path: '.iris/default', name: 'audit', isDefault: true, sections: [], docs: [],
       external: { workspacePath: '.iris/default', manifestPath: '.iris/default/external.txt', exists: false, entries: [], diagnostics: [] } }] } });
   irisAgentStore.reset([{
     id: 'agent-1', projectRoot: scope.root, projectGeneration: scope.generation,

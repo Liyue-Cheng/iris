@@ -1,7 +1,7 @@
 /**
  * Section tree of one lens type section (layout v2): sections are the
- * directories below a type folder, derived from the visible documents'
- * `sectionPath` — an empty section never shows. Pure helpers.
+ * directories below a type folder — the scanned section folders (empty ones
+ * included) plus every visible document's `sectionPath`. Pure helpers.
  */
 import type { IrisDoc } from '@shared/types';
 import { parentSectionPath, sectionLeafName } from '@shared/layout';
@@ -26,8 +26,11 @@ export interface SectionNode {
   count: number;
 }
 
-/** Derive the section tree from the visible docs (empty sections never show). */
-export function buildSectionTree(docs: readonly IrisDoc[]): SectionNode {
+/** Build the section tree from visible docs plus known section folders. */
+export function buildSectionTree(
+  docs: readonly IrisDoc[],
+  sectionPaths: readonly string[] = [],
+): SectionNode {
   const root: SectionNode = { name: '', path: '', docs: [], children: [], count: 0 };
   const index = new Map<string, SectionNode>([['', root]]);
   const nodeFor = (path: string): SectionNode => {
@@ -39,6 +42,7 @@ export function buildSectionTree(docs: readonly IrisDoc[]): SectionNode {
     index.set(path, node);
     return node;
   };
+  for (const path of sectionPaths) if (path !== '') nodeFor(path);
   for (const doc of docs) nodeFor(doc.sectionPath).docs.push(doc);
   const finish = (node: SectionNode): number => {
     node.children.sort((a, b) => compareSectionNames(a.name, b.name));

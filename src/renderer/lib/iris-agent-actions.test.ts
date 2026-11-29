@@ -42,7 +42,7 @@ function openProjectState(): ProjectScope {
     workspaces: [{
       path: '.iris/default',
       name: 'project-agent',
-      isDefault: true,
+      isDefault: true, sections: [],
       docs: [],
       external: { workspacePath: '.iris/default', manifestPath: '.iris/default/external.txt', exists: false, entries: [], diagnostics: [] },
     }],

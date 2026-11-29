@@ -849,6 +849,22 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
   );
 
   ipcMain.handle(
+    CHANNELS.SECTION_CREATE,
+    (
+      event,
+      payload: {
+        workspacePath: string;
+        type: import('@shared/types').DocType;
+        sectionPath: string;
+      } & ProjectScopedPayload,
+    ): Promise<{ sectionPath: string }> => {
+      const ctx = requireContext(event);
+      requireProjectScope(ctx, payload, CHANNELS.SECTION_CREATE);
+      return ctx.projectManager.createSection(payload);
+    },
+  );
+
+  ipcMain.handle(
     CHANNELS.SECTION_RENAME,
     async (
       event,

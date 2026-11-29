@@ -626,8 +626,44 @@ export class ProjectManager extends EventEmitter {
       }
     }
     await this.rebaseMovedDocLinks(toAbs, from, to, companionFrom, companionTo);
-    await this.removeEmptySectionDirs(root, parsed.workspacePath, parsed.type, parsed.sectionPath);
+    // The source section stays even when emptied: sections are folders the
+    // user created, not a side effect of their documents.
     return { moves: [{ from, to }] };
+  }
+
+  /**
+   * Create an empty section folder (section.create — a human gesture).
+   * `sectionPath` may be nested (`auth/login`); missing parents are created.
+   */
+  async createSection(payload: {
+    workspacePath: string;
+    type: DocType;
+    sectionPath: string;
+  }): Promise<{ sectionPath: string }> {
+    const root = this.requireRoot();
+    const { workspacePath, type } = payload ?? {};
+    const sectionPath = typeof payload?.sectionPath === 'string' ? normalizeSectionPath(payload.sectionPath) : null;
+    if (
+      typeof workspacePath !== 'string' || !isValidWorkspacePath(workspacePath) ||
+      typeof type !== 'string' || !isDocType(type) || !sectionPath
+    ) {
+      throw new ProjectError('InvalidPayload', mainT('error.sectionCreatePayload'));
+    }
+    await this.requireV2Layout(root);
+    const rel = sectionDirPath(workspacePath, type, sectionPath);
+    const abs = this.resolveInside(root, rel);
+    // Case-insensitive collision check against the would-be siblings.
+    const leaf = sectionPath.slice(sectionPath.lastIndexOf('/') + 1);
+    const siblings = await fs.readdir(dirname(abs)).catch(() => [] as string[]);
+    if (siblings.some((name) => name.toLowerCase() === leaf.toLowerCase())) {
+      throw new ProjectError('WriteConflict', mainT('error.sectionExists', { path: rel }));
+    }
+    try {
+      await fs.mkdir(abs, { recursive: true });
+    } catch (err) {
+      throw new ProjectError('WriteFailed', mainT('error.sectionCreateFailed', { path: rel, error: errorText(err) }));
+    }
+    return { sectionPath };
   }
 
   /**
@@ -725,25 +761,6 @@ export class ProjectManager extends EventEmitter {
       if (next !== text) await writeFileAtomic(abs, next);
     } catch (err) {
       logger.warn('project', `link rebase failed after moving ${from} -> ${to}`, err);
-    }
-  }
-
-  /** Drop section folders a move left empty (never the type folder itself). */
-  private async removeEmptySectionDirs(
-    root: string,
-    workspacePath: string,
-    type: DocType,
-    sectionPath: string,
-  ): Promise<void> {
-    let current = sectionPath;
-    while (current !== '') {
-      const abs = this.resolveInside(root, sectionDirPath(workspacePath, type, current));
-      try {
-        await fs.rmdir(abs); // fails (and stops) when not empty
-      } catch {
-        return;
-      }
-      current = parentSectionPath(current);
     }
   }
 

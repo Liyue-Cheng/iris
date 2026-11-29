@@ -77,6 +77,22 @@ export const docISA: Record<string, InstructionDefinition> = {
     config: { channel: CHANNELS.DOC_MOVE, projectScoped: true },
   },
 
+  'section.create': {
+    meta: {
+      description: 'Create an empty section folder below a typed folder (human gesture)',
+      category: 'task',
+      resourceIdentifier: (p: { workspacePath: string; type: string }) => [
+        projectScopeRead(),
+        `docdir:${p.workspacePath}/${p.type}`,
+      ],
+      schedulingStrategy: 'read-write',
+      priority: 5,
+      timeout: 10000,
+    },
+    executor: 'ipc',
+    config: { channel: CHANNELS.SECTION_CREATE, projectScoped: true },
+  },
+
   'section.rename': {
     meta: {
       description: 'Rename one section folder in place (human gesture)',

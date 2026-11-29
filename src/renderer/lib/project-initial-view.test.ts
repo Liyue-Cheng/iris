@@ -17,7 +17,7 @@ function scan(hasIris: boolean): IrisScanResult {
     workspaces: hasIris ? [{
       path: '.iris/default',
       name: 'project-a',
-      isDefault: true,
+      isDefault: true, sections: [],
       docs: [],
       external: {
         workspacePath: '.iris/default',

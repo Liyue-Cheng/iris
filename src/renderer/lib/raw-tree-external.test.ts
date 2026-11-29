@@ -25,7 +25,7 @@ function workspace(
   return {
     path,
     name,
-    isDefault: path === '.iris/default',
+    isDefault: path === '.iris/default', sections: [],
     docs: [],
     external: {
       workspacePath: path,

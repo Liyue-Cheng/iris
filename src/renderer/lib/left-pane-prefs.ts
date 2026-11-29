@@ -361,6 +361,9 @@ export function reconcileLensPrefs(projectRoot: string, workspaceList: readonly 
   for (const workspace of workspaceList) {
     workspaces.add(workspace.path);
     DOC_TYPES.forEach((type) => types.add(leftPaneTypeKey(workspace.path, type)));
+    for (const section of workspace.sections ?? []) {
+      sections.add(leftPaneSectionKey(workspace.path, section.type, section.path));
+    }
     for (const doc of workspace.docs) {
       for (const ancestor of sectionAncestors(doc.sectionPath)) {
         sections.add(leftPaneSectionKey(workspace.path, doc.type, ancestor));

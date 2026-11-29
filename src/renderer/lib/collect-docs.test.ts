@@ -22,7 +22,7 @@ function workspace(docs: IrisDoc[], path = '.iris/default', name = 'project'): I
   return {
     path,
     name,
-    isDefault: path === '.iris/default',
+    isDefault: path === '.iris/default', sections: [],
     docs: docs.map((doc) => {
       const dir = doc.sectionPath ? `${path}/issue/${doc.sectionPath}` : `${path}/issue`;
       return { ...doc, path: `${dir}/${doc.name}`, workspacePath: path };

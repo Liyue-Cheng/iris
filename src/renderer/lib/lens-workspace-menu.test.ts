@@ -63,8 +63,8 @@ vi.mock('@renderer/components/project/CreateWorkspaceDialog', () => ({
 
 const external = { workspacePath: '.iris/default', entries: [] };
 const tree = [
-  { name: 'project', path: '.iris/default', isDefault: true, docs: [], external },
-  { name: 'spike', path: '.iris/spike', isDefault: false, docs: [], external: { ...external, workspacePath: '.iris/spike' } },
+  { name: 'project', path: '.iris/default', isDefault: true, sections: [], docs: [], external },
+  { name: 'spike', path: '.iris/spike', isDefault: false, sections: [], docs: [], external: { ...external, workspacePath: '.iris/spike' } },
 ] as unknown as IrisWorkspace[];
 
 let host: HTMLDivElement;
@@ -172,5 +172,28 @@ describe('workspace header context menu', () => {
     await choose('layout.rootHubHint', 'layout.expandDocuments');
     expect(host.querySelectorAll('[data-collection-entry-type]').length).toBe(4);
     expect(host.textContent).toContain('Root terminal');
+  });
+});
+
+describe('type header context menu', () => {
+  it('offers new document and new section for that workspace type', async () => {
+    const trigger = host.querySelector<HTMLElement>(
+      '[data-collection-entry-type="issue"][data-collection-entry-workspace=".iris/default"]',
+    )!;
+    await act(async () => trigger.dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, clientX: 20, clientY: 20 }),
+    ));
+    const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+    expect(menu.textContent).toContain('.iris/default/issue');
+
+    await act(async () => item(menu, 'layout.newDocument').click());
+    expect(openCreateDialog).toHaveBeenLastCalledWith({ workspacePath: '.iris/default', type: 'issue' });
+
+    await act(async () => trigger.dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, clientX: 20, clientY: 20 }),
+    ));
+    const again = document.querySelector<HTMLElement>('[role="menu"]')!;
+    await act(async () => item(again, 'layout.newSection').click());
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('layout.newSection');
   });
 });

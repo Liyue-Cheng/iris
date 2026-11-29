@@ -469,8 +469,17 @@ export interface IrisWorkspace {
   isDefault: boolean;
   /** Docs owned by this workspace, grouped by type and section at render time. */
   docs: IrisDoc[];
+  /** Every section folder below each typed folder, including empty ones. */
+  sections: IrisSection[];
   /** Workspace-level references from the direct child external.txt. */
   external: WorkspaceExternalPaths;
+}
+
+/** A section folder: `.iris/<ws>/<type>/<path>`. Exists on disk, docs or not. */
+export interface IrisSection {
+  type: DocType;
+  /** '/'-joined path relative to the type folder (never ''). */
+  path: string;
 }
 
 /** One document path change produced by doc.move / section.rename. */

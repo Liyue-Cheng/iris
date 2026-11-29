@@ -112,6 +112,8 @@ export const CHANNELS = {
   DOC_DELETE: 'doc:delete',
   /** Verb: move a doc to another section of the same workspace + type. */
   DOC_MOVE: 'doc:move',
+  /** Verb: create an empty section folder below a typed folder. */
+  SECTION_CREATE: 'section:create',
   /** Verb: rename one section folder (leaf name only). */
   SECTION_RENAME: 'section:rename',
   /** Managed companion assets for one Markdown document. List is a query;

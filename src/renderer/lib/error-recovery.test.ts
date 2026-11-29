@@ -26,7 +26,7 @@ let agentActions: typeof import('@renderer/lib/iris-agent-actions');
 function opened(scope = scopeA) {
   projectStore.handleOpened({ scope, sessions: [], scan: {
     projectRoot: scope.root, projectName: 'audit', hasIris: true, scannedAt: 1,
-    layoutError: null, workspaces: [{ path: '.iris/default', name: 'audit', isDefault: true, docs: [],
+    layoutError: null, workspaces: [{ path: '.iris/default', name: 'audit', isDefault: true, sections: [], docs: [],
       external: { workspacePath: '.iris/default', manifestPath: '.iris/default/external.txt', exists: false, entries: [], diagnostics: [] } }],
   } });
 }

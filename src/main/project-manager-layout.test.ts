@@ -68,10 +68,12 @@ describe('doc.move', () => {
     );
 
     // Back to the type root: links return to their original text and the
-    // emptied section folder disappears.
+    // emptied section folder stays (sections are user-created folders).
     await manager.moveDoc({ path: moved, sectionPath: '' });
     expect(await read(doc)).toBe(original);
-    expect(await exists('.iris/default/issue/auth')).toBe(false);
+    expect(await exists('.iris/default/issue/auth')).toBe(true);
+    const scan = await manager.scan();
+    expect(scan.workspaces[0]!.sections).toEqual([{ type: 'issue', path: 'auth' }]);
   });
 
   it('is a no-op for the current section and refuses to overwrite', async () => {
@@ -91,6 +93,32 @@ describe('doc.move', () => {
     await expect(manager.moveDoc({ path: doc, sectionPath: '../status' })).rejects.toMatchObject({
       code: 'InvalidPayload',
     });
+  });
+});
+
+describe('section.create', () => {
+  it('creates empty (nested) sections that the scanner lists', async () => {
+    await expect(
+      manager.createSection({ workspacePath: '.iris/default', type: 'report', sectionPath: ' 2026 / q4 ' }),
+    ).resolves.toEqual({ sectionPath: '2026/q4' });
+    expect(await exists('.iris/default/report/2026/q4')).toBe(true);
+    const scan = await manager.scan();
+    expect(scan.workspaces[0]!.sections).toEqual([
+      { type: 'report', path: '2026' },
+      { type: 'report', path: '2026/q4' },
+    ]);
+  });
+
+  it('rejects existing names (case-insensitive) and invalid paths', async () => {
+    await manager.createSection({ workspacePath: '.iris/default', type: 'issue', sectionPath: 'auth' });
+    await expect(
+      manager.createSection({ workspacePath: '.iris/default', type: 'issue', sectionPath: 'Auth' }),
+    ).rejects.toMatchObject({ code: 'WriteConflict' });
+    for (const sectionPath of ['', '../x', '.hidden', 'x.assets']) {
+      await expect(
+        manager.createSection({ workspacePath: '.iris/default', type: 'issue', sectionPath }),
+      ).rejects.toMatchObject({ code: 'InvalidPayload' });
+    }
   });
 });
 

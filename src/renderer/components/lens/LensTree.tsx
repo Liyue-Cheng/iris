@@ -55,6 +55,7 @@ import {
 import { buildSectionTree, sectionMatchesFilter, type SectionNode } from '@renderer/lib/section-tree';
 import {
   beginLensDocDrag,
+  createSection,
   droppableLensDrag,
   endLensDocDrag,
   moveDocToSection,
@@ -155,6 +156,8 @@ function matchesFilter(doc: IrisDoc, filter: string): boolean {
 interface LensActions {
   createWorkspace: () => void;
   renameSection: (target: SectionTarget) => void;
+  /** `sectionPath` is the parent ('' = directly in the type folder). */
+  createSection: (target: SectionTarget) => void;
 }
 
 interface SectionTarget {
@@ -166,6 +169,7 @@ interface SectionTarget {
 const LensActionsContext = createContext<LensActions>({
   createWorkspace: () => {},
   renameSection: () => {},
+  createSection: () => {},
 });
 
 function DocRow({ doc }: { doc: IrisDoc }): JSX.Element {
@@ -358,6 +362,9 @@ function SectionRow({
           <ContextMenuItem onClick={() => openCreateDialog({ workspacePath, type, sectionPath: node.path })}>
             <FilePlus /> {t('layout.newDocumentHere')}
           </ContextMenuItem>
+          <ContextMenuItem onClick={() => actions.createSection({ workspacePath, type, sectionPath: node.path })}>
+            <FolderPlus /> {t('layout.newSubsection')}
+          </ContextMenuItem>
           <ContextMenuItem onClick={() => actions.renameSection({ workspacePath, type, sectionPath: node.path })}>
             <Pencil /> {t('layout.renameSection')}
           </ContextMenuItem>
@@ -382,13 +389,63 @@ function SectionRow({
   );
 }
 
+/**
+ * Right-click menu on a type header (`ISSUE 12 +`): create a document or a
+ * top-level section here, open the collection, and the folder's file
+ * operations.
+ */
+function TypeContextMenu({
+  type,
+  workspacePath,
+  children,
+}: {
+  type: DocType;
+  workspacePath: string;
+  children: ReactNode;
+}): JSX.Element {
+  const { t } = useTranslation();
+  const actions = useContext(LensActionsContext);
+  const { label } = TYPE_META[type];
+  const dirPath = sectionDirPath(workspacePath, type, '');
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
+      <ContextMenuContent className="w-52">
+        <ContextMenuLabel className="truncate">{dirPath}</ContextMenuLabel>
+        <ContextMenuItem onClick={() => openCreateDialog({ workspacePath, type })}>
+          <FilePlus /> {t('layout.newDocument', { type: label })}
+        </ContextMenuItem>
+        <ContextMenuItem onClick={() => actions.createSection({ workspacePath, type, sectionPath: '' })}>
+          <FolderPlus /> {t('layout.newSection')}
+        </ContextMenuItem>
+        <ContextMenuItem onClick={() => void projectStore.openCollection(type, workspacePath)}>
+          <ListChecks /> {t('layout.openCollectionMenu', { type: label })}
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem onClick={() => void writeClipboardText(dirPath)}>
+          <Copy /> {t('common.copyPath')}
+        </ContextMenuItem>
+        <ContextMenuItem onClick={() => void openProjectItem(dirPath)}>
+          <FolderOpen /> {t('layout.openFolder')}
+        </ContextMenuItem>
+        <ContextMenuItem onClick={() => void revealProjectItem(dirPath)}>
+          <ExternalLink /> {t('common.reveal')}
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}
+
 function TypeSection({
   type,
   docs,
+  sections,
   workspacePath,
 }: {
   type: DocType;
   docs: IrisDoc[];
+  /** Section folder paths of this type (empty ones included). */
+  sections: string[];
   workspacePath: string;
 }): JSX.Element | null {
   const { t } = useTranslation();
@@ -417,16 +474,22 @@ function TypeSection({
   const visibleDocs = lensDocs.filter(
     (d) => matchesFilter(d, filter) || sectionMatchesFilter(d.sectionPath, filter),
   );
-  // While filtering, drop sections with no match and force the rest open.
-  if (filter !== '' && visibleDocs.length === 0) return null;
+  // Empty section folders always show; while filtering only those whose
+  // name matches. Drop the whole type when nothing matches, force the rest open.
+  const visibleSections = filter === '' ? sections : sections.filter((path) => sectionMatchesFilter(path, filter));
+  if (filter !== '' && visibleDocs.length === 0 && visibleSections.length === 0) return null;
   const sectionOpen = filter !== '' ? true : open;
-  const tree = buildSectionTree(visibleDocs);
+  const tree = buildSectionTree(visibleDocs, visibleSections);
 
   return (
     <div className="group/section">
+      <TypeContextMenu type={type} workspacePath={workspacePath}>
       <div
         {...dropProps}
-        className={cn('flex items-center gap-1 rounded-sm pr-1', dropActive && 'bg-accent ring-1 ring-ring')}
+        className={cn(
+          'flex items-center gap-1 rounded-sm pr-1 data-[state=open]:bg-muted',
+          dropActive && 'bg-accent ring-1 ring-ring',
+        )}
       >
         <button
           type="button"
@@ -466,10 +529,11 @@ function TypeSection({
           <Plus className="h-3.5 w-3.5" />
         </button>
       </div>
+      </TypeContextMenu>
       {sectionOpen && (
         <div className="pb-1">
           <SectionBody node={tree} workspacePath={workspacePath} type={type} depth={0} />
-          {visibleDocs.length === 0 && (
+          {visibleDocs.length === 0 && visibleSections.length === 0 && (
             <div className="px-7 py-0.5 text-xs text-muted-foreground/50">
               {type === 'issue' && docs.length > 0 ? t('layout.noActiveIssues') : t('common.empty')}
             </div>
@@ -477,6 +541,76 @@ function TypeSection({
         </div>
       )}
     </div>
+  );
+}
+
+/** Create an empty section inside a type folder or inside another section. */
+function CreateSectionDialog({
+  target,
+  onClose,
+}: {
+  target: SectionTarget | null;
+  onClose: () => void;
+}): JSX.Element | null {
+  const { t } = useTranslation();
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [lastTarget, setLastTarget] = useState<SectionTarget | null>(null);
+  if (target !== lastTarget) {
+    setLastTarget(target);
+    setName('');
+    setError(null);
+    setBusy(false);
+  }
+  if (!target) return null;
+  const trimmed = name.trim();
+  const valid = trimmed !== '' && isValidSectionSegment(trimmed);
+  const parentDir = sectionDirPath(target.workspacePath, target.type, target.sectionPath);
+
+  const submit = async (): Promise<void> => {
+    if (!valid || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const sectionPath = target.sectionPath === '' ? trimmed : `${target.sectionPath}/${trimmed}`;
+      await createSection({ workspacePath: target.workspacePath, type: target.type, sectionPath });
+      onClose();
+    } catch (err) {
+      setBusy(false);
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-sm">
+        <DialogHeader>
+          <DialogTitle>
+            {target.sectionPath === '' ? t('layout.newSection') : t('layout.newSubsection')}
+            <span className="ml-2 text-xs font-normal text-muted-foreground">{parentDir}/</span>
+          </DialogTitle>
+        </DialogHeader>
+        <Input
+          autoFocus
+          placeholder={t('layout.sectionName')}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && void submit()}
+          aria-invalid={trimmed !== '' && !valid}
+        />
+        {trimmed !== '' && !valid && <p className="text-xs text-destructive">{t('layout.sectionNameInvalid')}</p>}
+        {error && <p className="text-xs text-destructive">{error}</p>}
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose}>
+            {t('common.cancel')}
+          </Button>
+          <Button onClick={() => void submit()} disabled={!valid || busy}>
+            {t('common.create')}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -891,7 +1025,13 @@ function WorkspaceSection({ ws }: { ws: IrisWorkspace }): JSX.Element {
         <div className="space-y-2 pt-1">
           <WorkspaceSessionList workspacePath={workspacePath} />
           {TYPE_ORDER.map((type) => (
-            <TypeSection key={type} type={type} docs={byType(type)} workspacePath={ws.path} />
+            <TypeSection
+              key={type}
+              type={type}
+              docs={byType(type)}
+              sections={ws.sections.filter((section) => section.type === type).map((section) => section.path)}
+              workspacePath={ws.path}
+            />
           ))}
           <ExternalSection external={ws.external} />
         </div>
@@ -903,9 +1043,11 @@ function WorkspaceSection({ ws }: { ws: IrisWorkspace }): JSX.Element {
 export function LensTree({ workspaces }: { workspaces: readonly IrisWorkspace[] }): JSX.Element {
   const [creatingWorkspace, setCreatingWorkspace] = useState(false);
   const [renaming, setRenaming] = useState<SectionTarget | null>(null);
+  const [creatingSection, setCreatingSection] = useState<SectionTarget | null>(null);
   const [actions] = useState<LensActions>(() => ({
     createWorkspace: () => setCreatingWorkspace(true),
     renameSection: (target) => setRenaming(target),
+    createSection: (target) => setCreatingSection(target),
   }));
   return (
     <LensActionsContext.Provider value={actions}>
@@ -915,6 +1057,7 @@ export function LensTree({ workspaces }: { workspaces: readonly IrisWorkspace[] 
         ))}
         <CreateWorkspaceDialog open={creatingWorkspace} onClose={() => setCreatingWorkspace(false)} />
         <RenameSectionDialog target={renaming} onClose={() => setRenaming(null)} />
+        <CreateSectionDialog target={creatingSection} onClose={() => setCreatingSection(null)} />
       </div>
     </LensActionsContext.Provider>
   );

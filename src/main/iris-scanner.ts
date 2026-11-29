@@ -39,6 +39,7 @@ import {
   type IrisDoc,
   type IrisLayoutError,
   type IrisScanResult,
+  type IrisSection,
   type IrisWorkspace,
   type RawTreeNode,
 } from '@shared/types';
@@ -189,7 +190,8 @@ async function readDocMeta(
 /**
  * Collect docs below a typed folder. Every non-hidden, non-asset
  * subdirectory is a section (recursively); its name never changes the type
- * or the workspace.
+ * or the workspace. Section folders are recorded even when empty, so a
+ * section created before its first document is still visible.
  */
 async function collectTypedDocs(
   projectRoot: string,
@@ -197,9 +199,11 @@ async function collectTypedDocs(
   type: DocType,
   workspacePath: string,
   sectionPath: string,
+  sections: IrisSection[],
 ): Promise<IrisDoc[]> {
   const docs: IrisDoc[] = [];
   const { dirs, files } = await listDir(dirAbs);
+  if (sectionPath !== '') sections.push({ type, path: sectionPath });
 
   for (const f of files) {
     if (!isIrisDocFileName(f.name)) continue;
@@ -209,7 +213,7 @@ async function collectTypedDocs(
   for (const d of dirs) {
     if (isAssetDir(d.name) || isHiddenDir(d.name)) continue;
     const child = sectionPath === '' ? d.name : `${sectionPath}/${d.name}`;
-    docs.push(...(await collectTypedDocs(projectRoot, d.abs, type, workspacePath, child)));
+    docs.push(...(await collectTypedDocs(projectRoot, d.abs, type, workspacePath, child, sections)));
   }
   return docs;
 }
@@ -227,12 +231,14 @@ async function scanWorkspaceDir(
     name: basename(wsAbs),
     isDefault,
     docs: [],
+    sections: [],
     external: await externalPathManager.list(projectRoot, wsRel),
   };
   for (const d of typedDirs) {
-    ws.docs.push(...(await collectTypedDocs(projectRoot, d.abs, d.name, wsRel, '')));
+    ws.docs.push(...(await collectTypedDocs(projectRoot, d.abs, d.name, wsRel, '', ws.sections)));
   }
   ws.docs.sort((a, b) => a.path.localeCompare(b.path));
+  ws.sections.sort((a, b) => a.type.localeCompare(b.type) || a.path.localeCompare(b.path));
   return ws;
 }
 

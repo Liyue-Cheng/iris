@@ -45,6 +45,17 @@ describe('buildSectionTree', () => {
   });
 });
 
+describe('empty sections', () => {
+  it('includes known section folders that hold no visible docs', () => {
+    const tree = buildSectionTree([doc('auth', 'a.md')], ['auth', 'empty', 'empty/nested']);
+    expect(tree.children.map((n) => [n.path, n.count])).toEqual([
+      ['auth', 1],
+      ['empty', 0],
+    ]);
+    expect(tree.children[1]!.children.map((n) => n.path)).toEqual(['empty/nested']);
+  });
+});
+
 describe('sectionMatchesFilter', () => {
   it('matches any segment of the section path', () => {
     expect(sectionMatchesFilter('auth/login', 'log')).toBe(true);

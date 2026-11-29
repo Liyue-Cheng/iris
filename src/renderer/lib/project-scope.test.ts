@@ -111,14 +111,14 @@ function openProjectState(docs: IrisDoc[] = []): ProjectScope {
       {
         path: '.iris/default',
         name: 'project-a',
-        isDefault: true,
+        isDefault: true, sections: [],
         docs: docs.filter((doc) => doc.workspacePath === '.iris/default'),
         external: { workspacePath: '.iris/default', manifestPath: '.iris/default/external.txt', exists: false, entries: [], diagnostics: [] },
       },
       {
         path: '.iris/spike',
         name: 'spike',
-        isDefault: false,
+        isDefault: false, sections: [],
         docs: docs.filter((doc) => doc.workspacePath === '.iris/spike'),
         external: { workspacePath: '.iris/spike', manifestPath: '.iris/spike/external.txt', exists: false, entries: [], diagnostics: [] },
       },
