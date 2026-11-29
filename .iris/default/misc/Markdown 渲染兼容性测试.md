@@ -75,9 +75,9 @@ tags:
 | 跨文档无 fragment     | [打开 Markdown 文内链接 issue](../issue/2026-08-06-markdown文内链接不能定位跳转.md)         | 打开目标 Markdown 文档。                         |
 | 跨文档带 fragment     | [打开 issue 的分析补充](../issue/2026-08-06-markdown文内链接不能定位跳转.md#2026-08-06-分析补充) | 打开目标文档，并在编辑器 ready 后定位到“2026-08-06 分析补充”。 |
 | 外部 HTTPS          | [在系统浏览器打开 Example](https://example.com/iris#navigation-test)                | 交给系统浏览器，Iris 当前窗口保持不变。                    |
-| 越出项目根             | [拒绝项目外相对路径](../../../outside.md#target)                                     | 拒绝导航，不读取项目外文件。                            |
+| 越出项目根             | [拒绝项目外相对路径](../../../../outside.md#target)                                     | 拒绝导航，不读取项目外文件。                            |
 | 绝对路径              | [拒绝绝对路径](C:/Windows/System32/drivers/etc/hosts)                             | 拒绝导航，不读取本机绝对路径。                           |
-| 非 Markdown 文件     | [拒绝非 Markdown 文件](../../package.json#name)                                  | 拒绝内部文档导航。                                 |
+| 非 Markdown 文件     | [拒绝非 Markdown 文件](../../../package.json#name)                                  | 拒绝内部文档导航。                                 |
 | 危险协议              | [拒绝 javascript 协议](javascript:alert\('Iris-navigation-test'\))              | 不执行脚本，也不触发 Electron 默认导航。                 |
 | 本地文件协议            | [拒绝 file 协议](file:///C:/Windows/System32/drivers/etc/hosts)                 | 不打开或读取本地文件。                               |
 
@@ -244,19 +244,19 @@ Iris 在 Crepe 中注册自有的 `code_block` NodeView 工厂来控制代码块
 
 本地 PNG（相对当前文档路径）：
 
-![1.00](../../build/preview.png "本地 PNG 标题")
+![1.00](../../../build/preview.png "本地 PNG 标题")
 
 本地 SVG：
 
-![1.00](../../build/mark.svg "本地 SVG 标题")
+![1.00](../../../build/mark.svg "本地 SVG 标题")
 
 指定尺寸的 HTML 图片：
 
-<img src="../../build/icon.png" alt="Iris 图标 HTML" width="96" height="96">
+<img src="../../../build/icon.png" alt="Iris 图标 HTML" width="96" height="96">
 
 可点击图片：
 
-[![Iris 图标链接](../../build/icon.png)](../../build/preview.png)
+[![Iris 图标链接](../../../build/icon.png)](../../../build/preview.png)
 
 远程图片：
 
@@ -264,7 +264,7 @@ Iris 在 Crepe 中注册自有的 `code_block` NodeView 工厂来控制代码块
 
 失效图片（应显示替代文本或破图状态）：
 
-![1.00](../../build/not-found-image.png)
+![1.00](../../../build/not-found-image.png)
 
 ## 9. Mermaid 图表
 

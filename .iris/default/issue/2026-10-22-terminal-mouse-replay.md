@@ -22,8 +22,8 @@ Shift 拖选绕过鼠标捕获，可恢复选择，与上述机制一致；尚�
 
 代码修复完成，等待在包含本次修改的应用版本中人工验收。
 
-- [TerminalMirror](../../src/main/terminal/terminal-mirror.ts) 在 SerializeAddon 快照后补齐鼠标编码：先清除旧的 SGR / SGR 像素编码，再恢复镜像的实际编码，保证新挂载和已有视图重同步都不会继承错误状态。
-- [BrowserXtermAdapter](../../src/renderer/terminal/xterm-adapter.ts) 的同步重放重置补齐 `1016`；统一输入订阅同时接收 `onData` 和 `onBinary`，并在视图卸载时释放两者。
+- [TerminalMirror](../../../src/main/terminal/terminal-mirror.ts) 在 SerializeAddon 快照后补齐鼠标编码：先清除旧的 SGR / SGR 像素编码，再恢复镜像的实际编码，保证新挂载和已有视图重同步都不会继承错误状态。
+- [BrowserXtermAdapter](../../../src/renderer/terminal/xterm-adapter.ts) 的同步重放重置补齐 `1016`；统一输入订阅同时接收 `onData` 和 `onBinary`，并在视图卸载时释放两者。
 - 项目终端与 Agent 终端都通过统一订阅转发鼠标事件。项目终端的 base64 输入解码为 Buffer 后直接写入 PTY；Agent 终端的二进制输入以明确的 `encoding: binary` 标记，经主进程转换成 Buffer 后写入 PTY。普通中文输入仍按 UTF-8 传输。
 - 保留正常的鼠标捕获语义：TUI 启用捕获时，普通点击/滚轮交给应用处理，Shift 拖选仍用于终端文字选择。
 

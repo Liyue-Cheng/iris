@@ -21,14 +21,14 @@ status: Done
 
 ## 修复结果
 
-- 新增 [图片 schema 配置](../../src/renderer/lib/markdown-image-schema.ts)，在块级、行内图片进入原有解析器前，将缺省的 `title` / `alt` 归一化为空字符串。保留已有 schema 校验、图片标题、缩放比例和序列化逻辑，不修改依赖包。
-- 在 [CrepeEditor](../../src/renderer/components/doc/CrepeEditor.tsx) 创建编辑器时注册配置，适用于切换文档、切换编辑模式和重新打开。
+- 新增 [图片 schema 配置](../../../src/renderer/lib/markdown-image-schema.ts)，在块级、行内图片进入原有解析器前，将缺省的 `title` / `alt` 归一化为空字符串。保留已有 schema 校验、图片标题、缩放比例和序列化逻辑，不修改依赖包。
+- 在 [CrepeEditor](../../../src/renderer/components/doc/CrepeEditor.tsx) 创建编辑器时注册配置，适用于切换文档、切换编辑模式和重新打开。
 - 已有相对路径仍按文档位置加载，DOM 使用的 data URL 不写回 Markdown。现有文档及图片文件未作修改。
 
 ## 验证证据
 
-- 新增 [编辑器重开回归测试](../../src/renderer/lib/markdown-image-reopen.test.ts)：使用真实 Milkdown/ProseMirror/Vue 编辑器，在 DOM 测试环境中执行插入、序列化、销毁、重建及修改周围文字后再次序列化。无标题图片在修复前失败，修复后通过；同时覆盖带标题图片、缩放比例、块级/行内图片共存，以及本地相对路径不被 data URL 替换。
-- [资源管理测试](../../src/main/asset-manager.test.ts) 覆盖导入图片、保存 Markdown 后重新读取，确认中文和空格路径经 URL 编码后仍能读回相同图片字节。
+- 新增 [编辑器重开回归测试](../../../src/renderer/lib/markdown-image-reopen.test.ts)：使用真实 Milkdown/ProseMirror/Vue 编辑器，在 DOM 测试环境中执行插入、序列化、销毁、重建及修改周围文字后再次序列化。无标题图片在修复前失败，修复后通过；同时覆盖带标题图片、缩放比例、块级/行内图片共存，以及本地相对路径不被 data URL 替换。
+- [资源管理测试](../../../src/main/asset-manager.test.ts) 覆盖导入图片、保存 Markdown 后重新读取，确认中文和空格路径经 URL 编码后仍能读回相同图片字节。
 - `npm test -- src/renderer/lib/markdown-image-reopen.test.ts src/main/asset-manager.test.ts src/renderer/lib/editor-session.test.ts src/renderer/lib/editor-store.test.ts src/renderer/lib/crepe-lifecycle.test.ts`：5 个文件、26 项测试全部通过。
 - `npm run typecheck`：Node、preload、Web 类型检查及异步边界检查全部通过。
 - `git diff --check`：通过。
@@ -74,7 +74,7 @@ status: Done
 
 #### F1 · P1：编辑器内容通知延迟，立即切换会漏存图片或最后一次输入
 
-位置：[CrepeEditor.tsx](../../src/renderer/components/doc/CrepeEditor.tsx) 第 138、190 行；[editor-store.ts](../../src/renderer/stores/editor-store.ts) 第 363、408 行；依赖 `@milkdown/plugin-listener/src/index.ts` 的 `debouncedHandler`。
+位置：[CrepeEditor.tsx](../../../src/renderer/components/doc/CrepeEditor.tsx) 第 138、190 行；[editor-store.ts](../../../src/renderer/stores/editor-store.ts) 第 363、408 行；依赖 `@milkdown/plugin-listener/src/index.ts` 的 `debouncedHandler`。
 
 Milkdown 的 `markdownUpdated` 使用 200 ms 防抖，销毁时直接取消回调。Iris 只通过该回调同步正文；保存、切模式和卸载前都没有主动取出编辑器的最新 Markdown。图片节点可以已经显示，但 store 仍认为文档未修改，`flushBeforeSwitch()` 返回成功后便卸载编辑器。快速输入后切模式、进入设置、退出窗口也共享这一缺口；持续输入时通知还可能一直被延后。
 
@@ -84,7 +84,7 @@ Milkdown 的 `markdownUpdated` 使用 200 ms 防抖，销毁时直接取消回�
 
 #### F2 · P1：外部变更读取完成后，可能把 A 文档装进 B 的当前会话
 
-位置：[editor-store.ts](../../src/renderer/stores/editor-store.ts) 第 427–441 行；[interrupts.ts](../../src/renderer/cpu/interrupts.ts) 的文件变更处理。
+位置：[editor-store.ts](../../../src/renderer/stores/editor-store.ts) 第 427–441 行；[interrupts.ts](../../../src/renderer/cpu/interrupts.ts) 的文件变更处理。
 
 `handleDiskChange()` 只在 `await readDisk()` 前核验路径，读取完成后直接访问全局 session。复现：A 的外部读取挂起，切到 B，再返回 A 的内容，当前 session 被改回 A；如果期间关闭会话，则抛出 `Cannot read properties of null (reading 'baselineRaw')`。B 有草稿时还会把 A 的内容登记为 B 的冲突，后续“重新加载”可丢掉 B 草稿。
 
@@ -92,7 +92,7 @@ Milkdown 的 `markdownUpdated` 使用 200 ms 防抖，销毁时直接取消回�
 
 #### F3 · P1：源码保存回调晚于模式切换，会使后续富文本编辑失去保存能力
 
-位置：[editor-store.ts](../../src/renderer/stores/editor-store.ts) 的保存快照与回调；[editor-session.ts](../../src/renderer/lib/editor-session.ts) 第 109–153 行。
+位置：[editor-store.ts](../../../src/renderer/stores/editor-store.ts) 的保存快照与回调；[editor-session.ts](../../../src/renderer/lib/editor-session.ts) 第 109–153 行。
 
 源码保存快照的 `bodyCurrent` 为 null。源码修改后开始保存，随后切到富文本并完成 hydration，若旧保存此时才返回，`advanceBaselineAfterSave()` / `rebaseAfterSave()` 会把富文本 `bodyBaseline` 置为 null。切换模式没有增加 revision，保存快照也没有记录对应模式/会话身份；之后 `updateWysiwygBody()` 因基线为 null 拒绝用户编辑。
 
@@ -100,7 +100,7 @@ Milkdown 的 `markdownUpdated` 使用 200 ms 防抖，销毁时直接取消回�
 
 #### F4 · P1：等待离开前保存期间产生的新编辑，仍会被允许丢弃
 
-位置：[editor-store.ts](../../src/renderer/stores/editor-store.ts) 第 363–411 行。
+位置：[editor-store.ts](../../../src/renderer/stores/editor-store.ts) 第 363–411 行。
 
 `save()` 只提交调用瞬间的快照，队列排空后返回 saved，没有检查当前 revision 是否仍有未提交修改。复现：提交 `first` 并挂起写入，期间输入 `last`，完成第一次写入后，`flushBeforeSwitch()` 返回 true，但 session 仍为 dirty。实际离开会清除后续自动保存定时器或销毁会话。
 
@@ -108,7 +108,7 @@ Milkdown 的 `markdownUpdated` 使用 200 ms 防抖，销毁时直接取消回�
 
 #### F5 · P1：源码模式修改标题/状态后继续输入，会恢复旧元数据
 
-位置：[SourceEditor.tsx](../../src/renderer/components/doc/SourceEditor.tsx) 第 31–51、82 行；[editor-store.ts](../../src/renderer/stores/editor-store.ts) 的 `applyFmBlock()`。
+位置：[SourceEditor.tsx](../../../src/renderer/components/doc/SourceEditor.tsx) 第 31–51、82 行；[editor-store.ts](../../../src/renderer/stores/editor-store.ts) 的 `applyFmBlock()`。
 
 CodeMirror 仅在 mount 时读取 `text`；store 修改 frontmatter 不增加 generation，组件也没有把后续 text prop 同步回 CodeMirror。真实 React + CodeMirror 复现：标题栏把 `title: old` 改成 `title: new` 并完成保存，源码框仍持有旧标题；随后输入正文，整个旧缓冲区重新进入 store，标题又变成 old。
 
@@ -116,7 +116,7 @@ CodeMirror 仅在 mount 时读取 `text`；store 修改 frontmatter 不增加 ge
 
 #### F6 · P1：外部删除直接丢弃未保存草稿
 
-位置：[editor-store.ts](../../src/renderer/stores/editor-store.ts) 第 440 行。
+位置：[editor-store.ts](../../../src/renderer/stores/editor-store.ts) 第 440 行。
 
 `handleDiskUnlink()` 无条件 closeSession，不检查 dirty、saving 或冲突。复现：创建 `unsaved draft` 草稿，发送对应 unlink，草稿立即变为 null。外部删除、重命名或未被 watcher 合并的删除后重建均可能进入该分支。这里测试的是收到 unlink 后的行为，不代表每次原子替换都会产生 unlink。
 
@@ -124,7 +124,7 @@ CodeMirror 仅在 mount 时读取 `text`；store 修改 frontmatter 不增加 ge
 
 #### F7 · P1：磁盘内容比较与替换之间仍会覆盖外部新写入
 
-位置：[project-manager.ts](../../src/main/project-manager.ts) 第 346–374 行；[atomic-write.ts](../../src/main/atomic-write.ts)。
+位置：[project-manager.ts](../../../src/main/project-manager.ts) 第 346–374 行；[atomic-write.ts](../../../src/main/atomic-write.ts)。
 
 `writeDoc()` 在读出旧内容后比较 expectedContent，再异步写临时文件、fsync、rename。外部编辑器或 Agent 在比较完成后写入的新内容不会再被检测。真实临时文件复现，在最终 rename 前注入一次外部写入，保存最终成功，外部内容被 `local` 覆盖。原子 rename 保证文件完整，不等于原子的比较并交换。
 
@@ -134,7 +134,7 @@ CodeMirror 仅在 mount 时读取 `text`；store 修改 frontmatter 不增加 ge
 
 #### F8 · P2：只切换布局也会把原始 Markdown 改成规范化版本
 
-位置：[editor-store.ts](../../src/renderer/stores/editor-store.ts) 第 282 行；[project-store.ts](../../src/renderer/stores/project-store.ts) 第 604、650 行。
+位置：[editor-store.ts](../../../src/renderer/stores/editor-store.ts) 第 282 行；[project-store.ts](../../../src/renderer/stores/project-store.ts) 第 604、650 行。
 
 `prepareForRemount()` 无条件用 bodyCurrent 替换 originalBody，绕过了“正文没有用户编辑时保留原始字节”的判断。复现：原文 `* item`，hydration 序列化为 `- item`，原本 dirty=false；准备重挂载后组合正文变为 `- item` 且 dirty=true。集合详情切到普通文档等路径会调用它，后续保存可产生无编辑的全文变更。修复应沿用 compose 的原文/草稿选择逻辑。
 
@@ -146,7 +146,7 @@ CodeMirror 仅在 mount 时读取 `text`；store 修改 frontmatter 不增加 ge
 
 #### F10 · P2：图片导入接受的格式/大小，图片读取却拒绝
 
-位置：[asset-manager.ts](../../src/main/asset-manager.ts) 第 210、382 行；[project-manager.ts](../../src/main/project-manager.ts) 第 255–285 行；[markdown-media.ts](../../src/renderer/lib/markdown-media.ts)。
+位置：[asset-manager.ts](../../../src/main/asset-manager.ts) 第 210、382 行；[project-manager.ts](../../../src/main/project-manager.ts) 第 255–285 行；[markdown-media.ts](../../../src/renderer/lib/markdown-media.ts)。
 
 复现：SVG 被成功导入并标记 kind=image，但读取返回 unsupported-type；10 MiB + 1 字节的 PNG 扩展名文件也成功导入，读取返回 too-large（此用例验证大小门槛，不验证 PNG 解码）。界面把不同错误统一转成失败图片 URL，用户难以知道是文件丢失、类型不支持还是超限。
 
@@ -154,7 +154,7 @@ SVG 禁止预览是已有安全策略，本轮不建议直接解除。应统一�
 
 #### F11 · P2：frontmatter 边界处理与损坏保护不完整
 
-位置：[markdown-utils.ts](../../src/shared/markdown-utils.ts) 第 24、99 行；[TypedHeader.tsx](../../src/renderer/components/doc/TypedHeader.tsx) 第 183、334 行；[editor-session.ts](../../src/renderer/lib/editor-session.ts) 的初始化。
+位置：[markdown-utils.ts](../../../src/shared/markdown-utils.ts) 第 24、99 行；[TypedHeader.tsx](../../../src/renderer/components/doc/TypedHeader.tsx) 第 183、334 行；[editor-session.ts](../../../src/renderer/lib/editor-session.ts) 的初始化。
 
 已复现三个独立边界：合法空块 `---\n---\n` 不被 splitFrontmatter 识别；`title:\nstatus: Todo` 的空标题会因 `\s*` 跨行被读取为 `status: Todo`；缺少结束分隔符的文档被识别为无 frontmatter，header 认为可编辑，改标题会在旧损坏块之前再插入一个新块。DocContent 的 frontmatterBroken 没有进入编辑会话，不能保护此路径。
 
@@ -162,16 +162,16 @@ SVG 禁止预览是已有安全策略，本轮不建议直接解除。应统一�
 
 #### F12 · P2：导入附件生成的 Markdown 链接，在正文中无法打开
 
-位置：[asset-actions.ts](../../src/renderer/lib/asset-actions.ts) 第 49 行；[markdown-navigation.ts](../../src/renderer/lib/markdown-navigation.ts) 第 64–70 行；[CrepeEditor.tsx](../../src/renderer/components/doc/CrepeEditor.tsx) 第 77 行。
+位置：[asset-actions.ts](../../../src/renderer/lib/asset-actions.ts) 第 49 行；[markdown-navigation.ts](../../../src/renderer/lib/markdown-navigation.ts) 第 64–70 行；[CrepeEditor.tsx](../../../src/renderer/components/doc/CrepeEditor.tsx) 第 77 行。
 
 附件导入生成 `[manual](./a.assets/manual.pdf)`，而链接解析器只接收相对 `.md` 路径；该 PDF 路径返回 invalid。正文点击一律 preventDefault，invalid 没有提示或后续动作，因此用户看到正常链接却打不开。附件面板的打开操作是另一条路径。应为项目内附件链接接入已有受控打开能力。
 
 ### 需要限定触发条件的风险与现有行为
 
 - R1：AssetManager 的重名分配是“检查存在 → 写入”，没有原子占位。直接并发调用 8 次导入不同内容的 image.png，实际只返回 1 个唯一目标路径，发生覆盖。但正常单窗口 `asset.import` 有 FrontCPU 文档/资源写锁，不能把该底层复现等同于单窗口多选上传必现。跨窗口、绕过调度或超时后底层任务继续运行时仍需主进程防护；尚未做跨窗口端到端复现。
-- R2：[asset-actions.ts](../../src/renderer/lib/asset-actions.ts) 第 19 行先 await file.arrayBuffer，再派发导入；项目 scope 到 IPC 执行时才读取。读取文件期间切项目，在另一个项目存在相同相对文档路径时，存在导入落到新项目的风险。此项为代码路径分析，尚未做完整切项目复现；应在读取前捕获 scope 并在派发/结果应用前核验。
+- R2：[asset-actions.ts](../../../src/renderer/lib/asset-actions.ts) 第 19 行先 await file.arrayBuffer，再派发导入；项目 scope 到 IPC 执行时才读取。读取文件期间切项目，在另一个项目存在相同相对文档路径时，存在导入落到新项目的风险。此项为代码路径分析，尚未做完整切项目复现；应在读取前捕获 scope 并在派发/结果应用前核验。
 - R3：Crepe 初始化后的几个动画帧仍可编辑，但正文更新被 bodyHydrating 丢弃，随后当前内容又被当作初始基线；初始化失败也仅 console.error，没有编辑器错误/重试界面。存在早期输入被当成规范化、或空白编辑器缺少恢复入口的风险；未进行 Electron 慢设备/输入法现场验证。
-- 系统图片拖入的当前行为已经改变：[DocView.tsx](../../src/renderer/components/doc/DocView.tsx) 捕获文件 drop，[doc-drag.ts](../../src/renderer/lib/doc-drag.ts) 将所有系统文件（包括图片）转为路径文本；现有测试明确覆盖该策略。本轮将它记录为需求/入口差异，不擅自认定要恢复图片拖入。图片上传按钮、粘贴和拖路径必须分别验收，历史“拖入图片”的测试不能替代当前入口行为。
+- 系统图片拖入的当前行为已经改变：[DocView.tsx](../../../src/renderer/components/doc/DocView.tsx) 捕获文件 drop，[doc-drag.ts](../../../src/renderer/lib/doc-drag.ts) 将所有系统文件（包括图片）转为路径文本；现有测试明确覆盖该策略。本轮将它记录为需求/入口差异，不擅自认定要恢复图片拖入。图片上传按钮、粘贴和拖路径必须分别验收，历史“拖入图片”的测试不能替代当前入口行为。
 - HTML 使用 DOMPurify 白名单、Mermaid 使用 strict 模式；本轮没有以放宽 HTML/SVG/本地文件安全限制作为修复建议。原子写失败保留旧文件、普通同路径排队保存、已知列表/表格/代码块/图片重开等现有回归仍通过。
 
 ### 本轮验证证据与范围
@@ -238,7 +238,7 @@ npm test -- src/renderer/lib/editor-session.test.ts src/renderer/lib/editor-stor
   → 新代码块占位 → IntersectionObserver 首次初始化 → Mermaid 再渲染
 ```
 
-代码位置：[editor-store.ts](../../src/renderer/stores/editor-store.ts) 第 257–259、427–436 行；[CrepeEditor.tsx](../../src/renderer/components/doc/CrepeEditor.tsx) 第 69–207 行；依赖 `@milkdown/components/src/code-block/view/node-view.ts` 的 destroy。
+代码位置：[editor-store.ts](../../../src/renderer/stores/editor-store.ts) 第 257–259、427–436 行；[CrepeEditor.tsx](../../../src/renderer/components/doc/CrepeEditor.tsx) 第 69–207 行；依赖 `@milkdown/components/src/code-block/view/node-view.ts` 的 destroy。
 
 使用真实 React `CrepeEditor`、真实 editorStore、Milkdown NodeView、CodeMirror 和 Vue 预览组件复现，Mermaid 渲染器使用可控 mock 统计调用与返回顺序：
 
@@ -252,7 +252,7 @@ npm test -- src/renderer/lib/editor-session.test.ts src/renderer/lib/editor-stor
 
 ### L2 · P1：Mermaid 旧结果污染当前预览，节点未卸载也会跳变
 
-代码位置：[mermaid-preview.ts](../../src/renderer/lib/mermaid-preview.ts) 第 8–46 行；依赖 `code-block/view/components/code-block.tsx` 第 89–108 行和 `preview-panel.tsx` 第 85–99 行。
+代码位置：[mermaid-preview.ts](../../../src/renderer/lib/mermaid-preview.ts) 第 8–46 行；依赖 `code-block/view/components/code-block.tsx` 第 89–108 行和 `preview-panel.tsx` 第 85–99 行。
 
 每次代码内容或语言变化，Vue watch 都调用 renderPreview。当前 Mermaid 函数每次启动异步 render，完成或失败就直接 applyPreview；`renderSequence` 只用于生成 SVG ID，没有判定“这还是当前代码块的当前请求”。上游 PreviewPanel 收到新值后清空旧内容，并用 innerHTML 安装清洗后的新内容。
 
@@ -265,7 +265,7 @@ npm test -- src/renderer/lib/editor-session.test.ts src/renderer/lib/editor-stor
 
 ### L3 · P2：首次装载的占位高度与预览结果没有连续性保障
 
-代码位置：依赖 `code-block/view/node-view.ts` 的 renderPlaceholder / initializeCodeMirror，`code-block/view/components/code-block.tsx` 的 async preview 分支；[CrepeEditor.tsx](../../src/renderer/components/doc/CrepeEditor.tsx) 的 previewOnlyByDefault 与 previewLoading；[scroll-memory.ts](../../src/renderer/lib/scroll-memory.ts)。
+代码位置：依赖 `code-block/view/node-view.ts` 的 renderPlaceholder / initializeCodeMirror，`code-block/view/components/code-block.tsx` 的 async preview 分支；[CrepeEditor.tsx](../../../src/renderer/components/doc/CrepeEditor.tsx) 的 previewOnlyByDefault 与 previewLoading；[scroll-memory.ts](../../../src/renderer/lib/scroll-memory.ts)。
 
 真实组件测试观察到：
 
@@ -279,7 +279,7 @@ npm test -- src/renderer/lib/editor-session.test.ts src/renderer/lib/editor-stor
 
 ### 既有修复的有效范围与排除项
 
-[stable-code-block.ts](../../src/renderer/lib/stable-code-block.ts) 当前做两件事：覆盖实例私有 scheduleTeardown，阻止离屏 5 秒后销毁；限制传给 CodeMirror 的选区范围。它没有改变 editorStore.openSession、Crepe effect 依赖或 Mermaid 预览提交机制。
+[stable-code-block.ts](../../../src/renderer/lib/stable-code-block.ts) 当前做两件事：覆盖实例私有 scheduleTeardown，阻止离屏 5 秒后销毁；限制传给 CodeMirror 的选区范围。它没有改变 editorStore.openSession、Crepe effect 依赖或 Mermaid 预览提交机制。
 
 补充对照测试确认：普通段落本地编辑 → 保存 → 标题栏本地改标题 → 自身保存的 watcher 回声，以及已初始化代码块离屏 5.1 秒后返回，均保留同一个 NodeView、同一个 CodeMirror、同一个实际 `.preview svg`，destroy=0，Mermaid 渲染次数仍为 1。这说明离屏保留修复确实有效，正常本地输入/保存并非必然触发全量重建。
 
