@@ -10,6 +10,31 @@ beforeEach(() => projectScopeState.set(scopeA));
 afterEach(() => { healthStore.clear(); projectScopeState.set(null); });
 
 describe('health store', () => {
+  it('keeps dismissed warnings acknowledged until the failure changes', () => {
+    const degrade = (message: string): void => healthStore.degrade({
+      key: 'prompt-projection', domain: 'prompt-projection', cause: new Error(message), scope: scopeA,
+    });
+    degrade('not ready');
+    healthStore.dismiss(healthStore.get()[0]!.key);
+    expect(healthStore.get()[0]).toMatchObject({ dismissed: true });
+
+    degrade('not ready');
+    expect(healthStore.get()[0]).toMatchObject({ dismissed: true, occurrences: 2 });
+
+    degrade('different failure');
+    expect(healthStore.get()[0]).toMatchObject({ dismissed: false });
+
+    healthStore.dismiss();
+    expect(healthStore.get().every((issue) => issue.dismissed)).toBe(true);
+    healthStore.restore(healthStore.get()[0]!.key);
+    expect(healthStore.get()[0]).toMatchObject({ dismissed: false });
+    healthStore.dismiss();
+    healthStore.restore();
+    expect(healthStore.get().some((issue) => issue.dismissed)).toBe(false);
+    healthStore.resolve('prompt-projection', scopeA);
+    expect(healthStore.get()).toHaveLength(0);
+  });
+
   it('deduplicates failures and isolates project generations', () => {
     healthStore.degrade({
       key: 'project-projection',

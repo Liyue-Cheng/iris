@@ -14,6 +14,7 @@
  */
 import type { InstructionDefinition } from 'front-cpu';
 import { CHANNELS } from '@shared/protocol';
+import { parseDocPath } from '@shared/layout';
 import { projectScopeRead } from './project-resources';
 
 export const docISA: Record<string, InstructionDefinition> = {
@@ -67,8 +68,18 @@ export const docISA: Record<string, InstructionDefinition> = {
       description: 'Move a document to another section of its workspace + type (human gesture)',
       category: 'task',
       // Same resource as doc.save/doc.delete so a queued save of this doc
-      // lands before the rename; the source folder serializes with creates.
-      resourceIdentifier: (p: { path: string }) => [projectScopeRead(), `doc:${p.path}`],
+      // lands before the rename. The type folder resource orders it with
+      // creates and section rename/delete/reorder of the same type, so this
+      // window's structural edits reach main one at a time. Ordering only:
+      // main's structure lock and no-replace move are the actual guarantee.
+      resourceIdentifier: (p: { path: string }) => {
+        const parsed = parseDocPath(p.path);
+        return [
+          projectScopeRead(),
+          `doc:${p.path}`,
+          ...(parsed ? [`docdir:${parsed.workspacePath}/${parsed.type}`] : []),
+        ];
+      },
       schedulingStrategy: 'read-write',
       priority: 5,
       timeout: 10000,
@@ -107,5 +118,37 @@ export const docISA: Record<string, InstructionDefinition> = {
     },
     executor: 'ipc',
     config: { channel: CHANNELS.SECTION_RENAME, projectScoped: true },
+  },
+
+  'section.reorder': {
+    meta: {
+      description: 'Set the order of one folder\'s direct subsections in its order.txt (human gesture)',
+      category: 'task',
+      resourceIdentifier: (p: { workspacePath: string; type: string }) => [
+        projectScopeRead(),
+        `docdir:${p.workspacePath}/${p.type}`,
+      ],
+      schedulingStrategy: 'read-write',
+      priority: 5,
+      timeout: 10000,
+    },
+    executor: 'ipc',
+    config: { channel: CHANNELS.SECTION_REORDER, projectScoped: true },
+  },
+
+  'section.delete': {
+    meta: {
+      description: 'Delete one section folder: lift its contents to the parent, or trash everything (human gesture)',
+      category: 'task',
+      resourceIdentifier: (p: { workspacePath: string; type: string }) => [
+        projectScopeRead(),
+        `docdir:${p.workspacePath}/${p.type}`,
+      ],
+      schedulingStrategy: 'read-write',
+      priority: 5,
+      timeout: 30000,
+    },
+    executor: 'ipc',
+    config: { channel: CHANNELS.SECTION_DELETE, projectScoped: true },
   },
 };

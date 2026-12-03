@@ -55,8 +55,7 @@ describe('initIris', () => {
     });
 
     const agents = await fs.readFile(join(dir, 'AGENTS.md'), 'utf8');
-    expect(agents).toContain('<iris-software>');
-    expect(agents).not.toMatch(/<iris-software\s+[^>]+>/);
+    expect(agents).toMatch(/<iris-software version="\d+" sha="[0-9a-f]{12}">/);
     expect((await pm.scan()).hasIris).toBe(true);
     const preview = await pm.contextPreview();
     expect(preview.assembled).not.toContain('<iris-software');
@@ -78,7 +77,7 @@ describe('initIris', () => {
   it('preserves prose and restores drift only when init is explicitly run', async () => {
     const source = '# My project\n\nhand-written intro\n\n<iris-software>\nold body\n</iris-software>\n';
     await fs.writeFile(join(dir, 'AGENTS.md'), source, 'utf8');
-    expect((await pm.softwarePromptState()).entries[0]?.state).toBe('drifted');
+    expect((await pm.softwarePromptState()).entries[0]?.state).toBe('modified');
 
     const result = await init(pm);
     expect(result.agentsMd).toBe('updated');
@@ -88,6 +87,7 @@ describe('initIris', () => {
   });
 
   it('does not enroll a later vendor entry until the user explicitly adds it', async () => {
+    await init(pm);
     await fs.writeFile(join(dir, 'CLAUDE.md'), '# Claude\n', 'utf8');
     const result = await init(pm);
     expect(result.vendorEntries).toEqual([]);
@@ -115,7 +115,7 @@ describe('initIris', () => {
 
     expect(result.vendorEntries).toContainEqual({ path: 'CLAUDE.md', action: 'created' });
     const claude = await fs.readFile(join(dir, 'CLAUDE.md'), 'utf8');
-    expect(claude).toContain('<iris-software>');
+    expect(claude).toContain('<iris-software version=');
     expect(parseProjectBlock(claude)?.body).toBe('Use pnpm.');
   });
 });
@@ -135,21 +135,29 @@ describe('project prompt disk synchronization', () => {
     );
     await pm.open(dir);
 
-    expect((await pm.softwarePromptState()).project).toMatchObject({
+    const pending = await pm.softwarePromptState();
+    expect(pending.pendingSettingsInit).toBe(true);
+    expect(pending.project).toMatchObject({
       state: 'drifted',
       text: 'Use pnpm.',
       conflicts: [],
     });
-    expect((await readProjectSettings(dir)).settings.prompts.project).toBe('Use pnpm.');
+    // Opening never writes: the import waits for a confirmed sync.
+    expect((await readProjectSettings(dir)).exists).toBe(false);
     await pm.syncAllPromptEntries();
+    expect((await readProjectSettings(dir)).settings.prompts.project).toBe('Use pnpm.');
+    expect((await pm.softwarePromptState()).pendingSettingsInit).toBe(false);
     const agents = await fs.readFile(join(dir, 'AGENTS.md'), 'utf8');
     expect(parseProjectBlock(agents)?.body).toBe('Use pnpm.');
   });
 
-  it('creates empty JSON when no legacy entry has a project prompt', async () => {
+  it('creates empty JSON on the first confirmed sync when no legacy entry has a project prompt', async () => {
     await reopenLegacyProject();
     await fs.writeFile(join(dir, 'AGENTS.md'), '# Entry\n', 'utf8');
     await pm.open(dir);
+    expect((await readProjectSettings(dir)).exists).toBe(false);
+    expect(await fs.readFile(join(dir, 'AGENTS.md'), 'utf8')).toBe('# Entry\n');
+    await pm.syncAllPromptEntries();
     expect(await readProjectSettings(dir)).toMatchObject({
       exists: true,
       settings: { prompts: { project: '' } },
@@ -234,6 +242,12 @@ describe('project prompt disk synchronization', () => {
 
   it('audits an external JSON edit without silently rewriting entry files', async () => {
     const settingsPath = join(dir, '.iris', 'settings.json');
+    await fs.writeFile(settingsPath, `${JSON.stringify({
+      version: 1,
+      prompts: { project: '' },
+      agentContext: { entries: ['AGENTS.md'] },
+      toolbar: { actions: [] },
+    }, null, 2)}\n`, 'utf8');
     const settings = JSON.parse(await fs.readFile(settingsPath, 'utf8')) as {
       version: 1;
       prompts: { project: string };
@@ -304,7 +318,7 @@ describe('project prompt disk synchronization', () => {
     const source = await fs.readFile(join(dir, 'CLAUDE.md'), 'utf8');
     expect(source).toContain('# Claude');
     expect(source).toContain('Foreign prose');
-    expect(source).not.toContain('<iris-software>');
+    expect(source).not.toContain('<iris-software');
     expect(source).not.toContain('<iris-project>');
     expect((await readProjectSettings(dir)).settings.agentContext.entries).toEqual(['AGENTS.md']);
   });

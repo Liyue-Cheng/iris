@@ -16,13 +16,17 @@ if (!existsSync(appRoot.endsWith('.asar') ? appRoot : join(appRoot, 'out/main/in
 }
 const tempRoot = resolve(tmpdir());
 const profile = mkdtempSync(join(tempRoot, 'iris-smoke-'));
-// Optional third argument: verify a document using the real production editor.
+// Optional third argument: a document, --html-preview, or --section-drag.
 // Copy it and its internal assets into an isolated project; never open the source
 // workspace in the smoke instance or write to the user's document/settings.
 let documentCheck = null;
 const htmlCheck = process.argv[3] === '--html-preview';
 const htmlProbePath = join(projectRoot, 'scripts/smoke-html-preview.cjs');
-if (htmlCheck) {
+const sectionDragCheck = process.argv[3] === '--section-drag';
+const sectionDragProbePath = join(projectRoot, 'scripts/smoke-section-drag.cjs');
+if (sectionDragCheck) {
+  documentCheck = require(sectionDragProbePath).prepare(profile);
+} else if (htmlCheck) {
   documentCheck = require(htmlProbePath).prepare(profile);
 } else if (process.argv[3]) {
   const { remark } = await import('remark');
@@ -141,12 +145,14 @@ app.on('browser-window-created', (_event, win) => {
         if (!ready) return finish(1, 'preload bridge or rendered UI missing');
         const documentCheck = ${JSON.stringify(documentCheck)};
         if (documentCheck) {
-          const result = ${htmlCheck}
+          const result = ${sectionDragCheck}
+            ? await require(${JSON.stringify(sectionDragProbePath)}).verify(contents, documentCheck)
+            : ${htmlCheck}
             ? await require(${JSON.stringify(htmlProbePath)}).verify(contents, documentCheck)
             : await contents.executeJavaScript(
             '(' + ${JSON.stringify(verifyDocument.toString())} + ')(' + JSON.stringify(documentCheck) + ')'
           );
-          console.log('[smoke] document rendering verified ' + JSON.stringify(result));
+          console.log('[smoke] ' + (${sectionDragCheck} ? 'section drag verified ' : 'document rendering verified ') + JSON.stringify(result));
         }
         finish(0, 'production renderer and preload ready; survived 5 seconds');
       } catch (error) { finish(1, String(error)); }

@@ -39,7 +39,8 @@ export interface Settings {
     theme: ThemeId;
     /** Column framing of the main window; independent of the color theme. */
     paneStyle: PaneStyle;
-    /** UI font stack; LXGW WenKai inherited from the Marina design language. */
+    /** UI font stack override. '' (default) follows the theme's font
+     *  (--theme-font-ui / --theme-font-heading in global.css). */
     uiFontFamily: string;
     /** Terminal font stack (consumed from M3 on, declared now for stability). */
     terminalFontFamily: string;
@@ -209,18 +210,30 @@ export interface InjectionState {
 // Prompt governance (issue: iris软件提示词治理) — software-prompt:* channels
 // ──────────────────────────────────────────────────────────────────
 
-/** State of the `<iris-software>` block in one entry file.
- *  - no-entry: the file does not exist (AGENTS.md can be created).
- *  - missing : file exists but carries no block.
- *  - drifted : body differs from the built-in source or the tag has attrs.
- *  - ok      : attribute-free block with the exact built-in body. */
+/** State of the `<iris-software>` block in one entry file
+ *  (issue: 实现提示词的版本管理).
+ *  - no-entry : the file does not exist (AGENTS.md can be created).
+ *  - missing  : file exists but carries no block.
+ *  - ok       : stamped with this build's version and the exact built-in body.
+ *  - outdated : a pristine block from an older protocol (or unstamped legacy
+ *               body Iris once shipped) — upgraded automatically.
+ *  - newer    : written by a newer Iris — never overwritten; upgrade Iris.
+ *  - mismatch : same version, different pristine body (a build changed the
+ *               template without bumping SOFTWARE_PROMPT_VERSION).
+ *  - modified : body was edited by hand (sha stamp no longer matches).
+ *  - malformed: a stray, unparsable `<iris-software` fragment is present.
+ *  - duplicate: more than one block. */
 export type SoftwareBlockStateUi =
   | 'no-entry'
   | 'missing'
-  | 'drifted'
+  | 'ok'
+  | 'outdated'
+  | 'newer'
+  | 'mismatch'
+  | 'modified'
+  | 'malformed'
   | 'duplicate'
-  | 'write-failed'
-  | 'ok';
+  | 'write-failed';
 
 export interface SoftwareEntryStatus {
   /** Project-root-relative path. */
@@ -228,6 +241,43 @@ export interface SoftwareEntryStatus {
   /** The standard entry Iris owns (AGENTS.md); vendor entries are false. */
   isStandard: boolean;
   state: SoftwareBlockStateUi;
+  /** Protocol version stamped on disk; 0 = unstamped legacy; null = no block. */
+  diskVersion: number | null;
+}
+
+/** One software-prompt protocol release (newest first in changelogs). */
+export interface SoftwarePromptRelease {
+  version: number;
+  /** First Iris app version shipping this protocol. */
+  minApp: string;
+  /** sha256 prefix (12 hex) of the normalized template body. */
+  sha: string;
+  summary: { en: string; zh: string };
+}
+
+/**
+ * Whether this Iris build understands everything the project records.
+ * `disk` values above `supported` mean the project was last touched by a newer
+ * Iris: the app stays read-only for that piece and asks the user to upgrade.
+ */
+export interface ProjectCompatibility {
+  settingsVersion: { disk: number | null; supported: number };
+  layoutVersion: { disk: number | null; supported: number };
+  softwarePrompt: {
+    /** Highest protocol version seen (settings high-water mark or any entry). */
+    disk: number | null;
+    supported: number;
+    /** Iris version that recorded the high-water mark, when known. */
+    writtenBy: string | null;
+  };
+  requiresNewerApp: boolean;
+}
+
+export interface PromptSyncAllResult {
+  /** Entries whose software block moved from an older protocol. */
+  upgraded: Array<{ path: string; from: number }>;
+  /** Entries whose software block was left alone because a newer Iris owns it. */
+  skippedNewer: string[];
 }
 
 export type ProjectPromptStateUi =
@@ -261,6 +311,21 @@ export interface ProjectPromptEntryStatus {
 export interface SoftwarePromptState {
   /** Canonical app-owned software block, independent of any on-disk drift. */
   softwareText: string;
+  /** This build's protocol version, its minimum app version, and history. */
+  software: {
+    version: number;
+    changelog: SoftwarePromptRelease[];
+  };
+  compatibility: ProjectCompatibility;
+  /**
+   * `.iris/settings.json` still needs creating (legacy prompt import) or an
+   * explicit entry list. Opening a project never does this on its own; the
+   * next confirmed prompt sync will. Entries/project state above already
+   * describe the result of that pending initialization.
+   */
+  pendingSettingsInit: boolean;
+  /** Present on the state returned by `prompt.sync-all`. */
+  lastSync?: PromptSyncAllResult;
   entries: SoftwareEntryStatus[];
   /** Supported entry files not currently enrolled in this project's projection set. */
   availableEntries: string[];
@@ -480,6 +545,8 @@ export interface IrisSection {
   type: DocType;
   /** '/'-joined path relative to the type folder (never ''). */
   path: string;
+  /** Position in the parent folder's `order.txt`; null when it is not listed. */
+  rank: number | null;
 }
 
 /** One document path change produced by doc.move / section.rename. */
@@ -490,6 +557,18 @@ export interface DocMove {
 
 export interface DocMoveResult {
   moves: DocMove[];
+}
+
+/**
+ * section.delete: `keep-docs` removes only the folder and lifts its contents
+ * into the parent section; `all` sends the folder and its documents to the
+ * system trash.
+ */
+export type SectionDeleteMode = 'keep-docs' | 'all';
+
+export interface SectionDeleteResult extends DocMoveResult {
+  /** Documents sent to the trash (mode `all`). */
+  deleted: string[];
 }
 
 /** Why a project's .iris/ cannot be projected (the App refuses to open it). */
@@ -510,6 +589,25 @@ export interface IrisScanResult {
   /** Set when .iris/ uses the legacy or an ambiguous layout; workspaces is then empty. */
   layoutError: IrisLayoutError | null;
   scannedAt: number;
+  /**
+   * Whether every directory and document could be read. An incomplete scan
+   * lists failing subtrees as empty, so a consumer must not treat their
+   * absence as deletion (see src/shared/scan-merge.ts). Absent = complete.
+   */
+  completeness?: IrisScanCompleteness;
+}
+
+/** One path a scan could not read (anything but "does not exist"). */
+export interface IrisScanIssue {
+  /** Project-relative path ('' = the project root itself). */
+  path: string;
+  /** Node error code, e.g. EACCES / EBUSY / EMFILE; UNKNOWN when absent. */
+  code: string;
+}
+
+export interface IrisScanCompleteness {
+  complete: boolean;
+  issues: IrisScanIssue[];
 }
 
 /** Identity of the project currently committed to one renderer window. */
@@ -1273,7 +1371,26 @@ export interface FsIrisChangedEvent {
   projectGeneration?: number;
   /** Coarse change kinds; M1 projections just rescan. */
   changes: Array<{ kind: 'add' | 'change' | 'unlink' | 'addDir' | 'unlinkDir'; path: string }>;
+  /**
+   * Set when the event is not a list of observed changes but a request to
+   * re-read everything: the watcher (re)became ready, so changes made while
+   * it was not watching were never reported. `changes` is then empty.
+   */
+  resync?: FsResyncReason;
 }
+
+export type FsResyncReason = 'watcher-ready' | 'project-committed';
+
+/** Why the renderer asked for a scan (diagnostics only). */
+export type ScanReason =
+  | 'open'
+  | 'fs-event'
+  | 'resync'
+  | 'focus'
+  | 'periodic'
+  | 'manual'
+  | 'retry'
+  | 'command';
 
 /** Safe projection of a local image for the sandboxed renderer. */
 export interface DocImageResult {

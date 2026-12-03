@@ -145,10 +145,10 @@ describe('layout v2 grammar', () => {
 
     const scan = await scanProject(temp);
     expect(defaultWs(scan).sections).toEqual([
-      { type: 'issue', path: 'auth' },
-      { type: 'issue', path: 'empty' },
-      { type: 'issue', path: 'empty/nested' },
-      { type: 'report', path: '2026' },
+      { type: 'issue', path: 'auth', rank: null },
+      { type: 'issue', path: 'empty', rank: null },
+      { type: 'issue', path: 'empty/nested', rank: null },
+      { type: 'report', path: '2026', rank: null },
     ]);
   });
 
@@ -235,6 +235,42 @@ describe('layout v2 grammar', () => {
       expect.objectContaining({ name: 'target.txt', kind: 'file', exists: true }),
     ]);
     expect(byPath(scan, '.iris/peer')!.external.entries).toEqual([]);
+  });
+});
+
+describe('scan content cache', () => {
+  let root: string | null = null;
+  afterEach(async () => {
+    if (root) await removeTempDataDir(root).catch(() => {});
+    root = null;
+  });
+
+  it('re-reads a document whose content changed and drops one that was removed', async () => {
+    root = await createTempDataDir('iris-scan-cache-');
+    await writeDoc(root, '.iris/default/issue/a.md', '---\ntitle: First\n---\n');
+    await writeDoc(root, '.iris/default/issue/b.md', '# b\n');
+    const first = defaultWs(await scanProject(root));
+    expect(first.docs.find((d) => d.name === 'a.md')?.title).toBe('First');
+
+    await writeDoc(root, '.iris/default/issue/a.md', '---\ntitle: Second title\n---\n- [ ] new todo\n');
+    await fs.rm(join(root, '.iris/default/issue/b.md'));
+    const second = defaultWs(await scanProject(root));
+    const a = second.docs.find((d) => d.name === 'a.md');
+    expect(a?.title).toBe('Second title');
+    expect(a?.todos).toHaveLength(1);
+    expect(second.docs.map((d) => d.name)).toEqual(['a.md']);
+  });
+
+  it('keeps a moved document metadata and reports its new section', async () => {
+    root = await createTempDataDir('iris-scan-cache-');
+    await writeDoc(root, '.iris/default/issue/a.md', '---\ntitle: Moved\n---\n');
+    await scanProject(root);
+    await fs.mkdir(join(root, '.iris/default/issue/auth'), { recursive: true });
+    await fs.rename(join(root, '.iris/default/issue/a.md'), join(root, '.iris/default/issue/auth/a.md'));
+    const ws = defaultWs(await scanProject(root));
+    expect(ws.docs.map((d) => [d.path, d.sectionPath, d.title])).toEqual([
+      ['.iris/default/issue/auth/a.md', 'auth', 'Moved'],
+    ]);
   });
 });
 

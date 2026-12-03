@@ -23,7 +23,10 @@ function emit(): void {
 
 function applyAppearance(s: Settings): void {
   document.documentElement.dataset.theme = s.appearance.theme;
-  document.body.style.setProperty('--ui-font-family', s.appearance.uiFontFamily);
+  // An explicit UI font overrides the theme's; '' leaves the theme in charge.
+  const uiFont = s.appearance.uiFontFamily.trim();
+  if (uiFont) document.body.style.setProperty('--ui-font-family', uiFont);
+  else document.body.style.removeProperty('--ui-font-family');
   document.body.style.setProperty('--editor-max-width', `${s.behavior.editorMaxWidth}rem`);
 }
 

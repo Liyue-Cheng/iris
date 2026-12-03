@@ -12,7 +12,8 @@ import type { DocType } from '@shared/types';
 import type { DocFormat } from '@shared/html-doc';
 import { pipeline } from '@renderer/cpu';
 import { projectStore, useProject } from '@renderer/stores/project-store';
-import { sectionAncestors, sectionDirPath } from '@shared/layout';
+import { sectionAncestors, sectionDirPath, sectionLeafName } from '@shared/layout';
+import { ChevronsUpDown, Folder, FolderRoot } from 'lucide-react';
 import { Button } from '@renderer/components/ui/button';
 import {
   Dialog,
@@ -22,6 +23,13 @@ import {
   DialogTitle,
 } from '@renderer/components/ui/dialog';
 import { Input } from '@renderer/components/ui/input';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@renderer/components/ui/dropdown-menu';
 
 interface CreateTarget {
   workspacePath: string;
@@ -142,21 +150,45 @@ export function CreateDocDialog(): JSX.Element | null {
           <label className="text-xs text-muted-foreground" htmlFor="create-doc-section">
             {tr('project.section')}
           </label>
-          <select
-            id="create-doc-section"
-            value={sectionPath}
-            onChange={(e) => setSection(e.target.value)}
-            className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-          >
-            <option value="" className="bg-popover">
-              {tr('project.sectionRoot')}
-            </option>
-            {knownSections.map((path) => (
-              <option key={path} value={path} className="bg-popover">
-                {path}
-              </option>
-            ))}
-          </select>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                id="create-doc-section"
+                type="button"
+                className="flex h-9 w-full items-center gap-2 rounded-md border border-input bg-transparent px-3 text-left text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring data-[state=open]:bg-muted"
+              >
+                {sectionPath === '' ? (
+                  <FolderRoot className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                ) : (
+                  <Folder className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                )}
+                <span className="min-w-0 flex-1 truncate">{sectionPath === '' ? t.type : sectionPath}</span>
+                <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="start"
+              className="max-h-72 w-[var(--radix-dropdown-menu-trigger-width)] overflow-y-auto"
+            >
+              <DropdownMenuRadioGroup value={sectionPath} onValueChange={setSection}>
+                <DropdownMenuRadioItem value="" className="gap-2">
+                  <FolderRoot className="h-3.5 w-3.5 text-muted-foreground" />
+                  <span className="truncate">{t.type}</span>
+                </DropdownMenuRadioItem>
+                {knownSections.map((path) => (
+                  <DropdownMenuRadioItem key={path} value={path}>
+                    <span
+                      className="flex min-w-0 items-center gap-2"
+                      style={{ paddingLeft: (sectionAncestors(path).length - 1) * 12 }}
+                    >
+                      <Folder className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                      <span className="truncate">{sectionLeafName(path)}</span>
+                    </span>
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
         {formatChoice && (
           <div className="flex items-center gap-2 text-xs">

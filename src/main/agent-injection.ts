@@ -25,6 +25,7 @@ import {
   removeSoftwareBlock,
   upsertProjectBlock,
   upsertSoftwareBlock,
+  type SoftwareUpsertAction,
   type UpsertAction,
 } from './software-prompt';
 import { logger } from './logger';
@@ -286,15 +287,27 @@ export interface EntrySyncResult {
   /** Whether the file existed before this write. */
   existed: boolean;
   action: Exclude<UpsertAction, 'removed'>;
+  /** What happened to the software block specifically. */
+  software: SoftwareUpsertAction;
+  /** Software protocol version on disk before the write (0 legacy, null none). */
+  previousSoftwareVersion: number | null;
+}
+
+export interface EntrySyncOptions {
+  /** Explicit, user-confirmed overwrite of a block written by a newer Iris. */
+  allowDowngrade?: boolean;
 }
 
 /**
  * Insert or refresh the `<iris-software>` block in one entry file, preserving
  * everything outside it. Writes only when the block actually changes (no
  * needless file-watcher echo). Does NOT create the file's parent unless we're
- * actually writing.
+ * actually writing. A block from a newer Iris is left untouched.
  */
-export async function syncEntryFile(absPath: string): Promise<EntrySyncResult> {
+export async function syncEntryFile(
+  absPath: string,
+  options: EntrySyncOptions = {},
+): Promise<EntrySyncResult> {
   let existed = true;
   let current = '';
   try {
@@ -302,12 +315,20 @@ export async function syncEntryFile(absPath: string): Promise<EntrySyncResult> {
   } catch {
     existed = false;
   }
-  const { text, action } = upsertSoftwareBlock(current);
-  if (action !== 'unchanged') {
-    await writeFileAtomic(absPath, text);
-    logger.info('agent', `software block ${action} in ${absPath}`);
+  const software = upsertSoftwareBlock(current, options);
+  const changed = software.action === 'created' || software.action === 'updated';
+  if (changed) {
+    await writeFileAtomic(absPath, software.text);
+    logger.info('agent', `software block ${software.action} in ${absPath}`);
+  } else if (software.action === 'skipped-newer') {
+    logger.info('agent', `software block in ${absPath} is newer (v${software.previousVersion}); left untouched`);
   }
-  return { existed, action };
+  return {
+    existed,
+    action: changed ? (software.action as 'created' | 'updated') : 'unchanged',
+    software: software.action,
+    previousSoftwareVersion: software.previousVersion,
+  };
 }
 
 // ──────────────────────────────────────────────────────────────────
@@ -371,6 +392,7 @@ async function writeEntryFileAtomic(absPath: string, text: string): Promise<void
 export async function syncPromptEntryFile(
   absPath: string,
   projectPrompt: string,
+  options: EntrySyncOptions & { software?: boolean; project?: boolean } = {},
 ): Promise<EntrySyncResult> {
   let existed = true;
   let current = '';
@@ -379,17 +401,30 @@ export async function syncPromptEntryFile(
   } catch {
     existed = false;
   }
-  const software = upsertSoftwareBlock(current);
-  const project = upsertProjectBlock(
-    software.text,
-    projectPrompt.trim() === '' ? null : projectPrompt,
-  );
-  const changed = software.action !== 'unchanged' || project.action !== 'unchanged';
+  // `software: false` / `project: false` reconcile only the other layer (used
+  // when one layer needs a confirmed repair the caller may not perform, or a
+  // newer Iris owns the software layer).
+  const software = options.software === false
+    ? { text: current, action: 'unchanged' as const, previousVersion: null }
+    : upsertSoftwareBlock(current, options);
+  const project = options.project === false
+    ? { text: software.text, action: 'unchanged' as const }
+    : upsertProjectBlock(software.text, projectPrompt.trim() === '' ? null : projectPrompt);
+  const softwareChanged = software.action === 'created' || software.action === 'updated';
+  const changed = softwareChanged || project.action !== 'unchanged';
   if (changed) {
     await writeEntryFileAtomic(absPath, project.text);
     logger.info('agent', `prompt layers synchronized in ${absPath}`);
   }
-  return { existed, action: changed ? (existed ? 'updated' : 'created') : 'unchanged' };
+  if (software.action === 'skipped-newer') {
+    logger.info('agent', `software block in ${absPath} is newer (v${software.previousVersion}); left untouched`);
+  }
+  return {
+    existed,
+    action: changed ? (existed ? 'updated' : 'created') : 'unchanged',
+    software: software.action,
+    previousSoftwareVersion: software.previousVersion,
+  };
 }
 
 /** Remove both Iris-managed blocks while preserving all foreign file content. */

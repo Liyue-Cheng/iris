@@ -11,6 +11,7 @@ export const CHANNELS = {
   APP_PING: 'app:ping',
   /** Machine-level product/runtime facts for the About panel. */
   APP_INFO: 'app:info',
+  APP_BUILD_CHECK: 'app:build-check',
   PLATFORM_CAPABILITIES: 'platform:capabilities',
   /** Product-scoped helpers. Payloads contain only fixed document/link ids. */
   APP_OPEN_LEGAL_DOCUMENT: 'app:open-legal-document',
@@ -116,6 +117,10 @@ export const CHANNELS = {
   SECTION_CREATE: 'section:create',
   /** Verb: rename one section folder (leaf name only). */
   SECTION_RENAME: 'section:rename',
+  /** Verb: set the order of one folder's direct subsections (`order.txt`). */
+  SECTION_REORDER: 'section:reorder',
+  /** Verb: delete one section folder (lift its contents, or trash them). */
+  SECTION_DELETE: 'section:delete',
   /** Managed companion assets for one Markdown document. List is a query;
    *  import/trash are human editing gestures routed through the CPU. */
   ASSET_LIST: 'asset:list',

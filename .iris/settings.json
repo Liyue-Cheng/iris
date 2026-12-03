@@ -25,5 +25,9 @@
       "CLAUDE.md"
     ]
   },
-  "layoutVersion": 2
+  "layoutVersion": 2,
+  "softwarePrompt": {
+    "version": 1,
+    "writtenBy": "0.1.8"
+  }
 }

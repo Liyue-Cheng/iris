@@ -31,17 +31,21 @@ vi.mock('@renderer/stores/session-view-store', () => ({
   sessionViewStore: { select: vi.fn() },
   useSelectedSessionView: () => null,
 }));
-vi.mock('@renderer/lib/session-projection', () => ({
-  useSessionProjections: () => [{
+vi.mock('@renderer/lib/session-projection', () => {
+  const projections = [{
     key: 'terminal:root-session', kind: 'terminal', id: 'root-session',
     anchor: { kind: 'workspace', path: '.iris/default' }, title: 'Root terminal',
     subtitle: 'Shell', indicator: 'idle', busy: false, createdAt: 1, updatedAt: 1,
     capabilities: { close: true, select: true },
-  }],
+  }];
+  return {
+  useSessionProjections: () => projections,
+  useSessionProjectionState: () => ({ projections, terminalSessions: [], agentSessions: [] }),
   aggregateProjectionState: () => null,
   sessionProjectionAnchorKey: (anchor: { kind: string; path: string }) =>
     anchor.kind === 'document' ? anchor.path : `ws:${anchor.path}`,
-}));
+  };
+});
 vi.mock('./session-actions', () => ({ openWorkspaceSession: vi.fn() }));
 vi.mock('./iris-agent-actions', () => ({ openIrisAgent: vi.fn() }));
 vi.mock('./session-projection-actions', () => ({ closeProjectedSession: vi.fn() }));

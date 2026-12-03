@@ -32,6 +32,7 @@ import type { ServiceHealthChangedEvent } from '@shared/app-error';
 import { healthStore } from '@renderer/stores/health-store';
 import { refreshPromptProjectionHealth } from '@renderer/lib/project-actions';
 import { PROJECT_SETTINGS_PATH } from '@shared/layout';
+import { startBrowserScanReconciler } from '@renderer/lib/scan-reconciler';
 
 export function wireInterrupts(): void {
   window.api.on<ServiceHealthChangedEvent>(EVENTS.SERVICE_HEALTH_CHANGED, (event) => {
@@ -103,6 +104,8 @@ export function wireInterrupts(): void {
       event.projectRoot !== scope.root ||
       event.projectGeneration !== scope.generation
     ) {
+      // Possibly the project being opened: its commit replays this event.
+      projectStore.noteUncommittedFsEvent(event);
       return;
     }
     pipeline.interrupts.raise({
@@ -119,13 +122,19 @@ export function wireInterrupts(): void {
       const data = event.data as FsIrisChangedEvent;
       // Tree projection: rescans are cheap and idempotent — no dedup needed.
       void projectStore.refreshFromFs(data);
-      if (data.changes.some((change) => change.path === PROJECT_SETTINGS_PATH)) {
+      if (data.resync || data.changes.some((change) => change.path === PROJECT_SETTINGS_PATH)) {
         void projectSettingsStore.refresh();
       }
       // Editor projection: dedup + conflict policy live inside the store
       // (state compare against lastWritten — deterministic, no heuristics).
       const open = editorStore.get();
       if (!open) return;
+      if (data.resync) {
+        // A resync reports no paths; the open document may have changed
+        // while nothing was watching. Identical content is a no-op.
+        void editorStore.handleDiskChange(open.path, () => readDocFromDisk(open.path));
+        return;
+      }
       for (const c of data.changes) {
         if (c.path !== open.path) continue;
         if (c.kind === 'unlink') {
@@ -136,4 +145,11 @@ export function wireInterrupts(): void {
       }
     },
   });
+
+  // Safety net: catch anything the watcher path missed on focus and
+  // periodically (issue 2026-12-02 新建文档扫描不到的潜在问题).
+  startBrowserScanReconciler(
+    (options) => projectStore.rescan(options),
+    () => projectStore.get().phase === 'ready',
+  );
 }

@@ -12,7 +12,13 @@ import { editorStore } from '@renderer/stores/editor-store';
 import { alertDialog, confirmDialog } from '@renderer/components/ui/confirm-dialog';
 import { gitStore } from '@renderer/stores/git-store';
 import { translate } from '@renderer/i18n';
+import { notify } from '@renderer/stores/notification-store';
 import type { SoftwarePromptState } from '@shared/types';
+import {
+  compatibilityMessage,
+  hasPendingPromptChanges,
+  promptSyncConfirmMessage,
+} from './prompt-triage';
 import type { ProjectScope } from '@shared/types';
 import { healthStore } from '@renderer/stores/health-store';
 import { attemptAction, runUserAction } from './action-runtime';
@@ -28,17 +34,23 @@ async function loadPromptState(scope: ProjectScope): Promise<SoftwarePromptState
   >(CHANNELS.SOFTWARE_PROMPT_STATE, { expectedScope: scope });
 }
 
+function promptRepairable(state: SoftwarePromptState): boolean {
+  return state.project.state !== 'conflict' && state.project.state !== 'invalid-settings';
+}
+
 function recordPromptHealth(scope: ProjectScope, promptState: SoftwarePromptState): void {
   if (!sameProjectScope(scope, projectScopeState.get())) return;
-  const softwareDrift = promptState.entries.filter((entry) => entry.state !== 'ok');
+  // Blocks from a newer Iris are not a fault of this project: they surface
+  // as an "update Iris" notice instead of a degraded-health banner.
+  const softwareDrift = promptState.entries.filter(
+    (entry) => entry.state !== 'ok' && entry.state !== 'newer',
+  );
   const projectDrift = promptState.project.entries.filter((entry) => entry.state !== 'synced');
-  if (softwareDrift.length === 0 && projectDrift.length === 0) {
+  if (softwareDrift.length === 0 && projectDrift.length === 0 && !promptState.pendingSettingsInit) {
     healthStore.resolve('prompt-projection', scope);
     return;
   }
-  const repairable =
-    promptState.project.state !== 'conflict' &&
-    promptState.project.state !== 'invalid-settings';
+  const repairable = promptRepairable(promptState);
   const issues = [
     ...softwareDrift.map((entry) => ({
       layer: 'software' as const,
@@ -51,7 +63,6 @@ function recordPromptHealth(scope: ProjectScope, promptState: SoftwarePromptStat
       state: entry.state,
     })),
   ];
-  const canAutoRepair = repairable;
   healthStore.degrade({
     key: 'prompt-projection',
     domain: 'prompt-projection',
@@ -60,16 +71,25 @@ function recordPromptHealth(scope: ProjectScope, promptState: SoftwarePromptStat
       domain: 'prompt',
       code: 'PromptNotReady',
       message: translate('errors.promptNotReadyTitle'),
-      retryable: canAutoRepair,
-      details: { repairable: canAutoRepair, issues },
+      retryable: repairable,
+      details: { repairable, issues },
     },
-    ...(canAutoRepair ? {
-      retry: async () => {
-        if (!sameProjectScope(scope, projectScopeState.get()) || projectScopeState.isSwitching()) return;
-        await pipeline.dispatch('prompt.sync-all', {});
-        await checkPromptProjection(scope);
-      },
-    } : {}),
+    // The warning indicator's retry opens the same confirmation as on project open; it
+    // never writes prompt files directly.
+    ...(repairable ? { retry: () => offerPromptProjectionRepair() } : {}),
+  });
+}
+
+function notifyCompatibility(scope: ProjectScope, state: SoftwarePromptState): void {
+  const message = compatibilityMessage(state);
+  if (!message) return;
+  notify({
+    dedupeKey: `prompt:newer:${scope.root}`,
+    level: 'info',
+    sticky: true,
+    scope,
+    title: translate('settings.compatNewerTitle'),
+    message,
   });
 }
 
@@ -98,44 +118,48 @@ export async function refreshPromptProjectionHealth(): Promise<void> {
   if (scope) await checkPromptProjection(scope);
 }
 
-/** Audit both static projections after a project is active and offer one repair. */
+/**
+ * Ask before any prompt write (issue: 实现提示词的版本管理). Lists every file
+ * and reason the sync would touch; resolves false when there is nothing to
+ * write or the user declines. `only` scopes the dialog to one entry.
+ */
+export async function confirmPromptSync(state: SoftwarePromptState, only?: string): Promise<boolean> {
+  if (!hasPendingPromptChanges(state, only)) return false;
+  return confirmDialog({
+    title: translate('settings.syncRequiredTitle'),
+    message: promptSyncConfirmMessage(state, only),
+    confirmText: translate('settings.syncConfirm'),
+  });
+}
+
+/**
+ * Open-time prompt check. Reads only: reports a newer Iris and, when a sync
+ * would change anything, asks the user. Nothing is written without that
+ * confirmation — not even a pure protocol upgrade.
+ */
 export async function offerPromptProjectionRepair(): Promise<void> {
   const scope = projectStore.get().scope;
   if (!scope) return;
   const promptState = await checkPromptProjection(scope);
   if (!promptState) return;
-  const softwareDrift = promptState.entries.filter((entry) => entry.state !== 'ok');
-  const projectDrift = promptState.project.entries.filter((entry) => entry.state !== 'synced');
-  const repairable =
-    promptState.project.state !== 'conflict' &&
-    promptState.project.state !== 'invalid-settings';
-  if (!repairable || (softwareDrift.length === 0 && projectDrift.length === 0)) return;
-
-  const affected = [...new Set([
-    ...softwareDrift.map((entry) => entry.path),
-    ...projectDrift.map((entry) => entry.path),
-  ])];
-  const confirmed = await confirmDialog({
-    title: translate('settings.syncRequiredTitle'),
-    message: translate('settings.syncRequiredMessage', {
-      count: affected.length,
-      files: affected.join('\n'),
-    }),
-    confirmText: translate('settings.resyncAll'),
-  });
-  if (confirmed && sameProjectScope(scope, projectScopeState.get()) && !projectScopeState.isSwitching()) {
-    await runUserAction(
-      {
-        title: translate('errors.promptSyncFailed'),
-        dedupeKey: 'prompt:sync-all',
-        scope,
-      },
-      async () => {
-        await pipeline.dispatch('prompt.sync-all', {});
-        await checkPromptProjection(scope);
-      },
-    );
-  }
+  const stillCurrent = (): boolean =>
+    sameProjectScope(scope, projectScopeState.get()) && !projectScopeState.isSwitching();
+  if (!stillCurrent()) return;
+  notifyCompatibility(scope, promptState);
+  if (!promptRepairable(promptState)) return;
+  const confirmed = await confirmPromptSync(promptState);
+  if (!confirmed || !stillCurrent()) return;
+  await runUserAction(
+    {
+      title: translate('errors.promptSyncFailed'),
+      dedupeKey: 'prompt:sync-all',
+      scope,
+    },
+    async () => {
+      await pipeline.dispatch('prompt.sync-all', {});
+      await checkPromptProjection(scope);
+    },
+  );
 }
 
 export async function openProject(root: string): Promise<void> {

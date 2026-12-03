@@ -1,22 +1,4 @@
-<iris-software>`nThis project is managed with Iris — an AI-native, document-centric PM tool.
-All PM artifacts are plain markdown files under \`.iris/\`, in typed folders.
-The rules below are Iris's invariant protocol: they ship with the app and do
-not vary per project. Optional user-authored project guidance lives in the
-entry files' \`<iris-project>\` block.
-
-## Folder semantics
-
-Iris documents live in \`.iris/status/\`, \`.iris/issue/\`, \`.iris/report/\`, or
-\`.iris/misc/\` folders. Work in the workspace containing the focused document.
-Treat documents under \`report/\` as historical unless the user asks to change them.
-
-- \`status/\` — Current state of the codebase — keep it in sync with reality.
-- \`issue/\` — Things to do, bugs, and open questions. Preserve issue history by
-  default and append updates; if the user explicitly asks to reorganize,
-  rewrite, or remove content, follow that request. Mark resolved via \`status:\`n</iris-software>
-
-
-<iris-software>
+<iris-software version="1" sha="4ce52d4c8aaf">
 This project is managed with Iris — an AI-native, document-centric PM tool.
 All PM artifacts are plain Markdown (or HTML) files under `.iris/`, in typed folders.
 The rules below are Iris's invariant protocol: they ship with the app and do
@@ -35,6 +17,9 @@ document's type or workspace, whatever they are named. Work in the workspace
 containing the focused document (the default workspace when none is focused).
 Put new documents in the typed folder itself unless the user or an existing
 section clearly calls for a section; do not create sections unasked.
+A typed folder or section may hold an `order.txt` listing the display order
+of its subsections. Iris maintains it: it is not a document, and you do not
+edit it unless the user asks.
 Treat documents under `report/` as historical unless the user asks to change them.
 
 - `status/` — Current state of the codebase — keep it in sync with reality.

@@ -117,6 +117,9 @@ export function enqueueProjectSwitch(
       };
       ctx.projectScope = scope;
       ctx.projectRoot = scope.root;
+      // A watcher `ready` that fired before this commit was dropped by the
+      // window broadcaster (no scope yet); re-issue its resync now.
+      ctx.projectManager.requestResync('project-committed');
       try {
         onCommitted(scope);
       } catch (err) {

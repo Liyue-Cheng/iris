@@ -64,8 +64,24 @@ function pickDevPort(): number {
 
 const DEV_SERVER_PORT = pickDevPort();
 
+/**
+ * One id for main, preload and renderer of this build (src/shared/build-info.ts).
+ * Evaluated once per electron-vite run, so all three bundles agree.
+ */
+function gitShortSha(): string {
+  try {
+    return execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8', timeout: 3000 }).trim();
+  } catch {
+    return 'nogit';
+  }
+}
+const BUILD_DEFINE = {
+  __IRIS_BUILD_ID__: JSON.stringify(`${new Date().toISOString()}/${gitShortSha()}`),
+};
+
 export default defineConfig({
   main: {
+    define: BUILD_DEFINE,
     plugins: [externalizeDepsPlugin()],
     resolve: {
       alias: {
@@ -91,6 +107,7 @@ export default defineConfig({
     },
   },
   preload: {
+    define: BUILD_DEFINE,
     plugins: [externalizeDepsPlugin()],
     resolve: {
       alias: {
@@ -105,6 +122,7 @@ export default defineConfig({
     },
   },
   renderer: {
+    define: BUILD_DEFINE,
     root: 'src/renderer',
     plugins: [react()],
     resolve: {

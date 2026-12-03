@@ -57,6 +57,7 @@ import type {
   IrisAgentTerminalReplay,
   IrisAgentTerminalOutputPayload,
   IrisScanResult,
+  ScanReason,
   PingResult,
   ProjectOpenResult,
   ProjectPromptUpdateResult,
@@ -79,6 +80,8 @@ import type {
 } from '@shared/types';
 import { appDataDir, type SettingsManager } from './settings-manager';
 import type { ProjectManager } from './project-manager';
+import { checkRendererBuild } from './build-check';
+import type { BuildCheckResult } from '@shared/build-info';
 import type { GitManager } from './git-manager';
 import type { TerminalSessionManager } from './terminal-session-manager';
 import type { IrisAgentSessionManager } from './agent/session-manager';
@@ -320,6 +323,14 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
     );
 
   ipcMain.handle(CHANNELS.APP_INFO, (): AppInfo => currentAppInfo());
+  ipcMain.handle(
+    CHANNELS.APP_BUILD_CHECK,
+    (_event, payload: { rendererBuildId?: unknown }): Promise<BuildCheckResult> =>
+      checkRendererBuild(
+        typeof payload?.rendererBuildId === 'string' ? payload.rendererBuildId : 'unknown',
+        { dev: !app.isPackaged, appRoot: app.getAppPath() },
+      ),
+  );
   ipcMain.handle(CHANNELS.PLATFORM_CAPABILITIES, () => createPlatformServices().capabilities);
 
   ipcMain.handle(
@@ -419,10 +430,16 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
 
   ipcMain.handle(
     CHANNELS.PROJECT_SCAN,
-    (event, payload: ProjectScopedPayload): Promise<IrisScanResult> => {
+    (
+      event,
+      payload: ProjectScopedPayload & { force?: boolean; reason?: ScanReason },
+    ): Promise<IrisScanResult> => {
       const ctx = requireContext(event);
       requireProjectScope(ctx, payload, CHANNELS.PROJECT_SCAN);
-      return ctx.projectManager.scan();
+      return ctx.projectManager.scan({
+        force: payload?.force === true,
+        reason: typeof payload?.reason === 'string' ? payload.reason : 'command',
+      });
     },
   );
 
@@ -483,10 +500,12 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
 
   ipcMain.handle(
     CHANNELS.SOFTWARE_PROMPT_SYNC_ENTRY,
-    (event, payload: { path: string } & ProjectScopedPayload) => {
+    (event, payload: { path: string; allowDowngrade?: boolean } & ProjectScopedPayload) => {
       const ctx = requireContext(event);
       requireProjectScope(ctx, payload, CHANNELS.SOFTWARE_PROMPT_SYNC_ENTRY);
-      return ctx.projectManager.syncSoftwareEntry(payload.path);
+      return ctx.projectManager.syncSoftwareEntry(payload.path, {
+        allowDowngrade: payload.allowDowngrade === true,
+      });
     },
   );
 
@@ -878,6 +897,42 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
       const ctx = requireContext(event);
       const scope = requireProjectScope(ctx, payload, CHANNELS.SECTION_RENAME);
       const result = await ctx.projectManager.renameSection(payload);
+      ctx.terminalSessionManager.retargetDocuments(result.moves, scope);
+      return result;
+    },
+  );
+
+  ipcMain.handle(
+    CHANNELS.SECTION_REORDER,
+    async (
+      event,
+      payload: {
+        workspacePath: string;
+        type: import('@shared/types').DocType;
+        parentPath: string;
+        names: string[];
+      } & ProjectScopedPayload,
+    ): Promise<{ names: string[] }> => {
+      const ctx = requireContext(event);
+      requireProjectScope(ctx, payload, CHANNELS.SECTION_REORDER);
+      return ctx.projectManager.reorderSections(payload);
+    },
+  );
+
+  ipcMain.handle(
+    CHANNELS.SECTION_DELETE,
+    async (
+      event,
+      payload: {
+        workspacePath: string;
+        type: import('@shared/types').DocType;
+        sectionPath: string;
+        mode: import('@shared/types').SectionDeleteMode;
+      } & ProjectScopedPayload,
+    ): Promise<import('@shared/types').SectionDeleteResult> => {
+      const ctx = requireContext(event);
+      const scope = requireProjectScope(ctx, payload, CHANNELS.SECTION_DELETE);
+      const result = await ctx.projectManager.deleteSection(payload, (path) => shell.trashItem(path));
       ctx.terminalSessionManager.retargetDocuments(result.moves, scope);
       return result;
     },

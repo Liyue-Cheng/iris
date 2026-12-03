@@ -7,6 +7,7 @@ import { hydrateSessions } from './stores/session-store';
 import { hydrateIrisAgentSessions } from './stores/iris-agent-store';
 import { editorStore } from './stores/editor-store';
 import { wireInterrupts } from './cpu/interrupts';
+import { checkBuildConsistency } from './lib/build-check';
 import { offerPromptProjectionRepair, openProject } from './lib/project-actions';
 import { CHANNELS, EVENTS } from '@shared/protocol';
 import type { WindowBootstrapState } from '@shared/types';
@@ -83,6 +84,8 @@ async function bootstrap(): Promise<void> {
   void hydrateJtpTools().catch(() => undefined);
 
   wireInterrupts();
+  // Diagnostics only: logs in main and warns here when main runs other code.
+  void checkBuildConsistency().catch(() => undefined);
 
   // A conflict or write failure rejects the close handshake and leaves the
   // document mounted for recovery.

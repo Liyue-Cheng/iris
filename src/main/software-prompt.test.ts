@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ISSUE_STATUSES, REPORT_STATUSES } from '@shared/document-status';
-import { SOFTWARE_PROMPT_TEMPLATE } from './iris-templates';
+import { SOFTWARE_PROMPT_TEMPLATE, SOFTWARE_PROMPT_VERSION } from './iris-templates';
 import {
   buildSoftwareBlock,
   classifySoftwareBlock,
@@ -9,28 +9,76 @@ import {
   parseProjectBlocks,
   parseSoftwareBlock,
   upsertProjectBlock,
+  softwarePromptSha,
   upsertSoftwareBlock,
+  type SoftwarePromptBuild,
 } from './software-prompt';
 
 describe('software prompt block', () => {
-  it('builds an attribute-free block whose exact body is current', () => {
+  const v1: SoftwarePromptBuild = { version: 1, body: 'Rule one.' };
+  const v2: SoftwarePromptBuild = { version: 2, body: 'Rule one.\nRule two.' };
+
+  it('builds a block stamped with the protocol version and body sha', () => {
     const block = buildSoftwareBlock();
-    expect(block.startsWith('<iris-software>\n')).toBe(true);
-    expect(block).not.toMatch(/<iris-software\s+[^>]+>/);
-    expect(parseSoftwareBlock(block)?.body).toContain('Folder semantics');
-    expect(classifySoftwareBlock(block)).toEqual({ state: 'ok' });
+    expect(block.startsWith(
+      `<iris-software version="${SOFTWARE_PROMPT_VERSION}" sha="${softwarePromptSha(SOFTWARE_PROMPT_TEMPLATE)}">\n`,
+    )).toBe(true);
+    const parsed = parseSoftwareBlock(block);
+    expect(parsed?.body).toContain('Folder semantics');
+    expect(parsed?.attrs.version).toBe(String(SOFTWARE_PROMPT_VERSION));
+    expect(classifySoftwareBlock(block)).toEqual({ state: 'ok', diskVersion: SOFTWARE_PROMPT_VERSION });
   });
 
-  it('treats any disk body edit as drift', () => {
-    const edited = buildSoftwareBlock().replace('Folder semantics', 'Folder semanticz');
-    expect(classifySoftwareBlock(edited)).toEqual({ state: 'drifted' });
-    expect(classifySoftwareBlock('# prose\n')).toEqual({ state: 'missing' });
+  it('distinguishes older, newer, hand-edited and mismatched blocks', () => {
+    expect(classifySoftwareBlock(buildSoftwareBlock(v1), v2)).toEqual({ state: 'outdated', diskVersion: 1 });
+    expect(classifySoftwareBlock(buildSoftwareBlock(v2), v1)).toEqual({ state: 'newer', diskVersion: 2 });
+    const edited = buildSoftwareBlock(v1).replace('Rule one.', 'Rule uno.');
+    expect(classifySoftwareBlock(edited, v1)).toEqual({ state: 'modified', diskVersion: 1 });
+    // A newer block wins even when edited: an older build must not touch it.
+    expect(classifySoftwareBlock(buildSoftwareBlock(v2).replace('two', 'deux'), v1).state).toBe('newer');
+    const sameVersionOtherBody = buildSoftwareBlock({ version: 1, body: 'Different rule.' });
+    expect(classifySoftwareBlock(sameVersionOtherBody, v1)).toEqual({ state: 'mismatch', diskVersion: 1 });
+    expect(classifySoftwareBlock('# prose\n')).toEqual({ state: 'missing', diskVersion: null });
+  });
+
+  it('treats unstamped blocks as legacy: pristine bodies upgrade, others are hand edits', () => {
+    const unstamped = `<iris-software>\n${SOFTWARE_PROMPT_TEMPLATE}\n</iris-software>\n`;
+    expect(classifySoftwareBlock(unstamped)).toEqual({ state: 'outdated', diskVersion: 0 });
+    expect(classifySoftwareBlock('<iris-software>\nold body\n</iris-software>\n'))
+      .toEqual({ state: 'modified', diskVersion: 0 });
+    // The obsolete attribute scheme is legacy too, and is rewritten on upsert.
     const legacyAttrs = buildSoftwareBlock().replace(
-      '<iris-software>',
+      /<iris-software [^>]+>/,
       '<iris-software version="old" protocol="2" sha="deadbeef">',
     );
-    expect(classifySoftwareBlock(legacyAttrs)).toEqual({ state: 'drifted' });
+    expect(classifySoftwareBlock(legacyAttrs)).toEqual({ state: 'outdated', diskVersion: 0 });
     expect(upsertSoftwareBlock(legacyAttrs).text).toBe(buildSoftwareBlock());
+  });
+
+  it('normalizes a non-canonical tag for the current body', () => {
+    const reordered = buildSoftwareBlock(v1).replace(
+      /<iris-software version="1" sha="([0-9a-f]+)">/,
+      '<iris-software sha="$1" version="1">',
+    );
+    expect(classifySoftwareBlock(reordered, v1).state).toBe('outdated');
+    expect(upsertSoftwareBlock(reordered, { build: v1 }).text).toBe(buildSoftwareBlock(v1));
+  });
+
+  it('never downgrades a newer block unless explicitly allowed', () => {
+    const source = `# Entry\n\n${buildSoftwareBlock(v2)}`;
+    expect(upsertSoftwareBlock(source, { build: v1 })).toEqual({
+      text: source,
+      action: 'skipped-newer',
+      previousVersion: 2,
+    });
+    const forced = upsertSoftwareBlock(source, { build: v1, allowDowngrade: true });
+    expect(forced.action).toBe('updated');
+    expect(forced.text).toBe(`# Entry\n\n${buildSoftwareBlock(v1)}`);
+  });
+
+  it('upgrades an older block and reports the previous version', () => {
+    const upgraded = upsertSoftwareBlock(buildSoftwareBlock(v1), { build: v2 });
+    expect(upgraded).toEqual({ text: buildSoftwareBlock(v2), action: 'updated', previousVersion: 1 });
   });
 
   it('upserts idempotently while preserving surrounding content', () => {
@@ -39,13 +87,30 @@ describe('software prompt block', () => {
     expect(once.action).toBe('created');
     expect(once.text.startsWith(source)).toBe(true);
     const twice = upsertSoftwareBlock(once.text);
-    expect(twice).toEqual({ text: once.text, action: 'unchanged' });
+    expect(twice).toEqual({ text: once.text, action: 'unchanged', previousVersion: SOFTWARE_PROMPT_VERSION });
 
     const drifted = once.text.replace('Folder semantics', 'Changed by hand');
+    expect(classifySoftwareBlock(drifted).state).toBe('modified');
     const restored = upsertSoftwareBlock(drifted);
     expect(restored.action).toBe('updated');
     expect(restored.text.startsWith(source)).toBe(true);
     expect(classifySoftwareBlock(restored.text).state).toBe('ok');
+  });
+
+  it('detects and removes a block mangled by a literal "`n"', () => {
+    const mangled = '<iris-software>`nOld protocol text.\nMore text.`n</iris-software>\n\n';
+    const source = `${mangled}${buildSoftwareBlock()}\n# Notes\n`;
+    expect(classifySoftwareBlock(source).state).toBe('malformed');
+    const repaired = upsertSoftwareBlock(source);
+    expect(repaired.action).toBe('updated');
+    expect(repaired.text).toBe(`${buildSoftwareBlock()}\n# Notes\n`);
+    expect(classifySoftwareBlock(repaired.text).state).toBe('ok');
+  });
+
+  it('leaves tag mentions in prose alone', () => {
+    const prose = `${buildSoftwareBlock()}\n> old pointer <iris-software>\n</iris-software>\n`;
+    expect(classifySoftwareBlock(prose).state).toBe('ok');
+    expect(upsertSoftwareBlock(prose)).toMatchObject({ text: prose, action: 'unchanged' });
   });
 });
 

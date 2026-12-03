@@ -14,7 +14,7 @@ import { Pipeline } from 'front-cpu';
 import { ISA } from './isa';
 import { correlationIdAdapter } from './cpu-adapters/correlation-id-adapter';
 import { createReactiveState } from './cpu-adapters/reactive-state-factory';
-import { ipcExecutor } from './cpu-adapters/ipc-executor';
+import { ipcExecutor, stampProjectScope } from './cpu-adapters/ipc-executor';
 
 export const pipeline = new Pipeline({
   tickInterval: 16,
@@ -24,6 +24,16 @@ export const pipeline = new Pipeline({
   correlationIdGenerator: correlationIdAdapter,
   reactiveStateFactory: createReactiveState,
 });
+
+// Fix each project-scoped instruction's project when it is dispatched, not
+// when it finally executes (ipc-executor.ts).
+const dispatchUnscoped = pipeline.dispatch.bind(pipeline);
+pipeline.dispatch = ((type: string, payload: unknown, ...rest: unknown[]) =>
+  (dispatchUnscoped as (...args: unknown[]) => Promise<unknown>)(
+    type,
+    stampProjectScope(ISA, type, payload),
+    ...rest,
+  )) as Pipeline['dispatch'];
 
 pipeline.start();
 

@@ -1,5 +1,5 @@
 
-<iris-software>
+<iris-software version="1" sha="4ce52d4c8aaf">
 This project is managed with Iris — an AI-native, document-centric PM tool.
 All PM artifacts are plain Markdown (or HTML) files under `.iris/`, in typed folders.
 The rules below are Iris's invariant protocol: they ship with the app and do
@@ -18,6 +18,9 @@ document's type or workspace, whatever they are named. Work in the workspace
 containing the focused document (the default workspace when none is focused).
 Put new documents in the typed folder itself unless the user or an existing
 section clearly calls for a section; do not create sections unasked.
+A typed folder or section may hold an `order.txt` listing the display order
+of its subsections. Iris maintains it: it is not a document, and you do not
+edit it unless the user asks.
 Treat documents under `report/` as historical unless the user asks to change them.
 
 - `status/` — Current state of the codebase — keep it in sync with reality.

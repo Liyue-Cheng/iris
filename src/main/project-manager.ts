@@ -33,13 +33,19 @@ import type {
   DocImageResult,
   DocMoveResult,
   DocType,
+  SectionDeleteMode,
+  SectionDeleteResult,
   FsIrisChangedEvent,
+  FsResyncReason,
+  ScanReason,
   IrisScanResult,
   ProjectInitResult,
   ProjectPromptEntryStatus,
   ProjectPromptConflict,
   ProjectToolbarAction,
   RawTreeNode,
+  ProjectCompatibility,
+  PromptSyncAllResult,
   SoftwareEntryStatus,
   SoftwarePromptState,
 } from '@shared/types';
@@ -52,7 +58,9 @@ import {
   isValidWorkspacePath,
   normalizeSectionPath,
   parentSectionPath,
+  sectionLeafName,
   parseDocPath,
+  LAYOUT_VERSION,
   PROJECT_SETTINGS_PATH,
   rebaseMarkdownLinks,
   sectionDirPath,
@@ -68,13 +76,26 @@ import {
   type DocFormat,
 } from '@shared/html-doc';
 import { REPORT_STATUS } from '@shared/document-status';
-import { detectLayout, parseFrontmatter, scanProject, scanRawTree } from './iris-scanner';
-import { FOREIGN_AGENT_ENTRIES } from './iris-templates';
+import {
+  clearScanCache,
+  detectLayout,
+  invalidateScanCache,
+  parseFrontmatter,
+  scanProject,
+  scanRawTree,
+} from './iris-scanner';
+import { scanDocPaths } from '@shared/scan-merge';
+import {
+  FOREIGN_AGENT_ENTRIES,
+  SOFTWARE_PROMPT_CHANGELOG,
+  SOFTWARE_PROMPT_VERSION,
+} from './iris-templates';
 import {
   assembleContextPreview,
   removePromptEntryBlocks,
   syncEntryFile,
   syncPromptEntryFile,
+  type EntrySyncResult,
 } from './agent-injection';
 import {
   classifySoftwareBlock,
@@ -83,14 +104,29 @@ import {
   normalizePromptBody,
   parseProjectBlocks,
 } from './software-prompt';
+import {
+  compareRankedSections,
+  parseSectionOrder,
+  removeFromSectionOrder,
+  renameInSectionOrder,
+  sectionRanks,
+  serializeSectionOrder,
+  spliceIntoSectionOrder,
+  SECTION_ORDER_FILE,
+} from '@shared/section-order';
 import { logger } from './logger';
 import { AssetManager } from './asset-manager';
 import { EXTERNAL_PATHS_FILE, ExternalPathManager } from './external-path-manager';
 import { mainT } from './i18n';
 import { writeFileAtomic } from './atomic-write';
+import { withStructureLock } from './structure-lock';
+import { mkdirNoReplace, renameNoReplace, TargetExistsError } from './no-replace-rename';
 import {
   ensureProjectLayoutVersion,
   MISSING_PROJECT_SETTINGS_REVISION,
+  PROJECT_SETTINGS_VERSION,
+  readProjectSettingsVersions,
+  recordSoftwarePromptVersion,
   readProjectSettings,
   initializeProjectSettingsFile,
   SUPPORTED_PROJECT_ENTRY_PATHS,
@@ -107,7 +143,6 @@ import {
 /** Entry files Iris may write the `<iris-software>` block into. */
 const WRITABLE_ENTRIES: readonly string[] = SUPPORTED_PROJECT_ENTRY_PATHS;
 
-const DEBOUNCE_MS = 150;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const IMAGE_MIME = new Map([
   ['.png', 'image/png'],
@@ -146,7 +181,38 @@ export interface PreparedProject {
   scan: IrisScanResult;
 }
 
+/** Quiet period before a watcher batch is delivered. */
+const FLUSH_QUIET_MS = 150;
+/**
+ * Upper bound on how long a batch may keep growing. Without it, a writer
+ * producing an event every <150 ms (an agent streaming documents) would
+ * postpone every refresh until it stopped (issue 2026-12-02).
+ */
+const FLUSH_MAX_WAIT_MS = 1_000;
+
+export interface ScanRequestOptions {
+  /** Re-read every document, ignoring the parse cache. */
+  force?: boolean;
+  /** Why the scan was requested (diagnostics only). */
+  reason?: ScanReason;
+}
+
+type SettingsInitPlan =
+  | { kind: 'none' }
+  | { kind: 'entries'; revision: string; entries: string[] }
+  | { kind: 'create'; project: string; entries: string[] }
+  | { kind: 'conflict'; conflicts: ProjectPromptConflict[] };
+
+export interface ProjectManagerOptions {
+  /** Running Iris version, recorded with the software-prompt high-water mark. */
+  appVersion?: string;
+}
+
 export class ProjectManager extends EventEmitter {
+  constructor(private readonly options: ProjectManagerOptions = {}) {
+    super();
+  }
+
   private readonly assetManager = new AssetManager();
   private readonly externalPathManager = new ExternalPathManager();
   private projectRoot: string | null = null;
@@ -154,6 +220,16 @@ export class ProjectManager extends EventEmitter {
   private pendingChanges: FsIrisChangedEvent['changes'] = [];
   private pendingPromptChanges: FsIrisChangedEvent['changes'] = [];
   private flushTimer: NodeJS.Timeout | null = null;
+  /** When the first event of the pending batch arrived (0 = no batch). */
+  private batchStartedAt = 0;
+  /** True only between the current watcher's `ready` and its next error/close. */
+  private watcherReady = false;
+  /** Watcher events since the last scan, and that scan's document paths:
+   *  a reconciliation scan that finds a difference no event explained is
+   *  evidence of a missed notification, and is logged as such. */
+  private eventsSinceScan = 0;
+  private lastScanPaths: Set<string> | null = null;
+  private scanSerial = 0;
   private watcherRetryTimer: NodeJS.Timeout | null = null;
   private watcherRetryAttempt = 0;
   private watcherGeneration = 0;
@@ -198,10 +274,12 @@ export class ProjectManager extends EventEmitter {
     // services, so failures here degrade the opened project instead of
     // stranding main on B while renderer rolls back to A.
     try {
-      // A legacy/mixed layout is refused read-only: no settings, prompt or
-      // entry-file writes until the user migrates it by hand.
+      // Opening never writes prompt state (issue: 实现提示词的版本管理): it
+      // only inspects settings and legacy entry blocks. Creating settings,
+      // importing a legacy project prompt and every entry-file write wait for
+      // an explicit, confirmed user action.
       if (prepared.scan.hasIris && !prepared.scan.layoutError) {
-        await this.initializeProjectSettings(prepared.root);
+        await this.inspectProjectSettings(prepared.root);
       }
       this.emit('healthChanged', { domain: 'prompt-projection', state: 'healthy' });
     } catch (err) {
@@ -232,6 +310,11 @@ export class ProjectManager extends EventEmitter {
       clearTimeout(this.flushTimer);
       this.flushTimer = null;
     }
+    this.batchStartedAt = 0;
+    this.watcherReady = false;
+    this.eventsSinceScan = 0;
+    this.lastScanPaths = null;
+    if (this.projectRoot) clearScanCache(this.projectRoot);
     if (this.watcherRetryTimer) clearTimeout(this.watcherRetryTimer);
     this.watcherRetryTimer = null;
     this.watcherRetryAttempt = 0;
@@ -248,10 +331,65 @@ export class ProjectManager extends EventEmitter {
     this.projectSettingsError = null;
   }
 
-  /** Rescan the open project (projection query). */
-  async scan(): Promise<IrisScanResult> {
+  /**
+   * Rescan the open project (projection query). The parse cache is trusted
+   * only while the watcher is ready and healthy — it is what invalidates
+   * cached parses — and never for a forced scan.
+   */
+  async scan(options: ScanRequestOptions = {}): Promise<IrisScanResult> {
     const root = this.requireRoot();
-    return scanProject(root);
+    const serial = ++this.scanSerial;
+    const reason = options.reason ?? 'command';
+    const trustCache = this.watcherReady && options.force !== true;
+    const eventsBefore = this.eventsSinceScan;
+    this.eventsSinceScan = 0;
+    const startedAt = Date.now();
+    const result = await scanProject(root, { trustCache });
+    if (this.projectRoot !== root) return result;
+    const elapsed = Date.now() - startedAt;
+    if (result.completeness?.complete === false) {
+      logger.warn('scanner', `scan #${serial} (${reason}) incomplete after ${elapsed} ms`, result.completeness.issues);
+    }
+    this.noteReconciliation(serial, reason, eventsBefore, result);
+    return result;
+  }
+
+  /** Log documents a scan found added/removed with no watcher event to explain them. */
+  private noteReconciliation(
+    serial: number,
+    reason: ScanReason,
+    eventsBefore: number,
+    result: IrisScanResult,
+  ): void {
+    if (result.completeness?.complete === false) return;
+    const paths = scanDocPaths(result);
+    const previous = this.lastScanPaths;
+    this.lastScanPaths = paths;
+    if (!previous || eventsBefore > 0) return;
+    const added = [...paths].filter((path) => !previous.has(path));
+    const removed = [...previous].filter((path) => !paths.has(path));
+    if (added.length === 0 && removed.length === 0) return;
+    logger.info(
+      'scanner',
+      `scan #${serial} (${reason}) found changes no watcher event reported`,
+      { added: added.slice(0, 20), removed: removed.slice(0, 20), addedCount: added.length, removedCount: removed.length },
+    );
+  }
+
+  /**
+   * Ask the renderer to re-read everything once the watcher is ready. The
+   * project-switch commit calls this after publishing the new scope: a
+   * `ready` that fired before the scope existed was dropped by the window
+   * broadcaster, so its resync is re-issued here.
+   */
+  requestResync(reason: FsResyncReason): void {
+    const root = this.projectRoot;
+    if (!root || !this.watcherReady) return;
+    this.emitResync(root, reason);
+  }
+
+  private emitResync(root: string, reason: FsResyncReason): void {
+    this.emit('irisChanged', { projectRoot: root, changes: [], resync: reason } satisfies FsIrisChangedEvent);
   }
 
   async rawTree(): Promise<RawTreeNode | null> {
@@ -346,15 +484,15 @@ export class ProjectManager extends EventEmitter {
   }
 
   async importAsset(payload: AssetImportPayload): Promise<AssetImportResult> {
-    return this.assetManager.import(this.requireRoot(), payload);
+    return this.structural(() => this.assetManager.import(this.requireRoot(), payload));
   }
 
   async addAssociatedPath(docPath: string, targetPath: string): Promise<AssociatedPathEntry> {
-    return this.assetManager.addAssociated(this.requireRoot(), docPath, targetPath);
+    return this.structural(() => this.assetManager.addAssociated(this.requireRoot(), docPath, targetPath));
   }
 
   async removeAssociatedPath(docPath: string, targetPath: string): Promise<void> {
-    return this.assetManager.removeAssociated(this.requireRoot(), docPath, targetPath);
+    return this.structural(() => this.assetManager.removeAssociated(this.requireRoot(), docPath, targetPath));
   }
 
   async resolveAssociatedPath(docPath: string, targetPath: string): Promise<string> {
@@ -392,7 +530,7 @@ export class ProjectManager extends EventEmitter {
   /** Compare-and-swap a document. expectedContent is the renderer's baseline;
    * null is the explicit user-authorized overwrite path. Identical content is
    * a no-op so false dirty state can never perturb mtime ordering. */
-  async writeDoc(
+  private async writeDocUnlocked(
     relPath: string,
     content: string,
     expectedContent: string | null,
@@ -441,7 +579,7 @@ export class ProjectManager extends EventEmitter {
    * in report/ — issues and status docs stay Markdown (append history, task
    * checkboxes).
    */
-  async createDoc(payload: {
+  private async createDocUnlocked(payload: {
     workspacePath: string;
     type: DocType;
     title: string;
@@ -514,7 +652,7 @@ export class ProjectManager extends EventEmitter {
    * user). Scoped to Iris document files (.md/.html) under .iris/ — the only
    * files Iris owns.
    */
-  async deleteDoc(
+  private async deleteDocUnlocked(
     relPath: string,
     trashItem: (absolutePath: string) => Promise<void> = (path) =>
       fs.rm(path, { recursive: true }),
@@ -573,7 +711,7 @@ export class ProjectManager extends EventEmitter {
    * links are rebased so they keep resolving from the new depth. Changing
    * the type or the workspace is not a move.
    */
-  async moveDoc(payload: { path: string; sectionPath: string }): Promise<DocMoveResult> {
+  private async moveDocUnlocked(payload: { path: string; sectionPath: string }): Promise<DocMoveResult> {
     const root = this.requireRoot();
     const parsed = typeof payload?.path === 'string' ? parseDocPath(payload.path) : null;
     const target = typeof payload?.sectionPath === 'string' ? normalizeSectionPath(payload.sectionPath) : null;
@@ -612,16 +750,37 @@ export class ProjectManager extends EventEmitter {
     }
 
     await fs.mkdir(dirname(toAbs), { recursive: true });
+    // The checks above only give a friendly error: an agent or sync tool can
+    // still create the target before the write. Both steps below refuse an
+    // existing target instead of replacing it.
+    const conflict = (): ProjectError =>
+      new ProjectError('WriteConflict', mainT('error.projectMoveExists', { path: to }));
+    let companionClaimed = false;
+    if (companionStat) {
+      try {
+        await mkdirNoReplace(companionToAbs);
+        companionClaimed = true;
+      } catch (err) {
+        if (err instanceof TargetExistsError) throw conflict();
+        throw new ProjectError('WriteFailed', mainT('error.projectMoveFailed', { path: from, error: errorText(err) }));
+      }
+    }
     try {
-      await fs.rename(fromAbs, toAbs);
+      await renameNoReplace(fromAbs, toAbs);
     } catch (err) {
+      if (companionClaimed) await fs.rmdir(companionToAbs).catch(() => {});
+      if (err instanceof TargetExistsError) throw conflict();
       throw new ProjectError('WriteFailed', mainT('error.projectMoveFailed', { path: from, error: errorText(err) }));
     }
     if (companionStat) {
       try {
+        // Onto the empty directory claimed above (renameDirRobust merges
+        // entry by entry where the platform refuses to replace a directory).
         await renameDirRobust(companionFromAbs, companionToAbs);
       } catch (err) {
-        await fs.rename(toAbs, fromAbs).catch(() => {});
+        await renameNoReplace(toAbs, fromAbs).catch((rollbackErr) => {
+          logger.error('project', `could not move ${to} back to ${from} after a failed companion move`, rollbackErr);
+        });
         throw new ProjectError('WriteFailed', mainT('error.projectMoveFailed', { path: from, error: errorText(err) }));
       }
     }
@@ -632,10 +791,84 @@ export class ProjectManager extends EventEmitter {
   }
 
   /**
+   * Set the order of the direct subsections of one type folder or section
+   * (section.reorder — a human gesture). `names` is the complete sibling
+   * order; names that are not subsection folders are dropped. The order is
+   * written to that folder's `order.txt`; documents are never touched.
+   */
+  private async reorderSectionsUnlocked(payload: {
+    workspacePath: string;
+    type: DocType;
+    parentPath: string;
+    names: string[];
+  }): Promise<{ names: string[] }> {
+    const root = this.requireRoot();
+    const { workspacePath, type } = payload ?? {};
+    const parentPath = typeof payload?.parentPath === 'string' ? normalizeSectionPath(payload.parentPath) : null;
+    if (
+      typeof workspacePath !== 'string' || !isValidWorkspacePath(workspacePath) ||
+      typeof type !== 'string' || !isDocType(type) || parentPath === null ||
+      !Array.isArray(payload?.names) || payload.names.some((name) => typeof name !== 'string')
+    ) {
+      throw new ProjectError('InvalidPayload', mainT('error.sectionReorderPayload'));
+    }
+    await this.requireV2Layout(root);
+    const parentRel = sectionDirPath(workspacePath, type, parentPath);
+    const parentAbs = this.resolveInside(root, parentRel);
+    const entries = await fs.readdir(parentAbs, { withFileTypes: true }).catch(() => null);
+    if (!entries) throw new ProjectError('WriteFailed', mainT('error.sectionMissing', { path: parentRel }));
+    const subsections = new Set(
+      entries.filter((e) => e.isDirectory() && isSectionDirName(e.name)).map((e) => e.name),
+    );
+    const names = parseSectionOrder(serializeSectionOrder(payload.names)).filter((name) => subsections.has(name));
+    try {
+      await this.writeSectionOrder(parentAbs, names);
+    } catch (err) {
+      throw new ProjectError(
+        'WriteFailed',
+        mainT('error.sectionReorderFailed', { path: parentRel, error: errorText(err) }),
+      );
+    }
+    return { names };
+  }
+
+  /** Write a folder's `order.txt`; an empty order removes the file. */
+  private async writeSectionOrder(dirAbs: string, names: readonly string[]): Promise<void> {
+    const fileAbs = join(dirAbs, SECTION_ORDER_FILE);
+    if (names.length === 0) {
+      await fs.rm(fileAbs, { force: true });
+      return;
+    }
+    const next = serializeSectionOrder(names);
+    const current = await fs.readFile(fileAbs, 'utf8').catch(() => null);
+    if (current === next) return;
+    await writeFileAtomic(fileAbs, next);
+  }
+
+  /**
+   * Keep an existing `order.txt` in step with a section rename or delete.
+   * A folder without one stays without one. Best effort: the order is only
+   * a display hint, so a failure is logged and never fails the gesture.
+   */
+  private async updateSectionOrder(dirAbs: string, edit: (names: string[]) => string[]): Promise<void> {
+    const fileAbs = join(dirAbs, SECTION_ORDER_FILE);
+    try {
+      const text = await fs.readFile(fileAbs, 'utf8').catch(() => null);
+      if (text === null) return;
+      const names = parseSectionOrder(text);
+      const next = edit(names);
+      if (next.length === names.length && next.every((name, i) => name === names[i])) return;
+      await this.writeSectionOrder(dirAbs, next);
+    } catch (err) {
+      logger.warn('project', `could not update ${fileAbs}`, err);
+    }
+  }
+
+  /**
    * Create an empty section folder (section.create — a human gesture).
    * `sectionPath` may be nested (`auth/login`); missing parents are created.
    */
-  async createSection(payload: {
+  private async createSectionUnlocked(payload: {
     workspacePath: string;
     type: DocType;
     sectionPath: string;
@@ -671,7 +904,7 @@ export class ProjectManager extends EventEmitter {
    * changes, so every document keeps its depth and relative links stay
    * valid. The target name must not exist yet.
    */
-  async renameSection(payload: {
+  private async renameSectionUnlocked(payload: {
     workspacePath: string;
     type: DocType;
     sectionPath: string;
@@ -709,17 +942,7 @@ export class ProjectManager extends EventEmitter {
       throw new ProjectError('WriteConflict', mainT('error.sectionExists', { path: toRel }));
     }
 
-    const docs: string[] = [];
-    const walk = async (abs: string, rel: string): Promise<void> => {
-      for (const entry of await fs.readdir(abs, { withFileTypes: true })) {
-        if (entry.isDirectory() && !entry.name.toLowerCase().endsWith('.assets')) {
-          await walk(join(abs, entry.name), `${rel}/${entry.name}`);
-        } else if (entry.isFile() && isIrisDocFileName(entry.name)) {
-          docs.push(`${rel}/${entry.name}`);
-        }
-      }
-    };
-    await walk(fromAbs, fromRel);
+    const docs = await listSectionDocs(fromAbs, fromRel);
 
     try {
       if (caseOnly) {
@@ -734,10 +957,132 @@ export class ProjectManager extends EventEmitter {
     } catch (err) {
       throw new ProjectError('WriteFailed', mainT('error.sectionRenameFailed', { path: fromRel, error: errorText(err) }));
     }
+    await this.updateSectionOrder(dirname(toAbs), (names) =>
+      renameInSectionOrder(names, sectionLeafName(sectionPath), newName),
+    );
     return {
       sectionPath: nextPath,
       moves: docs.map((from) => ({ from, to: `${toRel}${from.slice(fromRel.length)}` })),
     };
+  }
+
+  /**
+   * Delete one section folder (section.delete — a human gesture).
+   * - `keep-docs`: only the section goes. Everything inside it (documents,
+   *   their `.assets/`, subsections) moves up into the parent section, and
+   *   moved Markdown documents get their relative links rebased. Any name
+   *   that already exists in the parent refuses the whole operation.
+   * - `all`: the folder and everything in it goes to the system trash.
+   */
+  private async deleteSectionUnlocked(
+    payload: {
+      workspacePath: string;
+      type: DocType;
+      sectionPath: string;
+      mode: SectionDeleteMode;
+    },
+    trashItem: (absolutePath: string) => Promise<void> = (path) => fs.rm(path, { recursive: true }),
+  ): Promise<SectionDeleteResult> {
+    const root = this.requireRoot();
+    const { workspacePath, type, mode } = payload ?? {};
+    const sectionPath = typeof payload?.sectionPath === 'string' ? normalizeSectionPath(payload.sectionPath) : null;
+    if (
+      typeof workspacePath !== 'string' || !isValidWorkspacePath(workspacePath) ||
+      typeof type !== 'string' || !isDocType(type) || !sectionPath ||
+      (mode !== 'keep-docs' && mode !== 'all')
+    ) {
+      throw new ProjectError('InvalidPayload', mainT('error.sectionDeletePayload'));
+    }
+    await this.requireV2Layout(root);
+    const rel = sectionDirPath(workspacePath, type, sectionPath);
+    const abs = this.resolveInside(root, rel);
+    const stat = await fs.lstat(abs).catch(() => null);
+    if (!stat?.isDirectory() || stat.isSymbolicLink()) {
+      throw new ProjectError('WriteFailed', mainT('error.sectionMissing', { path: rel }));
+    }
+    const docs = await listSectionDocs(abs, rel);
+
+    if (mode === 'all') {
+      try {
+        await trashItem(abs);
+      } catch (err) {
+        throw new ProjectError('WriteFailed', mainT('error.sectionDeleteFailed', { path: rel, error: errorText(err) }));
+      }
+      await this.updateSectionOrder(dirname(abs), (names) => removeFromSectionOrder(names, basename(abs)));
+      return { moves: [], deleted: docs };
+    }
+
+    const parentRel = sectionDirPath(workspacePath, type, parentSectionPath(sectionPath));
+    const parentAbs = dirname(abs);
+    // The section's own order.txt is merged into the parent's, not lifted.
+    const ownOrderAbs = join(abs, SECTION_ORDER_FILE);
+    const ownOrderText = await fs.readFile(ownOrderAbs, 'utf8').catch(() => null);
+    const entries = (await fs.readdir(abs)).filter((name) => name !== SECTION_ORDER_FILE);
+    const taken = new Set(
+      (await fs.readdir(parentAbs))
+        .filter((name) => name !== basename(abs))
+        .map((name) => name.toLowerCase()),
+    );
+    const clashes = entries.filter((name) => taken.has(name.toLowerCase()));
+    if (clashes.length > 0) {
+      throw new ProjectError(
+        'WriteConflict',
+        mainT('error.sectionDeleteConflict', { path: parentRel, names: clashes.join(', ') }),
+      );
+    }
+
+    const moved: Array<{ name: string; dir: boolean }> = [];
+    try {
+      for (const name of entries) {
+        const from = join(abs, name);
+        const to = join(parentAbs, name);
+        const entryStat = await fs.lstat(from);
+        const dir = entryStat.isDirectory() && !entryStat.isSymbolicLink();
+        if (dir) await mkdirNoReplace(to).then(() => renameDirRobust(from, to));
+        else await renameNoReplace(from, to);
+        moved.push({ name, dir });
+      }
+      if (ownOrderText !== null) await fs.rm(ownOrderAbs, { force: true });
+      await fs.rmdir(abs);
+    } catch (err) {
+      // Put back whatever already moved so the section is left as it was.
+      for (const { name, dir } of moved.reverse()) {
+        const back = dir ? renameDirRobust : fs.rename;
+        await back(join(parentAbs, name), join(abs, name)).catch(() => {});
+      }
+      if (ownOrderText !== null && !(await exists(ownOrderAbs))) {
+        await fs.writeFile(ownOrderAbs, ownOrderText, 'utf8').catch(() => {});
+      }
+      throw new ProjectError('WriteFailed', mainT('error.sectionDeleteFailed', { path: rel, error: errorText(err) }));
+    }
+
+    // Lifted subsections take the deleted section's place in the parent's
+    // order: the ones it listed first, then the rest by name.
+    const ownRanks = sectionRanks(parseSectionOrder(ownOrderText ?? ''));
+    const liftedOrder = moved
+      .filter((entry) => entry.dir && isSectionDirName(entry.name))
+      .map((entry) => ({ name: entry.name, rank: ownRanks.get(entry.name) ?? null }))
+      .sort(compareRankedSections)
+      .map((entry) => entry.name);
+    await this.updateSectionOrder(parentAbs, (names) =>
+      spliceIntoSectionOrder(names, basename(abs), liftedOrder),
+    );
+
+    const lift = (target: string): string =>
+      target === rel || target.startsWith(`${rel}/`) ? parentRel + target.slice(rel.length) : target;
+    const moves = docs.map((from) => ({ from, to: lift(from) }));
+    for (const move of moves) {
+      if (docFormatOf(move.to) !== 'markdown') continue;
+      const docAbs = this.resolveInside(root, move.to);
+      try {
+        const text = await fs.readFile(docAbs, 'utf8');
+        const next = rebaseMarkdownLinks(text, move.from, move.to, lift);
+        if (next !== text) await writeFileAtomic(docAbs, next);
+      } catch (err) {
+        logger.warn('project', `link rebase failed after lifting ${move.from} -> ${move.to}`, err);
+      }
+    }
+    return { moves, deleted: [] };
   }
 
   /** Rebase a moved Markdown document's relative links; best effort. */
@@ -762,6 +1107,64 @@ export class ProjectManager extends EventEmitter {
     } catch (err) {
       logger.warn('project', `link rebase failed after moving ${from} -> ${to}`, err);
     }
+  }
+
+  // ── Structure-locked entry points ─────────────────────────────────
+  // Every Iris-initiated change to the .iris/ tree runs under the project's
+  // structure lock (structure-lock.ts), shared by all windows on the project:
+  // existence checks and the writes that rely on them can no longer
+  // interleave with another Iris operation.
+
+  private structural<T>(fn: () => Promise<T>): Promise<T> {
+    const root = this.requireRoot();
+    return withStructureLock(root, async () => {
+      if (this.projectRoot !== root) throw new ProjectError('NoProject', mainT('error.projectNoProject'));
+      return fn();
+    });
+  }
+
+  writeDoc(relPath: string, content: string, expectedContent: string | null): Promise<{ path: string }> {
+    return this.structural(() => this.writeDocUnlocked(relPath, content, expectedContent));
+  }
+
+  createDoc(payload: Parameters<ProjectManager['createDocUnlocked']>[0]): Promise<{ path: string }> {
+    return this.structural(() => this.createDocUnlocked(payload));
+  }
+
+  deleteDoc(
+    relPath: string,
+    trashItem?: (absolutePath: string) => Promise<void>,
+  ): Promise<{ path: string; assetCount: number }> {
+    return this.structural(() => this.deleteDocUnlocked(relPath, trashItem));
+  }
+
+  moveDoc(payload: { path: string; sectionPath: string }): Promise<DocMoveResult> {
+    return this.structural(() => this.moveDocUnlocked(payload));
+  }
+
+  reorderSections(payload: Parameters<ProjectManager['reorderSectionsUnlocked']>[0]): Promise<{ names: string[] }> {
+    return this.structural(() => this.reorderSectionsUnlocked(payload));
+  }
+
+  createSection(payload: Parameters<ProjectManager['createSectionUnlocked']>[0]): Promise<{ sectionPath: string }> {
+    return this.structural(() => this.createSectionUnlocked(payload));
+  }
+
+  renameSection(
+    payload: Parameters<ProjectManager['renameSectionUnlocked']>[0],
+  ): Promise<DocMoveResult & { sectionPath: string }> {
+    return this.structural(() => this.renameSectionUnlocked(payload));
+  }
+
+  deleteSection(
+    payload: Parameters<ProjectManager['deleteSectionUnlocked']>[0],
+    trashItem?: (absolutePath: string) => Promise<void>,
+  ): Promise<SectionDeleteResult> {
+    return this.structural(() => this.deleteSectionUnlocked(payload, trashItem));
+  }
+
+  createWorkspace(payload: { name: string }): Promise<{ path: string }> {
+    return this.structural(() => this.createWorkspaceUnlocked(payload));
   }
 
   /** Refuse writes into a project whose .iris/ is not layout v2. */
@@ -806,10 +1209,17 @@ export class ProjectManager extends EventEmitter {
 
     // A migration conflict has no project-layer truth yet. Preserve every
     // candidate and initialize only the software layer until the user chooses.
-    const syncOne = (rel: string) =>
-      this.projectPromptConflicts.length > 0
-        ? syncEntryFile(join(root, rel))
-        : syncPromptEntryFile(join(root, rel), settings.settings.prompts.project);
+    const softwareBlocked = await this.softwareHighWaterIsNewer(root);
+    const syncOne = async (rel: string): Promise<EntrySyncResult> => {
+      if (this.projectPromptConflicts.length > 0) {
+        return softwareBlocked
+          ? { existed: true, action: 'unchanged', software: 'skipped-newer', previousSoftwareVersion: null }
+          : syncEntryFile(join(root, rel));
+      }
+      return syncPromptEntryFile(join(root, rel), settings.settings.prompts.project, {
+        software: !softwareBlocked,
+      });
+    };
 
     const a = await syncOne('AGENTS.md');
     const agentsMd: ProjectInitResult['agentsMd'] = !a.existed
@@ -832,6 +1242,7 @@ export class ProjectManager extends EventEmitter {
       }
     }
 
+    await this.recordSoftwareHighWater(root);
     logger.info(
       'project',
       `init: folders=[${createdFolders.join(', ')}] agents=${agentsMd} vendor=[${vendorEntries.map((v) => `${v.path}:${v.action}`).join(', ')}]`,
@@ -856,11 +1267,15 @@ export class ProjectManager extends EventEmitter {
   async softwarePromptState(): Promise<SoftwarePromptState> {
     const root = this.requireRoot();
     const settings = await readProjectSettings(root);
-    const participants = settings.settings.agentContext.entries;
+    // Until the user confirms initialization, report against what it would
+    // produce (pending entry list / imported legacy prompt) without writing.
+    const plan = await this.planProjectSettingsInit(root, settings);
+    const pendingSettingsInit = plan.kind === 'entries' || plan.kind === 'create';
+    const participants = pendingSettingsInit ? plan.entries : settings.settings.agentContext.entries;
     const entries = await Promise.all(
       participants.map((rel) => this.entryStatus(root, rel, rel === 'AGENTS.md')),
     );
-    const desired = settings.settings.prompts.project;
+    const desired = plan.kind === 'create' ? plan.project : settings.settings.prompts.project;
     const projectEntries = await this.projectPromptEntryStatuses(root, desired, participants);
     const hasPartial = projectEntries.some(
       (entry) => entry.state === 'duplicate' || entry.state === 'write-failed',
@@ -871,6 +1286,15 @@ export class ProjectManager extends EventEmitter {
     const error = settings.error ?? this.projectSettingsError;
     return {
       softwareText: buildSoftwareBlock().trimEnd(),
+      software: {
+        version: SOFTWARE_PROMPT_VERSION,
+        changelog: SOFTWARE_PROMPT_CHANGELOG.map((release) => ({
+          ...release,
+          summary: { ...release.summary },
+        })),
+      },
+      compatibility: await this.projectCompatibility(root, entries),
+      pendingSettingsInit,
       entries,
       availableEntries: WRITABLE_ENTRIES.filter((entry) => !participants.includes(entry)),
       project: {
@@ -909,16 +1333,86 @@ export class ProjectManager extends EventEmitter {
   ): Promise<SoftwareEntryStatus> {
     try {
       const text = await fs.readFile(this.resolveInside(root, rel), 'utf8');
-      const { state } = classifySoftwareBlock(text);
-      return { path: rel, isStandard, state };
+      const { state, diskVersion } = classifySoftwareBlock(text);
+      return { path: rel, isStandard, state, diskVersion };
     } catch {
-      return { path: rel, isStandard, state: 'no-entry' };
+      return { path: rel, isStandard, state: 'no-entry', diskVersion: null };
+    }
+  }
+
+  /**
+   * Version markers this build cannot fully honor (issue: 实现提示词的版本管理).
+   * The software-prompt figure is the max of the settings.json high-water
+   * mark and every participating entry's stamped version.
+   */
+  private async projectCompatibility(
+    root: string,
+    entries: readonly SoftwareEntryStatus[],
+  ): Promise<ProjectCompatibility> {
+    const versions = await readProjectSettingsVersions(root);
+    const stamped = entries
+      .map((entry) => entry.diskVersion)
+      .filter((version): version is number => version !== null);
+    const candidates = [
+      ...(versions.softwarePrompt.version !== null ? [versions.softwarePrompt.version] : []),
+      ...stamped,
+    ];
+    const promptDisk = candidates.length > 0 ? Math.max(...candidates) : null;
+    const requiresNewerApp =
+      (versions.settingsVersion ?? 0) > PROJECT_SETTINGS_VERSION ||
+      (versions.layoutVersion ?? 0) > LAYOUT_VERSION ||
+      (promptDisk ?? 0) > SOFTWARE_PROMPT_VERSION;
+    return {
+      settingsVersion: { disk: versions.settingsVersion, supported: PROJECT_SETTINGS_VERSION },
+      layoutVersion: { disk: versions.layoutVersion, supported: LAYOUT_VERSION },
+      softwarePrompt: {
+        disk: promptDisk,
+        supported: SOFTWARE_PROMPT_VERSION,
+        writtenBy: versions.softwarePrompt.writtenBy,
+      },
+      requiresNewerApp,
+    };
+  }
+
+  /** settings.json says a newer Iris already owns the software layer. */
+  private async softwareHighWaterIsNewer(root: string): Promise<boolean> {
+    const versions = await readProjectSettingsVersions(root);
+    return (versions.softwarePrompt.version ?? 0) > SOFTWARE_PROMPT_VERSION;
+  }
+
+  /**
+   * Raise the settings.json high-water mark once any participating entry
+   * carries this build's protocol. Best effort: a settings write conflict
+   * only delays the mark until the next sync. `force` (after a confirmed
+   * downgrade) resets it to this build's version.
+   */
+  private async recordSoftwareHighWater(root: string, force = false): Promise<void> {
+    try {
+      const settings = await readProjectSettings(root);
+      if (!settings.exists || settings.error || this.projectPromptConflicts.length > 0) return;
+      const entries = await Promise.all(
+        settings.settings.agentContext.entries.map((rel) =>
+          this.entryStatus(root, rel, rel === 'AGENTS.md')),
+      );
+      if (!entries.some((entry) => entry.state === 'ok')) return;
+      await recordSoftwarePromptVersion(
+        root,
+        SOFTWARE_PROMPT_VERSION,
+        this.options.appVersion ?? 'unknown',
+        { force },
+      );
+    } catch (err) {
+      logger.warn('project', 'could not record the software prompt version', err);
     }
   }
 
   /** Reconcile both managed layers in one participating entry file. */
-  async syncSoftwareEntry(relPath: string): Promise<SoftwarePromptState> {
+  async syncSoftwareEntry(
+    relPath: string,
+    options: { allowDowngrade?: boolean } = {},
+  ): Promise<SoftwarePromptState> {
     const root = this.requireRoot();
+    await this.initializeProjectSettings(root);
     const settings = await readProjectSettings(root);
     if (!settings.exists || settings.error) {
       throw new ProjectError('WriteFailed', settings.error ?? 'Project settings is missing');
@@ -926,23 +1420,45 @@ export class ProjectManager extends EventEmitter {
     if (!settings.settings.agentContext.entries.includes(relPath)) {
       throw new ProjectError('InvalidPayload', `Entry is not participating: ${relPath}`);
     }
-    await this.syncPromptEntry(root, relPath, settings.settings.prompts.project);
+    const allowDowngrade = options.allowDowngrade === true;
+    await this.syncPromptEntry(root, relPath, settings.settings.prompts.project, { allowDowngrade });
+    await this.recordSoftwareHighWater(root, allowDowngrade);
     this.emit('promptChanged');
     return this.softwarePromptState();
   }
 
-  /** Reconcile every participating entry from the two canonical sources. */
+  /**
+   * Reconcile every participating entry from the two canonical sources.
+   * Only ever invoked by an explicit, user-confirmed action. Initializes
+   * project settings first when that is still pending. Software blocks
+   * written by a newer Iris are never overwritten here.
+   */
   async syncAllPromptEntries(): Promise<SoftwarePromptState> {
     const root = this.requireRoot();
+    await this.initializeProjectSettings(root);
     const settings = await readProjectSettings(root);
     if (!settings.exists || settings.error) {
       throw new ProjectError('WriteFailed', settings.error ?? 'Project settings is missing');
     }
+    const desired = settings.settings.prompts.project;
+    const highWaterNewer = await this.softwareHighWaterIsNewer(root);
+    const result: PromptSyncAllResult = { upgraded: [], skippedNewer: [] };
     for (const rel of settings.settings.agentContext.entries) {
-      await this.syncPromptEntry(root, rel, settings.settings.prompts.project);
+      const software = await this.entryStatus(root, rel, rel === 'AGENTS.md');
+      const writeSoftware = software.state !== 'newer' && !highWaterNewer;
+      if (!writeSoftware) result.skippedNewer.push(rel);
+      const synced = await this.syncPromptEntry(root, rel, desired, { software: writeSoftware });
+      if (
+        synced?.software === 'updated' &&
+        synced.previousSoftwareVersion !== null &&
+        synced.previousSoftwareVersion < SOFTWARE_PROMPT_VERSION
+      ) {
+        result.upgraded.push({ path: rel, from: synced.previousSoftwareVersion });
+      }
     }
+    await this.recordSoftwareHighWater(root);
     this.emit('promptChanged');
-    return this.softwarePromptState();
+    return { ...(await this.softwarePromptState()), lastSync: result };
   }
 
   /** Enroll an entry in project settings first, then materialize both layers. */
@@ -954,16 +1470,14 @@ export class ProjectManager extends EventEmitter {
       throw new ProjectError('InvalidPayload', `Unsupported prompt entry: ${relPath}`);
     }
     const root = this.requireRoot();
-    const current = await readProjectSettings(root);
-    if (!current.exists || current.error) {
-      throw new ProjectError('WriteFailed', current.error ?? 'Project settings is missing');
-    }
+    const current = await this.initializedSettingsFor(root, expectedRevision);
     const snapshot = await updateProjectEntries(
       root,
       [...current.settings.agentContext.entries, relPath],
-      expectedRevision,
+      current.revision,
     );
     await this.syncPromptEntry(root, relPath, snapshot.settings.prompts.project);
+    await this.recordSoftwareHighWater(root);
     this.emit('promptChanged');
     return { snapshot, prompt: (await this.softwarePromptState()).project };
   }
@@ -977,10 +1491,7 @@ export class ProjectManager extends EventEmitter {
       throw new ProjectError('InvalidPayload', 'AGENTS.md is the required Iris entry');
     }
     const root = this.requireRoot();
-    const current = await readProjectSettings(root);
-    if (!current.exists || current.error) {
-      throw new ProjectError('WriteFailed', current.error ?? 'Project settings is missing');
-    }
+    const current = await this.initializedSettingsFor(root, expectedRevision);
     if (!current.settings.agentContext.entries.includes(relPath)) {
       throw new ProjectError('InvalidPayload', `Entry is not participating: ${relPath}`);
     }
@@ -990,7 +1501,7 @@ export class ProjectManager extends EventEmitter {
       snapshot = await updateProjectEntries(
         root,
         current.settings.agentContext.entries.filter((entry) => entry !== relPath),
-        expectedRevision,
+        current.revision,
       );
     } catch (err) {
       await this.syncPromptEntry(root, relPath, current.settings.prompts.project).catch(() => {});
@@ -999,6 +1510,30 @@ export class ProjectManager extends EventEmitter {
     this.projectPromptWriteErrors.delete(relPath);
     this.emit('promptChanged');
     return { snapshot, prompt: (await this.softwarePromptState()).project };
+  }
+
+  /**
+   * Settings for an explicit entry-list edit. The caller's revision must match
+   * what it saw; a still-pending initialization (seen by the renderer as the
+   * pre-init revision) is applied first as part of the same user action.
+   */
+  private async initializedSettingsFor(
+    root: string,
+    expectedRevision: string,
+  ): Promise<ProjectSettingsFileSnapshot> {
+    let current = await readProjectSettings(root);
+    if (current.revision !== expectedRevision) {
+      throw new ProjectError('WriteConflict', 'Project settings changed on disk; reload and retry');
+    }
+    const plan = await this.planProjectSettingsInit(root, current);
+    if (plan.kind === 'entries' || plan.kind === 'create') {
+      await this.initializeProjectSettings(root);
+      current = await readProjectSettings(root);
+    }
+    if (!current.exists || current.error) {
+      throw new ProjectError('WriteFailed', current.error ?? 'Project settings is missing');
+    }
+    return current;
   }
 
   /** Commit the canonical JSON value with CAS, then project it to entry files. */
@@ -1012,19 +1547,31 @@ export class ProjectManager extends EventEmitter {
     const root = this.requireRoot();
     const normalized = normalizePromptBody(text);
     const current = await readProjectSettings(root);
-    const snapshot = !current.exists && this.projectPromptConflicts.length > 0
-      ? await initializeProjectSettingsFile(
-          root,
-          normalized,
-          ['AGENTS.md', ...(await this.existingEntryPaths(root)).filter((path) => path !== 'AGENTS.md')],
-          expectedRevision,
-        )
-      : await updateProjectPrompt(root, normalized, expectedRevision);
+    let snapshot: ProjectSettingsFileSnapshot;
+    if (!current.exists && !current.error) {
+      // First explicit save creates settings (resolving any legacy conflict
+      // with the text the user chose) and enrolls the existing entries.
+      snapshot = await initializeProjectSettingsFile(
+        root,
+        normalized,
+        ['AGENTS.md', ...(await this.existingEntryPaths(root)).filter((path) => path !== 'AGENTS.md')],
+        expectedRevision,
+      );
+    } else {
+      const plan = await this.planProjectSettingsInit(root, current);
+      if (plan.kind === 'entries' && current.revision === expectedRevision) {
+        await updateProjectEntries(root, plan.entries, current.revision);
+        snapshot = await updateProjectPrompt(root, normalized, (await readProjectSettings(root)).revision);
+      } else {
+        snapshot = await updateProjectPrompt(root, normalized, expectedRevision);
+      }
+    }
     this.projectPromptConflicts = [];
     this.projectSettingsError = null;
     for (const rel of snapshot.settings.agentContext.entries) {
       await this.syncPromptEntry(root, rel, normalized);
     }
+    await this.recordSoftwareHighWater(root);
     this.emit('promptChanged');
     return { snapshot, prompt: (await this.softwarePromptState()).project };
   }
@@ -1040,7 +1587,7 @@ export class ProjectManager extends EventEmitter {
    * and always start with the four typed folders plus external.txt, so a
    * new workspace is immediately visible.
    */
-  async createWorkspace(payload: { name: string }): Promise<{ path: string }> {
+  private async createWorkspaceUnlocked(payload: { name: string }): Promise<{ path: string }> {
     const root = this.requireRoot();
     const trimmed = typeof payload?.name === 'string' ? payload.name.trim() : '';
     const nameError = validateWorkspaceName(trimmed);
@@ -1103,44 +1650,64 @@ export class ProjectManager extends EventEmitter {
     }
   }
 
-  private async initializeProjectSettings(root: string): Promise<void> {
-    const settings = await readProjectSettings(root);
-    this.projectSettingsError = settings.error;
-    this.projectPromptConflicts = [];
-    this.projectPromptWriteErrors.clear();
-
-    if (settings.exists) {
-      if (!settings.error && !settings.entryListExplicit) {
-        const entries = [
-          'AGENTS.md',
-          ...(await this.existingEntryPaths(root)).filter((path) => path !== 'AGENTS.md'),
-        ];
-        await updateProjectEntries(root, entries, settings.revision);
-      }
-      this.emit('promptChanged');
-      return;
+  /**
+   * What initializing project settings WOULD write, computed read-only:
+   * - entries : settings.json exists but has no explicit entry list;
+   * - create  : no settings.json; import the unique legacy project prompt;
+   * - conflict: legacy entries disagree, the user must pick a version;
+   * - none    : nothing to initialize.
+   */
+  private async planProjectSettingsInit(
+    root: string,
+    settings?: ProjectSettingsFileSnapshot,
+  ): Promise<SettingsInitPlan> {
+    const current = settings ?? await readProjectSettings(root);
+    const existing = await this.existingEntryPaths(root);
+    const entries = ['AGENTS.md', ...existing.filter((path) => path !== 'AGENTS.md')];
+    if (current.exists) {
+      return !current.error && !current.entryListExplicit
+        ? { kind: 'entries', revision: current.revision, entries }
+        : { kind: 'none' };
     }
-
-    const paths = await this.existingEntryPaths(root);
-    const snapshots = await Promise.all(paths.map((rel) => this.readProjectPrompt(root, rel)));
+    if (current.error) return { kind: 'none' };
+    const snapshots = await Promise.all(existing.map((rel) => this.readProjectPrompt(root, rel)));
     const candidates = snapshots.flatMap(({ path, blocks }) =>
       blocks.filter((block) => block.body !== '').map((block) => ({ path, text: block.body })),
     );
     const bodies = [...new Set(candidates.map((item) => item.text))];
-    const hasDuplicate = snapshots.some((item) => item.blocks.length > 1);
-
-    if (bodies.length > 1 || hasDuplicate) {
-      this.projectPromptConflicts = candidates;
-      this.emit('promptChanged');
-      return;
+    if (bodies.length > 1 || snapshots.some((item) => item.blocks.length > 1)) {
+      return { kind: 'conflict', conflicts: candidates };
     }
+    return { kind: 'create', project: bodies[0] ?? '', entries };
+  }
 
-    await initializeProjectSettingsFile(
-      root,
-      bodies[0] ?? '',
-      ['AGENTS.md', ...paths.filter((path) => path !== 'AGENTS.md')],
-      MISSING_PROJECT_SETTINGS_REVISION,
-    );
+  /** Read-only open-time inspection: records errors and conflicts, writes nothing. */
+  private async inspectProjectSettings(root: string): Promise<void> {
+    const settings = await readProjectSettings(root);
+    this.projectSettingsError = settings.error;
+    this.projectPromptWriteErrors.clear();
+    const plan = await this.planProjectSettingsInit(root, settings);
+    this.projectPromptConflicts = plan.kind === 'conflict' ? plan.conflicts : [];
+    this.emit('promptChanged');
+  }
+
+  /** Apply the settings initialization plan. Only explicit user actions call this. */
+  private async initializeProjectSettings(root: string): Promise<void> {
+    const settings = await readProjectSettings(root);
+    this.projectSettingsError = settings.error;
+    this.projectPromptWriteErrors.clear();
+    const plan = await this.planProjectSettingsInit(root, settings);
+    this.projectPromptConflicts = plan.kind === 'conflict' ? plan.conflicts : [];
+    if (plan.kind === 'entries') {
+      await updateProjectEntries(root, plan.entries, plan.revision);
+    } else if (plan.kind === 'create') {
+      await initializeProjectSettingsFile(
+        root,
+        plan.project,
+        plan.entries,
+        MISSING_PROJECT_SETTINGS_REVISION,
+      );
+    }
     this.emit('promptChanged');
   }
 
@@ -1165,18 +1732,34 @@ export class ProjectManager extends EventEmitter {
     this.emit('promptChanged');
   }
 
-  private async syncPromptEntry(root: string, rel: string, body: string): Promise<void> {
+  private async syncPromptEntry(
+    root: string,
+    rel: string,
+    body: string,
+    options: { allowDowngrade?: boolean; software?: boolean; project?: boolean } = {},
+  ): Promise<EntrySyncResult | null> {
     if (!WRITABLE_ENTRIES.includes(rel)) {
       throw new ProjectError('InvalidPayload', `Unsupported prompt entry: ${rel}`);
     }
     const abs = this.resolveInside(root, rel);
+    // A newer Iris's high-water mark blocks software writes for every entry,
+    // even one whose block was deleted or reset by an older build.
+    const software =
+      options.software !== false &&
+      (options.allowDowngrade === true || !(await this.softwareHighWaterIsNewer(root)));
     try {
-      await syncPromptEntryFile(abs, body);
+      const result = await syncPromptEntryFile(abs, body, {
+        software,
+        ...(options.project !== undefined ? { project: options.project } : {}),
+        ...(options.allowDowngrade ? { allowDowngrade: true } : {}),
+      });
       this.projectPromptWriteErrors.delete(rel);
+      return result;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.projectPromptWriteErrors.set(rel, message);
       logger.warn('project', `prompt projection failed for ${abs}`, err);
+      return null;
     }
   }
 
@@ -1219,17 +1802,23 @@ export class ProjectManager extends EventEmitter {
 
   private startWatcher(root: string, generation: number): void {
     const irisAbs = join(root, IRIS_DIR);
+    // Until `ready`, changes are not reported (ignoreInitial), so cached
+    // parses cannot be trusted either.
+    this.watcherReady = false;
     const entryPaths = WRITABLE_ENTRIES.map((rel) => join(root, rel));
-    this.watcher = chokidar.watch([irisAbs, ...entryPaths], {
+    const watcher = chokidar.watch([irisAbs, ...entryPaths], {
       ignoreInitial: true,
       // Editors/agents writing files produce write bursts; wait for quiet.
       awaitWriteFinish: { stabilityThreshold: 80, pollInterval: 20 },
     });
+    this.watcher = watcher;
 
     const push = (kind: FsIrisChangedEvent['changes'][number]['kind']) => (path: string) => {
       // A callback already queued by an old watcher must never be relabeled as
       // the newly active project after a switch.
       if (this.projectRoot !== root) return;
+      invalidateScanCache(root, path);
+      this.eventsSinceScan += 1;
       const rel = path.slice(root.length + 1).split(sep).join('/');
       if ((WRITABLE_ENTRIES as readonly string[]).includes(rel)) {
         this.pendingPromptChanges.push({ kind, path: rel });
@@ -1239,7 +1828,7 @@ export class ProjectManager extends EventEmitter {
       this.scheduleFlush();
     };
 
-    this.watcher
+    watcher
       .on('add', push('add'))
       .on('change', push('change'))
       .on('unlink', push('unlink'))
@@ -1247,8 +1836,13 @@ export class ProjectManager extends EventEmitter {
       .on('unlinkDir', push('unlinkDir'))
       .on('ready', () => {
         if (this.projectRoot !== root || this.watcherGeneration !== generation) return;
+        if (this.watcher !== watcher) return;
         this.watcherRetryAttempt = 0;
+        this.watcherReady = true;
         this.emit('healthChanged', { domain: 'project-watcher', state: 'healthy' });
+        // Files written after the last scan but before the watcher took over
+        // were treated as initial and never reported: re-read everything.
+        this.emitResync(root, 'watcher-ready');
       })
       .on('error', (err) => this.handleWatcherError(root, generation, err));
   }
@@ -1256,6 +1850,10 @@ export class ProjectManager extends EventEmitter {
   private handleWatcherError(root: string, generation: number, error: unknown): void {
     if (this.projectRoot !== root || this.watcherGeneration !== generation) return;
     logger.warn('project', `watcher error for ${root}`, error);
+    // Events may have been lost: stop trusting cached parses until a new
+    // watcher is ready (its resync re-reads everything).
+    this.watcherReady = false;
+    clearScanCache(root);
     this.emit('healthChanged', { domain: 'project-watcher', state: 'degraded', error });
     if (this.watcherRetryTimer) return;
     const delay = Math.min(30_000, 1_000 * (2 ** this.watcherRetryAttempt));
@@ -1270,6 +1868,7 @@ export class ProjectManager extends EventEmitter {
     if (this.projectRoot !== root || this.watcherGeneration !== generation) return;
     const previous = this.watcher;
     this.watcher = null;
+    this.watcherReady = false;
     await previous?.close().catch(() => {});
     if (this.projectRoot !== root || this.watcherGeneration !== generation) return;
     try {
@@ -1279,11 +1878,19 @@ export class ProjectManager extends EventEmitter {
     }
   }
 
-  /** Debounce: agents touch several files per task; one batch, one rescan. */
+  /**
+   * Debounce: agents touch several files per task; one batch, one rescan.
+   * The batch is delivered after FLUSH_QUIET_MS without events, or at the
+   * latest FLUSH_MAX_WAIT_MS after its first event.
+   */
   private scheduleFlush(): void {
+    const now = Date.now();
+    if (this.batchStartedAt === 0) this.batchStartedAt = now;
     if (this.flushTimer) clearTimeout(this.flushTimer);
+    const delay = Math.max(0, Math.min(FLUSH_QUIET_MS, this.batchStartedAt + FLUSH_MAX_WAIT_MS - now));
     this.flushTimer = setTimeout(() => {
       this.flushTimer = null;
+      this.batchStartedAt = 0;
       if (!this.projectRoot) return;
       const root = this.projectRoot;
       const irisChanges = this.pendingChanges;
@@ -1314,7 +1921,7 @@ export class ProjectManager extends EventEmitter {
             });
           });
       }
-    }, DEBOUNCE_MS);
+    }, delay);
   }
 }
 
@@ -1335,6 +1942,27 @@ function errorText(err: unknown): string {
  * entries can still be moved; fall back to moving the entries one by one
  * and removing the emptied source.
  */
+/** Every Iris document below a section folder (companion `.assets/` skipped). */
+async function listSectionDocs(abs: string, rel: string): Promise<string[]> {
+  const docs: string[] = [];
+  const walk = async (dirAbs: string, dirRel: string): Promise<void> => {
+    for (const entry of await fs.readdir(dirAbs, { withFileTypes: true })) {
+      if (entry.isDirectory() && !entry.name.toLowerCase().endsWith('.assets')) {
+        await walk(join(dirAbs, entry.name), `${dirRel}/${entry.name}`);
+      } else if (entry.isFile() && isIrisDocFileName(entry.name)) {
+        docs.push(`${dirRel}/${entry.name}`);
+      }
+    }
+  };
+  await walk(abs, rel);
+  return docs;
+}
+
+/** Folder names the scanner projects as sections (not hidden, not `.assets`). */
+function isSectionDirName(name: string): boolean {
+  return !name.startsWith('.') && !name.toLowerCase().endsWith('.assets');
+}
+
 export async function renameDirRobust(from: string, to: string): Promise<void> {
   try {
     await fs.rename(from, to);

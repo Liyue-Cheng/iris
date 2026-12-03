@@ -78,7 +78,8 @@ module.exports = {
         sm: 'calc(var(--radius) - 4px)',
       },
       fontFamily: {
-        sans: ['LXGW WenKai', 'system-ui', 'sans-serif'],
+        // Resolves to the user's override, else the theme font (global.css).
+        sans: ['var(--ui-font-family, var(--theme-font-ui))'],
         mono: ['Cascadia Mono', 'JetBrains Mono', 'Consolas', 'LXGW WenKai Mono', 'monospace'],
       },
     },

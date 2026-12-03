@@ -84,6 +84,43 @@ describe('agent launcher settings', () => {
   });
 });
 
+describe('theme font settings', () => {
+  it('follows the theme font by default', () => {
+    expect(DEFAULT_SETTINGS.appearance.uiFontFamily).toBe('');
+    expect(() => validateSettings(structuredClone(DEFAULT_SETTINGS))).not.toThrow();
+  });
+
+  it('migrates the old built-in UI font default to follow-theme and persists it', async () => {
+    const legacy = structuredClone(DEFAULT_SETTINGS);
+    legacy.appearance.uiFontFamily = "'LXGW WenKai', system-ui, sans-serif";
+    const set = vi.fn();
+    const store = {
+      load: vi.fn(async () => ({ value: legacy, source: 'main' as const })),
+      set,
+    } as unknown as JsonStore<Settings>;
+    const manager = new SettingsManager(store);
+
+    await manager.initialize();
+
+    expect(manager.get().appearance.uiFontFamily).toBe('');
+    expect(set).toHaveBeenCalled();
+  });
+
+  it('keeps a user-chosen UI font as an override', async () => {
+    const custom = structuredClone(DEFAULT_SETTINGS);
+    custom.appearance.uiFontFamily = "'Inter', sans-serif";
+    const store = {
+      load: vi.fn(async () => ({ value: custom, source: 'main' as const })),
+      set: vi.fn(),
+    } as unknown as JsonStore<Settings>;
+    const manager = new SettingsManager(store);
+
+    await manager.initialize();
+
+    expect(manager.get().appearance.uiFontFamily).toBe("'Inter', sans-serif");
+  });
+});
+
 describe('experimental feature settings', () => {
   it('keeps Iris Agent disabled by default and when loading older settings', () => {
     expect(DEFAULT_SETTINGS.experimental.irisAgent).toBe(false);

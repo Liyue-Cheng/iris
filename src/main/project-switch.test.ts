@@ -75,6 +75,7 @@ function harness(initial: ProjectScope | null, sessions: TerminalSessionInfo[] =
     scan: vi.fn(async () => scan(managerRoot!)),
     prepareOpen,
     activatePrepared,
+    requestResync: vi.fn(),
   } as unknown as ProjectManager;
   const closeProject = vi.fn(async () => undefined);
   const terminalSessionManager = {
@@ -161,6 +162,9 @@ describe('window project switching', () => {
     expect(h.ctx.projectScope).toEqual(result.scope);
     expect(committed).toHaveBeenCalledWith(result.scope);
     expect(result.projectSettings.settings.toolbar.actions[0]?.description).toBe('toolbar action');
+    // A watcher `ready` before the commit was dropped (no scope yet): the
+    // commit re-issues its resync.
+    expect(h.ctx.projectManager.requestResync).toHaveBeenCalledWith('project-committed');
   });
 
   it('drains A before activating B and increments the generation', async () => {

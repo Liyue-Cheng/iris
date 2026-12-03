@@ -15,8 +15,10 @@ import type {
   ProjectOpenResult,
   ProjectScope,
   RawTreeNode,
+  ScanReason,
   TerminalSessionInfo,
 } from '@shared/types';
+import { isIncompleteScan, mergeIncompleteScan } from '@shared/scan-merge';
 import { CHANNELS } from '@shared/protocol';
 import { editorStore } from './editor-store';
 import { sessionAnchorKey, sessionStore, workspaceAnchorKey } from './session-store';
@@ -26,7 +28,14 @@ import { terminalSessionKey } from '@renderer/lib/session-projection';
 import { healthStore } from './health-store';
 import { createProjectRequestTracker } from '@renderer/lib/project-request';
 import { findDocByPath, workspaceExists } from '@renderer/lib/doc-utils';
-import { DEFAULT_WORKSPACE_PATH, workspaceOf } from '@shared/layout';
+import {
+  DEFAULT_WORKSPACE_PATH,
+  docPath,
+  parentSectionPath,
+  parseDocPath,
+  sectionLeafName,
+  workspaceOf,
+} from '@shared/layout';
 import { documentNavigationStore } from './document-navigation-store';
 import {
   leftPanePrefs,
@@ -90,10 +99,65 @@ function setState(patch: Partial<ProjectState>): void {
   subscribers.forEach((cb) => cb());
 }
 
-// Coalescing guard: fs events during an in-flight rescan mark it dirty and
-// trigger exactly one follow-up scan (no unbounded pile-up).
-let scanInFlight = false;
-let scanDirty = false;
+/**
+ * Scan coordination, bound to one project scope (root + generation).
+ *
+ * Every trigger — fs events, watcher resyncs, focus, the periodic
+ * reconciler, retries, explicit rescans — goes through `requestScan`. A
+ * request while a scan of the same scope runs marks the lane dirty and
+ * joins it; the lane then scans again until nothing is pending. A scope
+ * change abandons the old lane, so a slow scan of project A can neither
+ * swallow nor consume a refresh owed to project B (issue 2026-12-02).
+ */
+interface ScanLane {
+  scope: ProjectScope;
+  inFlight: Promise<void> | null;
+  dirty: boolean;
+  force: boolean;
+  reason: ScanReason;
+  retryAttempt: number;
+  retryTimer: ReturnType<typeof setTimeout> | null;
+}
+
+/** Automatic retries after a failed or incomplete scan. */
+const SCAN_RETRY_DELAYS_MS = [500, 2_000, 5_000] as const;
+/**
+ * Requests join the scan in flight, so one scan that never answered would
+ * freeze the projection. Past this bound it counts as failed (and retried);
+ * its late answer is ignored.
+ */
+const SCAN_TIMEOUT_MS = 30_000;
+
+class ScanTimeoutError extends Error {
+  constructor() {
+    super(`Project scan did not answer within ${SCAN_TIMEOUT_MS / 1000} s`);
+    this.name = 'ScanTimeoutError';
+  }
+}
+
+function withScanTimeout<T>(request: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new ScanTimeoutError()), SCAN_TIMEOUT_MS);
+  });
+  // The losing request may still settle later; never leave it unhandled.
+  request.catch(() => undefined);
+  return Promise.race([request, timeout]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+let scanLane: ScanLane | null = null;
+
+/**
+ * A file-system event for a scope that is not (yet) committed in this
+ * renderer — it arrived while the project was opening/restoring. The open
+ * commit replays it as one rescan when the scopes match.
+ */
+let pendingOpenRefresh: ProjectScope | null = null;
+
+type ScanOutcome = 'complete' | 'incomplete' | 'failed' | 'stale';
+
 let navigationIntent = 0;
 const collectionSelectionByScope = new Map<string, string>();
 let todosReturnTarget: {
@@ -170,26 +234,144 @@ function fallbackWorkspacePath(
 const scanRequests = createProjectRequestTracker();
 const rawRequests = createProjectRequestTracker();
 
-async function refreshScanProjection(scope: ProjectScope): Promise<boolean> {
-  if (!sameProjectScope(scope, projectScopeState.get())) return false;
+class IncompleteScanError extends Error {
+  constructor(readonly issues: NonNullable<IrisScanResult['completeness']>['issues']) {
+    super(
+      `Some project folders could not be read: ${issues
+        .slice(0, 3)
+        .map((issue) => `${issue.path || '.'} (${issue.code})`)
+        .join(', ')}${issues.length > 3 ? ` (+${issues.length - 3})` : ''}`,
+    );
+    this.name = 'IncompleteScanError';
+  }
+}
+
+async function refreshScanProjection(
+  scope: ProjectScope,
+  options: { force?: boolean; reason?: ScanReason } = {},
+): Promise<ScanOutcome> {
+  if (!sameProjectScope(scope, projectScopeState.get())) return 'stale';
   const isCurrent = scanRequests.begin(scope);
+  const retry = async (): Promise<void> => {
+    await requestScan(scope, { force: true, reason: 'manual' });
+  };
   try {
-    const scan = await window.api.invoke<
-      { expectedScope: ProjectScope },
+    const next = await withScanTimeout(window.api.invoke<
+      { expectedScope: ProjectScope; force?: boolean; reason?: ScanReason },
       IrisScanResult
-    >(CHANNELS.PROJECT_SCAN, { expectedScope: scope });
-    if (!isCurrent()) return false;
+    >(CHANNELS.PROJECT_SCAN, {
+      expectedScope: scope,
+      ...(options.force ? { force: true } : {}),
+      ...(options.reason ? { reason: options.reason } : {}),
+    }));
+    if (!isCurrent()) return 'stale';
+    // An incomplete scan lists unreadable folders as empty: keep what the
+    // last projection showed there instead of "deleting" those documents.
+    const previous = state.scan && sameProjectScope(scope, state.scope) ? state.scan : null;
+    const scan = mergeIncompleteScan(previous, next);
     reconcileLensPrefs(scope.root, scan.workspaces);
     setState({ scan });
+    if (isIncompleteScan(next)) {
+      healthStore.degrade({
+        key: 'project-projection', domain: 'project-projection', scope, retry,
+        cause: new IncompleteScanError(next.completeness?.issues ?? []),
+      });
+      return 'incomplete';
+    }
     healthStore.resolve('project-projection', scope);
-    return true;
+    return 'complete';
   } catch (cause) {
-    if (isCurrent()) healthStore.degrade({
-      key: 'project-projection', domain: 'project-projection', cause, scope,
-      retry: async () => { await refreshScanProjection(scope); },
-    });
-    return false;
+    if (!isCurrent()) return 'stale';
+    healthStore.degrade({ key: 'project-projection', domain: 'project-projection', cause, scope, retry });
+    return 'failed';
   }
+}
+
+function clearRetry(lane: ScanLane): void {
+  if (lane.retryTimer) clearTimeout(lane.retryTimer);
+  lane.retryTimer = null;
+}
+
+function laneFor(scope: ProjectScope): ScanLane {
+  if (scanLane && sameProjectScope(scanLane.scope, scope)) return scanLane;
+  if (scanLane) clearRetry(scanLane);
+  scanLane = {
+    scope,
+    inFlight: null,
+    dirty: false,
+    force: false,
+    reason: 'command',
+    retryAttempt: 0,
+    retryTimer: null,
+  };
+  return scanLane;
+}
+
+function isLaneCurrent(lane: ScanLane): boolean {
+  return scanLane === lane && sameProjectScope(lane.scope, projectScopeState.get());
+}
+
+function scheduleRetry(lane: ScanLane): void {
+  if (lane.retryTimer) return;
+  const delay = SCAN_RETRY_DELAYS_MS[lane.retryAttempt];
+  if (delay === undefined) return; // exhausted: stays degraded until the next trigger or a manual retry
+  lane.retryAttempt += 1;
+  lane.retryTimer = setTimeout(() => {
+    lane.retryTimer = null;
+    if (!isLaneCurrent(lane)) return;
+    void requestScan(lane.scope, { reason: 'retry' });
+  }, delay);
+}
+
+/**
+ * Scan `scope` now, or join the running scan and make it go around once
+ * more. Resolves when no request made before the call is still pending.
+ */
+function requestScan(
+  scope: ProjectScope,
+  options: { force?: boolean; reason?: ScanReason } = {},
+): Promise<void> {
+  if (!sameProjectScope(scope, projectScopeState.get())) return Promise.resolve();
+  const lane = laneFor(scope);
+  if (options.force) lane.force = true;
+  lane.reason = options.reason ?? 'command';
+  if (lane.inFlight) {
+    lane.dirty = true;
+    return lane.inFlight;
+  }
+  const run = async (): Promise<void> => {
+    try {
+      do {
+        lane.dirty = false;
+        const force = lane.force;
+        const reason = lane.reason;
+        lane.force = false;
+        const outcome = await refreshScanProjection(scope, { force, reason });
+        if (!isLaneCurrent(lane)) return;
+        if (outcome === 'complete') {
+          lane.retryAttempt = 0;
+          clearRetry(lane);
+        } else if (outcome === 'incomplete' || outcome === 'failed') {
+          scheduleRetry(lane);
+        }
+        if (leftPanePrefs.getMode(scope.root) === 'files') await refreshRawProjection(scope);
+        if (!isLaneCurrent(lane)) return;
+      } while (lane.dirty);
+    } finally {
+      lane.inFlight = null;
+    }
+  };
+  // async-boundary: handled — `run` never rejects: every scan failure is
+  // caught by refreshScanProjection/refreshRawProjection and recorded as
+  // projection health; callers await the stored promise.
+  lane.inFlight = run();
+  return lane.inFlight;
+}
+
+function eventScope(event: FsIrisChangedEvent): ProjectScope | null {
+  return typeof event.projectGeneration === 'number'
+    ? { root: event.projectRoot, generation: event.projectGeneration }
+    : null;
 }
 
 async function refreshRawProjection(scope: ProjectScope): Promise<boolean> {
@@ -286,6 +468,81 @@ async function navigateToHub(
   return true;
 }
 
+/**
+ * The document read currently in flight, if any. Its `intent` is mutable: a
+ * repeated navigation to the same, still-loading target adopts the read
+ * instead of superseding it. Superseding it would discard the only read
+ * while the new navigation — seeing the target already selected — starts
+ * none, leaving the view loading forever.
+ */
+interface DocLoad {
+  kind: 'doc' | 'collection';
+  path: string;
+  scope: ProjectScope;
+  intent: number;
+  promise: Promise<boolean>;
+}
+
+let activeDocLoad: DocLoad | null = null;
+
+/** Hand the in-flight read of `path` to `intent`; null when there is none. */
+function adoptDocLoad(kind: DocLoad['kind'], path: string, intent: number): Promise<boolean> | null {
+  const load = activeDocLoad;
+  if (
+    !load ||
+    load.kind !== kind ||
+    load.path !== path ||
+    !state.docLoading ||
+    !sameProjectScope(load.scope, state.scope)
+  ) {
+    return null;
+  }
+  load.intent = intent;
+  return load.promise;
+}
+
+async function runDocLoad(load: DocLoad, targeted: () => boolean): Promise<boolean> {
+  activeDocLoad = load;
+  const stillWanted = (): boolean =>
+    isCurrentIntent(load.intent) && targeted() && sameProjectScope(load.scope, state.scope);
+  try {
+    const content = await window.api.invoke<
+      { path: string; expectedScope: ProjectScope },
+      DocContent
+    >(CHANNELS.DOC_READ, { path: load.path, expectedScope: load.scope });
+    if (!stillWanted()) return false;
+    editorStore.openSession(content);
+    setState({ docLoading: false });
+    return true;
+  } catch (err) {
+    if (stillWanted()) {
+      editorStore.closeSession();
+      setState({
+        docLoading: false,
+        docError: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return false;
+  } finally {
+    if (activeDocLoad === load) activeDocLoad = null;
+  }
+}
+
+function startDocLoad(
+  kind: DocLoad['kind'],
+  intent: number,
+  path: string,
+  targeted: () => boolean,
+): Promise<boolean> {
+  const scope = state.scope;
+  if (!scope) return Promise.resolve(false);
+  const load: DocLoad = { kind, path, scope, intent, promise: Promise.resolve(false) };
+  // async-boundary: handled — runDocLoad never rejects (read failures become
+  // docError); the promise is returned to the caller and to adopters.
+  load.promise = runDocLoad(load, targeted);
+  return load.promise;
+}
+
 async function commitDocNavigation(
   intent: number,
   path: string,
@@ -297,37 +554,7 @@ async function commitDocNavigation(
   if (!scope) return false;
   revealDocumentInLeftPane(path);
   setState({ docLoading: true, docError: null, view: { kind: 'doc', path } });
-  try {
-    const content = await window.api.invoke<
-      { path: string; expectedScope: ProjectScope },
-      DocContent
-    >(CHANNELS.DOC_READ, { path, expectedScope: scope });
-    if (
-      !isCurrentIntent(intent) ||
-      state.view.kind !== 'doc' ||
-      state.view.path !== path ||
-      !sameProjectScope(scope, state.scope)
-    ) {
-      return false;
-    }
-    editorStore.openSession(content);
-    setState({ docLoading: false });
-    return true;
-  } catch (err) {
-    if (
-      isCurrentIntent(intent) &&
-      state.view.kind === 'doc' &&
-      state.view.path === path &&
-      sameProjectScope(scope, state.scope)
-    ) {
-      editorStore.closeSession();
-      setState({
-        docLoading: false,
-        docError: err instanceof Error ? err.message : String(err),
-      });
-    }
-    return false;
-  }
+  return startDocLoad('doc', intent, path, () => state.view.kind === 'doc' && state.view.path === path);
 }
 
 async function navigateToDoc(
@@ -336,9 +563,18 @@ async function navigateToDoc(
   sessionId?: string,
 ): Promise<boolean> {
   if (state.view.kind === 'doc' && state.view.path === path && state.docError === null) {
-    const selected = isCurrentIntent(intent) && selectPreparedSession(sessionId, path);
-    if (selected) revealDocumentInLeftPane(path);
-    return selected;
+    if (!state.docLoading) {
+      const selected = isCurrentIntent(intent) && selectPreparedSession(sessionId, path);
+      if (selected) revealDocumentInLeftPane(path);
+      return selected;
+    }
+    const adopted = adoptDocLoad('doc', path, intent);
+    if (adopted) {
+      if (!selectPreparedSession(sessionId, path)) return false;
+      revealDocumentInLeftPane(path);
+      return adopted;
+    }
+    // Loading with no read to adopt: start a fresh one below.
   }
   if (!(await mayCommitNavigation(intent))) return false;
   return commitDocNavigation(intent, path, sessionId);
@@ -351,40 +587,13 @@ function revealDocumentInLeftPane(path: string): void {
   if (doc) leftPanePrefs.revealDocument(scope.root, doc.workspacePath, doc.type, doc.sectionPath);
 }
 
-async function loadCollectionDoc(intent: number, path: string): Promise<boolean> {
-  const scope = state.scope;
-  if (!scope) return false;
-  try {
-    const content = await window.api.invoke<
-      { path: string; expectedScope: ProjectScope },
-      DocContent
-    >(CHANNELS.DOC_READ, { path, expectedScope: scope });
-    if (
-      !isCurrentIntent(intent) ||
-      state.view.kind !== 'collection' ||
-      state.view.selectedPath !== path ||
-      !sameProjectScope(scope, state.scope)
-    ) {
-      return false;
-    }
-    editorStore.openSession(content);
-    setState({ docLoading: false });
-    return true;
-  } catch (err) {
-    if (
-      isCurrentIntent(intent) &&
-      state.view.kind === 'collection' &&
-      state.view.selectedPath === path &&
-      sameProjectScope(scope, state.scope)
-    ) {
-      editorStore.closeSession();
-      setState({
-        docLoading: false,
-        docError: err instanceof Error ? err.message : String(err),
-      });
-    }
-    return false;
-  }
+function loadCollectionDoc(intent: number, path: string): Promise<boolean> {
+  return startDocLoad(
+    'collection',
+    intent,
+    path,
+    () => state.view.kind === 'collection' && state.view.selectedPath === path,
+  );
 }
 
 async function navigateToCollectionDoc(intent: number, path: string): Promise<boolean> {
@@ -393,7 +602,10 @@ async function navigateToCollectionDoc(intent: number, path: string): Promise<bo
     state.view.selectedPath === path &&
     state.docError === null
   ) {
-    return isCurrentIntent(intent);
+    if (!state.docLoading) return isCurrentIntent(intent);
+    const adopted = adoptDocLoad('collection', path, intent);
+    if (adopted) return adopted;
+    // Loading with no read to adopt: start a fresh one below.
   }
   if (!(await mayCommitNavigation(intent))) return false;
   if (state.view.kind !== 'collection') return false;
@@ -428,6 +640,17 @@ export const projectStore = {
 
   /** Commit hook of project.open. */
   handleOpened(result: Omit<ProjectOpenResult, 'projectSettings'>): void {
+    this.commitOpened(result);
+    // Changes that landed while the project was opening were not part of
+    // `scan`; their events could not be applied yet. Replay them now.
+    const pending = pendingOpenRefresh;
+    pendingOpenRefresh = null;
+    if (pending && sameProjectScope(pending, result.scope)) {
+      void requestScan(result.scope, { reason: 'fs-event' });
+    }
+  },
+
+  commitOpened(result: Omit<ProjectOpenResult, 'projectSettings'>): void {
     const { scan, scope } = result;
     reconcileLensPrefs(scope.root, scan.workspaces);
     const idempotent = sameProjectScope(scope, state.scope);
@@ -462,6 +685,14 @@ export const projectStore = {
   handleOpenFailed(message: string): void {
     projectScopeState.setSwitching(false);
     setState({ phase: state.scan ? 'ready' : 'error', error: message });
+    // The switch rolled back: events the current project received meanwhile
+    // were parked as pending; apply them now.
+    const pending = pendingOpenRefresh;
+    pendingOpenRefresh = null;
+    const scope = state.scope;
+    if (state.phase === 'ready' && scope && pending && sameProjectScope(pending, scope)) {
+      void requestScan(scope, { reason: 'fs-event' });
+    }
   },
 
   /** Renderer reload: main already owns the project, so hydrate by query
@@ -482,17 +713,28 @@ export const projectStore = {
     }
   },
 
+  /**
+   * A file-system event whose scope is not the committed one (the ISR drops
+   * it). If it belongs to a project still opening, remember it: the open
+   * commit replays it when the scopes match.
+   */
+  noteUncommittedFsEvent(event: FsIrisChangedEvent): void {
+    const scope = eventScope(event);
+    if (scope) pendingOpenRefresh = scope;
+  },
+
   /** ISR entry: a batch of .iris/ changes landed — re-project. */
   async refreshFromFs(event: FsIrisChangedEvent): Promise<void> {
-    if (state.phase !== 'ready') return;
     const scope = state.scope;
-    if (
-      !scope ||
-      event.projectRoot !== scope.root ||
-      event.projectGeneration !== scope.generation
-    ) {
+    const target = eventScope(event);
+    if (state.phase !== 'ready') {
+      // Opening/restoring: the scan in flight may already have listed the
+      // changed folder. Remember the event instead of dropping it.
+      if (target) pendingOpenRefresh = target;
       return;
     }
+    if (!scope || !target || !sameProjectScope(scope, target)) return;
+    const reason: ScanReason = event.resync ? 'resync' : 'fs-event';
 
     // Capture the pre-rescan view and linked sessions. The main process may
     // deliver the session re-anchor event immediately before this filesystem
@@ -515,22 +757,7 @@ export const projectStore = {
         workspacePath: session.workspacePath,
         docPath: session.docPath,
       }));
-    if (scanInFlight) {
-      scanDirty = true;
-      return;
-    }
-    scanInFlight = true;
-    try {
-      do {
-        scanDirty = false;
-        await refreshScanProjection(scope);
-        if (!sameProjectScope(scope, projectScopeState.get())) return;
-        if (leftPanePrefs.getMode(scope.root) === 'files') await this.refreshRawTree();
-      } while (scanDirty);
-    } finally {
-      scanInFlight = false;
-    }
-
+    await requestScan(scope, { reason });
     if (!sameProjectScope(scope, projectScopeState.get())) return;
 
     // Editor-side reaction to changes of the open doc (echo dedup, live
@@ -846,6 +1073,69 @@ export const projectStore = {
   },
 
   /**
+   * Show a document in its target section before doc.move resolves, so a
+   * drop lands at once instead of after the move and a rescan. Scans that
+   * started before the patch are superseded so they cannot paint the old
+   * position back; the caller rescans afterwards either way (followMovedDocs
+   * on success, `rescan()` to roll back on failure).
+   */
+  previewDocMove(path: string, sectionPath: string): boolean {
+    const scope = state.scope;
+    const scan = state.scan;
+    const parsed = parseDocPath(path);
+    if (!scope || !scan || !parsed || parsed.sectionPath === sectionPath) return false;
+    const nextPath = docPath(parsed.workspacePath, parsed.type, sectionPath, parsed.fileName);
+    let found = false;
+    const workspaces = scan.workspaces.map((ws) => {
+      if (ws.path !== parsed.workspacePath) return ws;
+      const docs = ws.docs.map((doc) => {
+        if (doc.path !== path) return doc;
+        found = true;
+        return { ...doc, path: nextPath, sectionPath };
+      });
+      docs.sort((a, b) => a.path.localeCompare(b.path));
+      return { ...ws, docs };
+    });
+    if (!found) return false;
+    scanRequests.begin(scope);
+    setState({ scan: { ...scan, workspaces } });
+    return true;
+  },
+
+  /**
+   * Show a new subsection order at once, before section.reorder resolves.
+   * Mirrors what the scanner will report: listed names get their index,
+   * every other sibling becomes unlisted.
+   */
+  previewSectionOrder(target: {
+    workspacePath: string;
+    type: DocType;
+    parentPath: string;
+    names: readonly string[];
+  }): boolean {
+    const scope = state.scope;
+    const scan = state.scan;
+    if (!scope || !scan) return false;
+    const ranks = new Map(target.names.map((name, index) => [name, index]));
+    let changed = false;
+    const workspaces = scan.workspaces.map((ws) => {
+      if (ws.path !== target.workspacePath) return ws;
+      const sections = ws.sections.map((section) => {
+        if (section.type !== target.type || parentSectionPath(section.path) !== target.parentPath) return section;
+        const rank = ranks.get(sectionLeafName(section.path)) ?? null;
+        if (rank === section.rank) return section;
+        changed = true;
+        return { ...section, rank };
+      });
+      return changed ? { ...ws, sections } : ws;
+    });
+    if (!changed) return false;
+    scanRequests.begin(scope);
+    setState({ scan: { ...scan, workspaces } });
+    return true;
+  },
+
+  /**
    * Follow documents Iris itself moved (doc.move / section.rename): the
    * open document, the collection selection and remembered selections move
    * to the new paths instead of reading as deleted. Call right after the
@@ -879,13 +1169,11 @@ export const projectStore = {
   },
 
   /** Explicit re-projection (used by init/workspace commits). */
-  async rescan(): Promise<void> {
+  async rescan(options: { force?: boolean; reason?: ScanReason } = {}): Promise<void> {
     if (state.phase !== 'ready') return;
     const scope = state.scope;
     if (!scope) return;
-    if (await refreshScanProjection(scope)) {
-      if (leftPanePrefs.getMode(scope.root) === 'files') await this.refreshRawTree();
-    }
+    await requestScan(scope, { reason: options.reason ?? 'command', ...(options.force ? { force: true } : {}) });
   },
 
   /** Select a document without altering that document's remembered terminal. */

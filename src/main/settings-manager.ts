@@ -40,13 +40,19 @@ export { appDataDir, irisHomeDir, settingsFilePath } from './platform/paths';
 
 export const MAX_RECENT_ROOTS = 10;
 
+/** The UI font default before themes owned fonts (issue 2026-12-02-对主题效果的
+ *  进一步处理). A stored value equal to it was never chosen by the user, so it
+ *  is migrated to '' (follow the theme) on load. */
+const LEGACY_DEFAULT_UI_FONT = "'LXGW WenKai', system-ui, sans-serif";
+
 export const DEFAULT_SETTINGS: Settings = {
   version: 1,
   locale: 'system',
   appearance: {
     theme: DEFAULT_THEME,
     paneStyle: 'layered',
-    uiFontFamily: "'LXGW WenKai', system-ui, sans-serif",
+    // Empty = follow the theme's font (--theme-font-ui in global.css).
+    uiFontFamily: '',
     terminalFontFamily:
       "'Cascadia Mono', 'JetBrains Mono', 'Consolas', 'LXGW WenKai Mono', monospace",
     terminalFontSize: 13,
@@ -158,6 +164,8 @@ export class SettingsManager extends EventEmitter {
     const merged = normalizeAgentSettings(loaded);
     const retiredTheme = RETIRED_THEMES[merged.appearance.theme];
     if (retiredTheme) merged.appearance.theme = retiredTheme;
+    const legacyUiFont = merged.appearance.uiFontFamily.trim() === LEGACY_DEFAULT_UI_FONT;
+    if (legacyUiFont) merged.appearance.uiFontFamily = '';
     if (merged.version !== 1) {
       throw new SettingsError(
         'IncompatibleVersion',
@@ -167,7 +175,7 @@ export class SettingsManager extends EventEmitter {
     }
     validateSettings(merged);
     this.settings = merged;
-    if ((hadLegacyAgentFields || retiredTheme) && result.source === 'main') {
+    if ((hadLegacyAgentFields || retiredTheme || legacyUiFont) && result.source === 'main') {
       this.store.set(structuredClone(merged));
     }
     return result.source;
@@ -468,8 +476,9 @@ export function validateSettings(s: Settings): void {
   if (typeof s.behavior.htmlPreviewNetwork !== 'boolean') {
     throw new SettingsError('InvalidSettings', 'behavior.htmlPreviewNetwork must be a boolean');
   }
-  if (typeof s.appearance.uiFontFamily !== 'string' || !s.appearance.uiFontFamily.trim()) {
-    throw new SettingsError('InvalidSettings', 'appearance.uiFontFamily must be a non-empty string');
+  // '' is valid: it means "follow the theme's font".
+  if (typeof s.appearance.uiFontFamily !== 'string') {
+    throw new SettingsError('InvalidSettings', 'appearance.uiFontFamily must be a string');
   }
   if (
     typeof s.appearance.terminalFontFamily !== 'string' ||

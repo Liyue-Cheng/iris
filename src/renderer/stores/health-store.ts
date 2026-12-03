@@ -17,6 +17,12 @@ export interface HealthIssue {
   lastSeenAt: number;
   occurrences: number;
   scope: ProjectScope | null;
+  /**
+   * The user acknowledged this warning. It stays listed (dimmed) but no
+   * longer counts toward the title-bar indicator. A later failure with a
+   * different code or message resurfaces it; resolve() drops it entirely.
+   */
+  dismissed: boolean;
   retry?: () => Promise<void>;
 }
 
@@ -54,9 +60,12 @@ export const healthStore = {
     if (existingIndex >= 0) {
       const existing = issues[existingIndex]!;
       const { retry: _previousRetry, ...previous } = existing;
+      const sameFailure = existing.error.code === error.code
+        && existing.error.message === error.message;
       const updated: HealthIssue = {
         ...previous,
         state: 'degraded',
+        dismissed: existing.dismissed && sameFailure,
         error,
         lastSeenAt: now,
         occurrences: existing.occurrences + 1,
@@ -78,6 +87,7 @@ export const healthStore = {
         lastSeenAt: now,
         occurrences: 1,
         scope: input.scope,
+        dismissed: false,
         ...(input.retry !== undefined ? { retry: input.retry } : {}),
       }];
     }
@@ -90,6 +100,28 @@ export const healthStore = {
     if (next.length === issues.length) return;
     issues = next;
     emit();
+  },
+
+  /** Acknowledge one warning (or all, when no key is given). */
+  dismiss(key?: string): void {
+    let changed = false;
+    issues = issues.map((issue) => {
+      if (issue.dismissed || (key !== undefined && issue.key !== key)) return issue;
+      changed = true;
+      return { ...issue, dismissed: true };
+    });
+    if (changed) emit();
+  },
+
+  /** Undo dismiss() for one warning (or all, when no key is given). */
+  restore(key?: string): void {
+    let changed = false;
+    issues = issues.map((issue) => {
+      if (!issue.dismissed || (key !== undefined && issue.key !== key)) return issue;
+      changed = true;
+      return { ...issue, dismissed: false };
+    });
+    if (changed) emit();
   },
 
   resetForScope(scope: ProjectScope | null): void {

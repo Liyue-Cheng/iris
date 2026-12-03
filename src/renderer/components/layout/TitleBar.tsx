@@ -9,12 +9,13 @@ import { Moon, Sun, MoonStar, Palette, Minus, Square, Copy, X, Cog } from 'lucid
 import type { DeepPartial, Settings, ThemeId } from '@shared/types';
 import { CHANNELS, EVENTS } from '@shared/protocol';
 import { cn } from '@renderer/lib/utils';
-import { openSettingsView } from '@renderer/components/settings/SettingsView';
+import { openSettings } from '@renderer/components/settings/SettingsDialog';
+import { openHealthDialog } from '@renderer/components/ui/health-dialog';
 import { pipeline } from '@renderer/cpu';
 import { useSettings } from '@renderer/stores/settings-store';
 import { useProject } from '@renderer/stores/project-store';
 import { Button } from '@renderer/components/ui/button';
-import { HealthBanner } from '@renderer/components/ui/health-banner';
+import { HealthIndicator } from '@renderer/components/ui/health-indicator';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -150,11 +151,8 @@ export function TitleBar(): JSX.Element {
     >
       <span className="text-sm font-semibold tracking-wide text-primary">Iris</span>
       <ProjectCrumb />
-      <div className="ml-auto min-w-0">
-        <HealthBanner />
-      </div>
-
-      <div className="app-region-no-drag flex shrink-0 items-center gap-1.5">
+      <div className="app-region-no-drag ml-auto flex shrink-0 items-center gap-1.5">
+        <HealthIndicator onOpenAll={openHealthDialog} />
         <DropdownMenu>
           <Tooltip>
             <TooltipTrigger asChild>
@@ -191,7 +189,7 @@ export function TitleBar(): JSX.Element {
 
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon" onClick={() => openSettingsView()}>
+            <Button variant="ghost" size="icon" onClick={() => openSettings()}>
               <Cog />
             </Button>
           </TooltipTrigger>

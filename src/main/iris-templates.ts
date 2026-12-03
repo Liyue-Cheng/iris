@@ -8,6 +8,8 @@
  *     reported as drift and never imported into this built-in source.
  *   Block parsing and synchronization live in software-prompt.ts.
  */
+import type { SoftwarePromptRelease } from '@shared/types';
+
 export const SOFTWARE_BLOCK_TAG = 'iris-software';
 export const PROJECT_BLOCK_TAG = 'iris-project';
 
@@ -39,6 +41,9 @@ document's type or workspace, whatever they are named. Work in the workspace
 containing the focused document (the default workspace when none is focused).
 Put new documents in the typed folder itself unless the user or an existing
 section clearly calls for a section; do not create sections unasked.
+A typed folder or section may hold an \`order.txt\` listing the display order
+of its subsections. Iris maintains it: it is not a document, and you do not
+edit it unless the user asks.
 Treat documents under \`report/\` as historical unless the user asks to change them.
 
 - \`status/\` — Current state of the codebase — keep it in sync with reality.
@@ -161,6 +166,63 @@ changed or the user asks for a fresh read.
 Write standard Markdown (or well-formed HTML in HTML documents) and preserve the
 document's existing formatting where practical. Follow the entry file's \`<iris-project>\` block when it contains
 user guidance, unless it conflicts with this software protocol.`;
+
+// ──────────────────────────────────────────────────────────────────
+// Software prompt versioning (issue: 实现提示词的版本管理).
+// ──────────────────────────────────────────────────────────────────
+
+/**
+ * Integer protocol version of SOFTWARE_PROMPT_TEMPLATE, stamped into the
+ * managed block as `<iris-software version="N" sha="…">`. It is independent
+ * from the app version: bump it (by exactly 1) ONLY when the template body
+ * changes, and add a matching SOFTWARE_PROMPT_CHANGELOG entry at the top.
+ * software-prompt-version.test.ts fails when the body changes without a bump.
+ *
+ * Version ordering is what lets an older Iris recognize a block written by a
+ * newer one and refuse to overwrite (downgrade) it.
+ */
+export const SOFTWARE_PROMPT_VERSION = 1;
+
+/**
+ * Newest first. `sha` is the first 12 hex chars of sha256 over the normalized
+ * template body; `minApp` is the first Iris version that ships this protocol
+ * (shown by older builds as "requires Iris ≥ minApp" when they learn of it
+ * through `.iris/settings.json`).
+ */
+export const SOFTWARE_PROMPT_CHANGELOG: readonly SoftwarePromptRelease[] = [
+  {
+    version: 1,
+    minApp: '0.1.8',
+    sha: '4ce52d4c8aaf',
+    summary: {
+      en: 'First versioned protocol: blocks are stamped with version/sha; documents order.txt in typed folders and sections.',
+      zh: '首个带版本号的协议：块头写入 version/sha；补充类型文件夹与分区中 order.txt 的说明。',
+    },
+  },
+];
+
+/**
+ * Bodies shipped by Iris releases before blocks were stamped (sha → the last
+ * Iris version observed shipping it). An unstamped block whose body matches
+ * one of these is a pristine older protocol and is upgraded automatically;
+ * anything else unstamped is treated as hand-modified.
+ */
+export const LEGACY_SOFTWARE_PROMPT_HASHES: Readonly<Record<string, string>> = {
+  '165027499160': '0.1.7',
+  '8426e4cf336a': '0.1.3',
+  '93047fb5d89d': '0.1.0-beta.26',
+  ecf208d3dad3: '0.1.0-beta.24',
+  '56d0b7b1942d': '0.1.0-beta.23',
+  '9ab73d78d910': '0.1.0-beta.22',
+  '837f6ac43381': '0.1.0-beta.21',
+  '4589e89aeec1': '0.1.0-beta.10',
+  '59b7b5153946': '0.1.0-beta.9',
+  '39114a528a5d': '0.1.0-beta.5',
+  faa6c5db7eaa: '0.1.0-beta.1',
+  '015168036310': '0.0.2-alpha.9',
+  e24e98a5b8d2: '0.0.2-alpha.8',
+  '787bcd6a3a44': '0.0.2-alpha.7',
+};
 
 // ──────────────────────────────────────────────────────────────────
 // AGENTS.md guidance — now the `<iris-software>` managed block.

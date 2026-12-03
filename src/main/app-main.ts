@@ -43,6 +43,7 @@ import {
   type WindowContext,
 } from './window-context';
 import { getBuildType } from './build-type';
+import { BUILD_ID } from '@shared/build-info';
 import { logger } from './logger';
 import { CHANNELS, EVENTS } from '@shared/protocol';
 import { themeBaseColors } from '@shared/theme-colors';
@@ -75,7 +76,7 @@ const platformServices = createPlatformServices();
 
 logger.info(
   'boot',
-  `app-main loaded pid=${process.pid} build=${getBuildType()} userData=${app.getPath('userData')}`,
+  `app-main loaded pid=${process.pid} build=${getBuildType()} buildId=${BUILD_ID} userData=${app.getPath('userData')}`,
 );
 
 /** Find a project folder among a second launch's argv (e.g. `iris C:\proj`).
@@ -137,7 +138,7 @@ const settingsManager = new SettingsManager(new JsonStore(settingsFilePath()));
 
 /** Build a window's per-window managers, wire its broadcasts, register it. */
 function createWindowContext(win: BrowserWindow, initialRoot: string | null): WindowContext {
-  const projectManager = new ProjectManager();
+  const projectManager = new ProjectManager({ appVersion: app.getVersion() });
   const gitManager = new GitManager();
   const terminalSessionManager = new TerminalSessionManager(settingsManager, { windowId: win.id });
   const agentSessionManager = new IrisAgentSessionManager(app.getPath('userData'), projectManager, {

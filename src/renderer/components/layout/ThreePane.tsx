@@ -107,9 +107,12 @@ function backdropClass(paneStyle: PaneStyle): string {
 
 /** Resize handle between two columns. In the layered style two flat columns
  *  share the base sheet and need a visible hairline; next to a raised column
- *  (or between cards) the frame edge already separates them. */
-function seamClass(paneStyle: PaneStyle, bothFlat: boolean): string {
-  return paneStyle === 'layered' && bothFlat ? 'after:bg-border' : '';
+ *  there is no divider at all — the raised frame's left border IS the handle
+ *  (issue 2026-11-30-取消分层模式右边的分割线). Between cards the gutter
+ *  separates them and the default hover hairline stays. */
+function Seam({ paneStyle, bothFlat }: { paneStyle: PaneStyle; bothFlat: boolean }): JSX.Element {
+  const layered = paneStyle === 'layered';
+  return <ResizableHandle edge={layered && !bothFlat} className={layered && bothFlat ? 'after:bg-border' : ''} />;
 }
 
 /** The right area — its content depends on the view, but the left pane's
@@ -157,7 +160,7 @@ function RightArea({
               <MiddlePane />
             </PaneFrame>
           </ResizablePanel>
-          <ResizableHandle className={seamClass(paneStyle, false)} />
+          <Seam paneStyle={paneStyle} bothFlat={false} />
         </>
       )}
       <ResizablePanel id="doc-terminal" order={2} defaultSize={isDoc ? 36 : 100} minSize={24} className="p-0">
@@ -222,7 +225,7 @@ function DocumentCollectionShell({ paneStyle }: { paneStyle: PaneStyle }): JSX.E
           </PaneViewport>
         </PaneFrame>
       </ResizablePanel>
-      <ResizableHandle className={seamClass(paneStyle, false)} />
+      <Seam paneStyle={paneStyle} bothFlat={false} />
       <ResizablePanel id="collection-document" order={2} defaultSize={60} minSize={38} className="overflow-hidden">
         <PaneFrame paneStyle={paneStyle} role="raised" cardClassName="rounded-xl">
           <PaneViewport>
@@ -246,7 +249,8 @@ export function ThreePane(): JSX.Element {
   // keeps its tree position and its single saved width across view switches
   // (issue 2026-11-25-左右栏bug). In the layered style the seam next to the
   // left pane is a hairline when the first right-hand column is flat (the doc
-  // editor or the todo list) and plain when it is the raised hub terminal.
+  // editor or the todo list) and the terminal's own border when it is the
+  // raised hub terminal.
   const leftSeamFlat = view.kind === 'doc' || view.kind === 'todos';
   return (
     <ResizablePanelGroup direction="horizontal" autoSaveId="iris-shell" className={backdropClass(paneStyle)}>
@@ -255,7 +259,7 @@ export function ThreePane(): JSX.Element {
           <LeftPane />
         </PaneFrame>
       </ResizablePanel>
-      <ResizableHandle className={seamClass(paneStyle, leftSeamFlat)} />
+      <Seam paneStyle={paneStyle} bothFlat={leftSeamFlat} />
       <ResizablePanel id="shell-right" order={2} defaultSize={75} minSize={30} className="p-0">
         <RightArea view={view} paneStyle={paneStyle} />
       </ResizablePanel>

@@ -12,6 +12,8 @@ import { writeFileAtomic } from './atomic-write';
 import { LAYOUT_VERSION, PROJECT_SETTINGS_PATH } from '@shared/layout';
 
 export const PROJECT_SETTINGS_RELATIVE_PATH = PROJECT_SETTINGS_PATH;
+/** Schema version of `.iris/settings.json` this build reads and writes. */
+export const PROJECT_SETTINGS_VERSION = 1;
 export const MISSING_PROJECT_SETTINGS_REVISION = 'missing';
 export const MAX_PROJECT_TOOLBAR_ACTIONS = 32;
 export const MAX_PROJECT_ICON_LENGTH = 80;
@@ -160,11 +162,14 @@ function parseSettings(text: string): {
       raw: null,
     };
   }
-  if (parsed.version !== 1) {
+  if (parsed.version !== PROJECT_SETTINGS_VERSION) {
     return {
       settings: structuredClone(DEFAULT_PROJECT_SETTINGS),
       diagnostics: [],
-      error: `Unsupported project settings version: ${String(parsed.version)}`,
+      error:
+        typeof parsed.version === 'number' && parsed.version > PROJECT_SETTINGS_VERSION
+          ? `Project settings version ${parsed.version} was written by a newer Iris (this build supports ${PROJECT_SETTINGS_VERSION}); upgrade Iris`
+          : `Unsupported project settings version: ${String(parsed.version)}`,
       raw: parsed,
     };
   }
@@ -405,6 +410,9 @@ export async function ensureProjectLayoutVersion(root: string): Promise<ProjectS
   if (file.text !== null) {
     const parsed = parseSettings(file.text);
     if (parsed.raw?.layoutVersion === LAYOUT_VERSION) return current;
+    // Never downgrade a layout stamp written by a newer Iris.
+    const disk = parsed.raw?.layoutVersion;
+    if (typeof disk === 'number' && disk > LAYOUT_VERSION) return current;
   }
   return updateProjectSettings(root, current.revision, (raw) => ({
     ...raw,
@@ -455,4 +463,74 @@ async function updateProjectSettings(
     );
   }
   return readProjectSettings(root);
+}
+
+// ──────────────────────────────────────────────────────────────────
+// Version compatibility + software-prompt high-water mark
+// (issue: 实现提示词的版本管理).
+// ──────────────────────────────────────────────────────────────────
+
+function positiveInt(value: unknown): number | null {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : null;
+}
+
+export interface ProjectSettingsVersions {
+  settingsVersion: number | null;
+  layoutVersion: number | null;
+  softwarePrompt: { version: number | null; writtenBy: string | null };
+}
+
+/**
+ * Raw version markers in settings.json, read even when the file is otherwise
+ * unsupported (that is exactly when "written by a newer Iris" matters).
+ */
+export async function readProjectSettingsVersions(root: string): Promise<ProjectSettingsVersions> {
+  const empty: ProjectSettingsVersions = {
+    settingsVersion: null,
+    layoutVersion: null,
+    softwarePrompt: { version: null, writtenBy: null },
+  };
+  const file = await readFile(root);
+  if (file.text === null) return empty;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(file.text);
+  } catch {
+    return empty;
+  }
+  if (!isRecord(raw)) return empty;
+  const prompt = isRecord(raw.softwarePrompt) ? raw.softwarePrompt : {};
+  return {
+    settingsVersion: positiveInt(raw.version),
+    layoutVersion: positiveInt(raw.layoutVersion),
+    softwarePrompt: {
+      version: positiveInt(prompt.version),
+      writtenBy: typeof prompt.writtenBy === 'string' && prompt.writtenBy.trim() !== ''
+        ? prompt.writtenBy.trim()
+        : null,
+    },
+  };
+}
+
+/**
+ * Raise the project's software-prompt high-water mark. Monotonic: a lower or
+ * equal version is a no-op, so an older Iris can never lower it. Returns null
+ * when nothing was written.
+ */
+export async function recordSoftwarePromptVersion(
+  root: string,
+  version: number,
+  writtenBy: string,
+  options: { force?: boolean } = {},
+): Promise<ProjectSettingsFileSnapshot | null> {
+  const current = await readProjectSettings(root);
+  if (!current.exists || current.error) return null;
+  const versions = await readProjectSettingsVersions(root);
+  const disk = versions.softwarePrompt.version ?? 0;
+  // Monotonic, except a confirmed downgrade resets it to this build's version.
+  if (options.force ? disk === version : disk >= version) return null;
+  return updateProjectSettings(root, current.revision, (raw) => ({
+    ...raw,
+    softwarePrompt: { version, writtenBy },
+  }));
 }

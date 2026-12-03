@@ -11,7 +11,17 @@
  * terminal full-width (root drops the README), so every workspace header
  * doubles as a terminal hub.
  */
-import { createContext, useContext, useState, type DragEvent, type ReactNode } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type DragEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   ChevronDown,
@@ -33,6 +43,8 @@ import {
   Plus,
   ScrollText,
   SquareTerminal,
+  Trash2,
+  RefreshCw,
 } from 'lucide-react';
 import { openCreateDialog } from '@renderer/components/doc/CreateDocDialog';
 import { DocContextMenu } from '@renderer/components/doc/DocContextMenu';
@@ -49,16 +61,30 @@ import { Input } from '@renderer/components/ui/input';
 import {
   DEFAULT_WORKSPACE_PATH,
   isValidSectionSegment,
+  parentSectionPath,
+  sectionAncestors,
   sectionDirPath,
   sectionLeafName,
 } from '@shared/layout';
 import { buildSectionTree, sectionMatchesFilter, type SectionNode } from '@renderer/lib/section-tree';
+import { reorderedSiblings, type SectionDropSide } from '@shared/section-order';
 import {
   beginLensDocDrag,
-  createSection,
+  beginLensSectionDrag,
   droppableLensDrag,
-  endLensDocDrag,
+  droppableSectionDrag,
+  endLensDrag,
+  hoverLensDropTarget,
+  lensDropHoverKey,
+  lensDropKey,
+  releaseLensDragElement,
+  subscribeLensDropHover,
+} from '@renderer/lib/lens-drag';
+import {
+  createSection,
+  reorderSections,
   moveDocToSection,
+  deleteSection,
   renameSection,
 } from '@renderer/lib/section-actions';
 import { writeClipboardText } from '@renderer/lib/clipboard';
@@ -66,7 +92,7 @@ import { openProjectItem, revealProjectItem } from '@renderer/lib/shell-actions'
 import {
   workspaceAnchorKey,
 } from '@renderer/stores/session-store';
-import type { DocType, IrisDoc, IrisWorkspace } from '@shared/types';
+import type { DocType, IrisDoc, IrisSection, IrisWorkspace } from '@shared/types';
 import { cn } from '@renderer/lib/utils';
 import { docDisplayTitle, isActiveIssue, shouldShowLensStatusBadge } from '@renderer/lib/doc-utils';
 import { useLensPrefs, type LensSort } from '@renderer/stores/lens-prefs';
@@ -105,6 +131,7 @@ import { sessionViewStore, useSelectedSessionView } from '@renderer/stores/sessi
 import {
   aggregateProjectionState,
   sessionProjectionAnchorKey,
+  useSessionProjectionState,
   useSessionProjections,
 } from '@renderer/lib/session-projection';
 import {
@@ -156,6 +183,7 @@ function matchesFilter(doc: IrisDoc, filter: string): boolean {
 interface LensActions {
   createWorkspace: () => void;
   renameSection: (target: SectionTarget) => void;
+  deleteSection: (target: SectionTarget) => void;
   /** `sectionPath` is the parent ('' = directly in the type folder). */
   createSection: (target: SectionTarget) => void;
 }
@@ -169,16 +197,29 @@ interface SectionTarget {
 const LensActionsContext = createContext<LensActions>({
   createWorkspace: () => {},
   renameSection: () => {},
+  deleteSection: () => {},
   createSection: () => {},
 });
 
+/** A disappearing row must release its source/target even without dragend. */
+function useLensDragElement<T extends HTMLElement>(): RefObject<T> {
+  const ref = useRef<T>(null);
+  useEffect(() => {
+    const element = ref.current;
+    return () => releaseLensDragElement(element);
+  }, []);
+  return ref;
+}
+
 function DocRow({ doc }: { doc: IrisDoc }): JSX.Element {
   const { view } = useProject();
+  const dragRef = useLensDragElement<HTMLButtonElement>();
   const selected = view.kind === 'doc' && view.path === doc.path;
 
   return (
     <DocContextMenu docPath={doc.path} docName={doc.name}>
       <button
+        ref={dragRef}
         type="button"
         onClick={() => void projectStore.selectDoc(doc.path)}
         draggable
@@ -191,9 +232,9 @@ function DocRow({ doc }: { doc: IrisDoc }): JSX.Element {
             workspacePath: doc.workspacePath,
             type: doc.type,
             sectionPath: doc.sectionPath,
-          });
+          }, e.currentTarget);
         }}
-        onDragEnd={endLensDocDrag}
+        onDragEnd={endLensDrag}
         className={cn(
           'group flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm leading-tight',
           selected ? 'bg-accent text-accent-foreground' : 'hover:bg-muted',
@@ -221,32 +262,104 @@ function DocRow({ doc }: { doc: IrisDoc }): JSX.Element {
 function useSectionDrop(workspacePath: string, type: DocType, sectionPath: string): {
   dropActive: boolean;
   dropProps: {
+    ref: RefObject<HTMLDivElement>;
     onDragOver: (e: DragEvent) => void;
-    onDragLeave: () => void;
     onDrop: (e: DragEvent) => void;
   };
 } {
-  const [dropActive, setDropActive] = useState(false);
+  const ref = useLensDragElement<HTMLDivElement>();
+  const key = lensDropKey(workspacePath, type, sectionPath);
+  const dropActive = useSyncExternalStore(subscribeLensDropHover, () => lensDropHoverKey() === key);
   return {
     dropActive,
     dropProps: {
+      ref,
       onDragOver: (e) => {
         if (!droppableLensDrag(workspacePath, type, sectionPath)) return;
         e.preventDefault();
         e.stopPropagation();
         e.dataTransfer.dropEffect = 'move';
-        if (!dropActive) setDropActive(true);
+        hoverLensDropTarget(key, e.currentTarget as HTMLElement);
       },
-      onDragLeave: () => setDropActive(false),
       onDrop: (e) => {
-        setDropActive(false);
         const drag = droppableLensDrag(workspacePath, type, sectionPath);
         if (!drag) return;
+        endLensDrag();
         e.preventDefault();
         e.stopPropagation();
-        endLensDocDrag();
         void moveDocToSection(drag.path, sectionPath);
       },
+    },
+  };
+}
+
+/**
+ * Reordering by drag: a section row accepts a dragged sibling section (same
+ * workspace, type and parent). The header's midpoint chooses before/after;
+ * its expanded contents choose after. The line marks the whole subtree's edge.
+ */
+function useSectionReorder(
+  workspacePath: string,
+  type: DocType,
+  node: SectionNode,
+  siblings: readonly string[],
+  headerRef: RefObject<HTMLDivElement>,
+): {
+  ref: RefObject<HTMLDivElement>;
+  side: SectionDropSide | null;
+  onDragOver: (e: DragEvent) => boolean;
+  onDrop: (e: DragEvent) => boolean;
+} {
+  const ref = useLensDragElement<HTMLDivElement>();
+  const { filter } = useLensPrefs();
+  const parentPath = parentSectionPath(node.path);
+  const beforeKey = lensDropKey(workspacePath, type, node.path, 'before');
+  const afterKey = lensDropKey(workspacePath, type, node.path, 'after');
+  const hovered = useSyncExternalStore(subscribeLensDropHover, () => {
+    const current = lensDropHoverKey();
+    const side = current === beforeKey ? 'before' : current === afterKey ? 'after' : null;
+    const drag = droppableSectionDrag(workspacePath, type, parentPath, node.name);
+    if (!side || !drag || filter !== '') return null;
+    // A scan can change the order while the pointer stands still. Do not keep
+    // advertising a slot that has become a no-op (or whose source disappeared).
+    return reorderedSiblings(siblings, drag.name, node.name, side).some((name, i) => name !== siblings[i])
+      ? side : null;
+  });
+  const sideOf = (e: DragEvent): SectionDropSide => {
+    const rect = headerRef.current!.getBoundingClientRect();
+    return e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+  };
+  const targetOf = (e: DragEvent): { side: SectionDropSide; names: string[]; changed: boolean } | null => {
+    if (filter !== '' || !headerRef.current) return null;
+    const drag = droppableSectionDrag(workspacePath, type, parentPath, node.name);
+    if (!drag) return null;
+    const side = sideOf(e);
+    const names = reorderedSiblings(siblings, drag.name, node.name, side);
+    return { side, names, changed: names.some((name, i) => name !== siblings[i]) };
+  };
+  return {
+    ref,
+    side: hovered,
+    onDragOver: (e) => {
+      const target = targetOf(e);
+      if (!target) return false;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = target.changed ? 'move' : 'none';
+      hoverLensDropTarget(
+        target.changed ? (target.side === 'before' ? beforeKey : afterKey) : null,
+        e.currentTarget as HTMLElement,
+      );
+      return true;
+    },
+    onDrop: (e) => {
+      const target = targetOf(e);
+      if (!target) return false;
+      endLensDrag();
+      e.preventDefault();
+      e.stopPropagation();
+      if (target.changed) void reorderSections({ workspacePath, type, parentPath, names: target.names });
+      return true;
     },
   };
 }
@@ -273,6 +386,7 @@ function SectionBody({
         <SectionRow
           key={child.path}
           node={child}
+          siblings={node.children.map((sibling) => sibling.name)}
           workspacePath={workspacePath}
           type={type}
           depth={depth}
@@ -285,16 +399,18 @@ function SectionBody({
 /**
  * One section: `[chevron | name | count | +]`. Indentation happens only
  * inside a type section (sections are the only nested level of the lens).
- * A hairline above each top-level section separates it from the block
- * before it.
+ * No divider lines: the folder icon and indentation carry the grouping.
  */
 function SectionRow({
   node,
+  siblings,
   workspacePath,
   type,
   depth,
 }: {
   node: SectionNode;
+  /** Names of this section and its siblings, in display order. */
+  siblings: readonly string[];
   workspacePath: string;
   type: DocType;
   depth: number;
@@ -307,18 +423,55 @@ function SectionRow({
   const open = prefs.sections[leftPaneSectionKey(workspacePath, type, node.path)] ?? true;
   const sectionOpen = filter !== '' ? true : open;
   const { dropActive, dropProps } = useSectionDrop(workspacePath, type, node.path);
+  const reorder = useSectionReorder(workspacePath, type, node, siblings, dropProps.ref);
   const dirPath = sectionDirPath(workspacePath, type, node.path);
 
   return (
-    <div className={cn(depth === 0 && 'mt-1 border-t border-border/60 pt-1')} style={{ paddingLeft: depth === 0 ? 0 : 10 }}>
+    <div
+      ref={reorder.ref}
+      data-section-block={node.path}
+      className="relative"
+      style={{ paddingLeft: depth === 0 ? 0 : 10 }}
+      onDragOver={reorder.onDragOver}
+      onDrop={reorder.onDrop}
+    >
+      {reorder.side && (
+        <span
+          aria-hidden
+          data-section-drop-side={reorder.side}
+          style={{ left: depth === 0 ? 0 : 10 }}
+          className={cn(
+            'pointer-events-none absolute right-0 z-10 h-0.5 rounded-full bg-primary',
+            reorder.side === 'before' ? '-top-px' : '-bottom-px',
+          )}
+        />
+      )}
       <ContextMenu>
         <ContextMenuTrigger asChild>
           <div
             {...dropProps}
+            // Sections reorder among their siblings; the order is the
+            // filtered view's while filtering, so dragging is off then.
+            draggable={filter === ''}
+            onDragStart={(e) => {
+              if (filter !== '' || e.target !== e.currentTarget) {
+                e.preventDefault();
+                return;
+              }
+              e.dataTransfer.effectAllowed = 'move';
+              e.dataTransfer.setData('application/x-iris-section', dirPath);
+              beginLensSectionDrag({
+                workspacePath,
+                type,
+                parentPath: parentSectionPath(node.path),
+                name: node.name,
+              }, e.currentTarget);
+            }}
+            onDragEnd={endLensDrag}
             data-section-path={node.path}
             className={cn(
-              'group/sectionrow flex items-center gap-1 rounded-sm pr-1 hover:bg-muted data-[state=open]:bg-muted',
-              dropActive && 'bg-accent ring-1 ring-ring',
+              'group/sectionrow relative flex items-center gap-1 rounded-sm pr-1 data-[state=open]:bg-muted',
+              dropActive && 'bg-accent',
             )}
           >
             <button
@@ -367,6 +520,12 @@ function SectionRow({
           </ContextMenuItem>
           <ContextMenuItem onClick={() => actions.renameSection({ workspacePath, type, sectionPath: node.path })}>
             <Pencil /> {t('layout.renameSection')}
+          </ContextMenuItem>
+          <ContextMenuItem
+            className="text-destructive focus:text-destructive"
+            onClick={() => actions.deleteSection({ workspacePath, type, sectionPath: node.path })}
+          >
+            <Trash2 /> {t('layout.deleteSection')}
           </ContextMenuItem>
           <ContextMenuSeparator />
           <ContextMenuItem onClick={() => void writeClipboardText(dirPath)}>
@@ -444,8 +603,8 @@ function TypeSection({
 }: {
   type: DocType;
   docs: IrisDoc[];
-  /** Section folder paths of this type (empty ones included). */
-  sections: string[];
+  /** Section folders of this type (empty ones included), with their order rank. */
+  sections: IrisSection[];
   workspacePath: string;
 }): JSX.Element | null {
   const { t } = useTranslation();
@@ -476,10 +635,13 @@ function TypeSection({
   );
   // Empty section folders always show; while filtering only those whose
   // name matches. Drop the whole type when nothing matches, force the rest open.
-  const visibleSections = filter === '' ? sections : sections.filter((path) => sectionMatchesFilter(path, filter));
+  const sectionPaths = sections.map((section) => section.path);
+  const visibleSections =
+    filter === '' ? sectionPaths : sectionPaths.filter((path) => sectionMatchesFilter(path, filter));
   if (filter !== '' && visibleDocs.length === 0 && visibleSections.length === 0) return null;
   const sectionOpen = filter !== '' ? true : open;
-  const tree = buildSectionTree(visibleDocs, visibleSections);
+  const ranks = new Map(sections.map((section) => [section.path, section.rank]));
+  const tree = buildSectionTree(visibleDocs, visibleSections, ranks);
 
   return (
     <div className="group/section">
@@ -488,7 +650,7 @@ function TypeSection({
         {...dropProps}
         className={cn(
           'flex items-center gap-1 rounded-sm pr-1 data-[state=open]:bg-muted',
-          dropActive && 'bg-accent ring-1 ring-ring',
+          dropActive && 'bg-accent',
         )}
       >
         <button
@@ -687,6 +849,118 @@ function RenameSectionDialog({
   );
 }
 
+/**
+ * Delete one section: either only the folder (its documents and subsections
+ * move up into the parent) or the folder with everything in it (system
+ * trash). Sessions anchored to trashed documents move to the workspace.
+ */
+function DeleteSectionDialog({
+  target,
+  onClose,
+}: {
+  target: SectionTarget | null;
+  onClose: () => void;
+}): JSX.Element | null {
+  const { t } = useTranslation();
+  const { scan } = useProject();
+  const { terminalSessions: sessions } = useSessionProjectionState();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [lastTarget, setLastTarget] = useState<SectionTarget | null>(null);
+  if (target !== lastTarget) {
+    setLastTarget(target);
+    setError(null);
+    setBusy(false);
+  }
+  if (!target) return null;
+
+  const { workspacePath, type, sectionPath } = target;
+  const ws = scan?.workspaces.find((candidate) => candidate.path === workspacePath);
+  const inside = (path: string): boolean => path === sectionPath || path.startsWith(`${sectionPath}/`);
+  const docs = (ws?.docs ?? []).filter((d) => d.type === type && inside(d.sectionPath));
+  const subsections = new Set<string>();
+  for (const section of ws?.sections ?? []) {
+    if (section.type === type && section.path !== sectionPath && inside(section.path)) subsections.add(section.path);
+  }
+  for (const d of docs) {
+    for (const path of sectionAncestors(d.sectionPath)) {
+      if (path !== sectionPath && inside(path)) subsections.add(path);
+    }
+  }
+  const docPaths = new Set(docs.map((d) => d.path));
+  const anchored = sessions.filter((s) => s.docPath !== null && docPaths.has(s.docPath));
+  const parent = parentSectionPath(sectionPath);
+  const parentLabel = parent === '' ? type : parent;
+
+  const run = async (mode: 'keep-docs' | 'all'): Promise<void> => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const done = await deleteSection(target, mode, anchored.map((s) => s.id));
+      if (done) onClose();
+      else setBusy(false);
+    } catch (err) {
+      setBusy(false);
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle className="flex min-w-0 items-center gap-2">
+            <Trash2 className="h-4 w-4 shrink-0 text-destructive" />
+            {t('layout.deleteSection')}
+            <span className="truncate text-xs font-normal text-muted-foreground">
+              {sectionDirPath(workspacePath, type, sectionPath)}/
+            </span>
+          </DialogTitle>
+        </DialogHeader>
+        <p className="text-sm text-muted-foreground">
+          {docs.length === 0 && subsections.size === 0
+            ? t('layout.deleteSectionEmpty')
+            : t('layout.deleteSectionContents', { docs: docs.length, sections: subsections.size })}
+        </p>
+        {error && <p className="text-xs text-destructive">{error}</p>}
+        <div className="flex flex-col gap-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void run('keep-docs')}
+            className="rounded-md border border-input px-3 py-2 text-left hover:bg-muted disabled:pointer-events-none disabled:opacity-50"
+          >
+            <div className="text-sm font-medium">{t('layout.deleteSectionKeepDocs')}</div>
+            <div className="text-xs text-muted-foreground">
+              {t('layout.deleteSectionKeepDocsHint', { parent: parentLabel })}
+            </div>
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void run('all')}
+            className="rounded-md border border-destructive/40 px-3 py-2 text-left hover:bg-destructive/10 disabled:pointer-events-none disabled:opacity-50"
+          >
+            <div className="text-sm font-medium text-destructive">{t('layout.deleteSectionAll')}</div>
+            <div className="text-xs text-muted-foreground">{t('layout.deleteSectionAllHint')}</div>
+            {anchored.length > 0 && (
+              <div className="mt-1 text-xs text-muted-foreground">
+                {t('layout.deleteSectionSessions', { sessions: anchored.map((s) => s.displayName).join(', ') })}
+              </div>
+            )}
+          </button>
+        </div>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose} disabled={busy}>
+            {t('common.cancel')}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 /** Stage a workspace hub's terminal full-width (default → selectRoot). */
 function selectHub(workspacePath: string): void {
   if (workspacePath === DEFAULT_WORKSPACE_PATH) void projectStore.selectRoot();
@@ -829,6 +1103,13 @@ function WorkspaceContextMenu({
         <ContextMenuItem onClick={onToggleSections}>
           {sectionsOpen ? <ChevronsDownUp /> : <ChevronsUpDown />}
           {sectionsOpen ? t('layout.collapseDocuments') : t('layout.expandDocuments')}
+        </ContextMenuItem>
+        <ContextMenuItem
+          onClick={() =>
+            void projectStore.rescan({ force: true, reason: 'manual' }).catch(() => undefined)
+          }
+        >
+          <RefreshCw /> {t('health.projectRescan')}
         </ContextMenuItem>
         <ContextMenuSeparator />
         <ContextMenuItem onClick={() => void writeClipboardText(workspacePath)}>
@@ -1029,7 +1310,7 @@ function WorkspaceSection({ ws }: { ws: IrisWorkspace }): JSX.Element {
               key={type}
               type={type}
               docs={byType(type)}
-              sections={ws.sections.filter((section) => section.type === type).map((section) => section.path)}
+              sections={ws.sections.filter((section) => section.type === type)}
               workspacePath={ws.path}
             />
           ))}
@@ -1041,12 +1322,21 @@ function WorkspaceSection({ ws }: { ws: IrisWorkspace }): JSX.Element {
 }
 
 export function LensTree({ workspaces }: { workspaces: readonly IrisWorkspace[] }): JSX.Element {
+  const { scope } = useProject();
+  const { filter } = useLensPrefs();
+  // A drag belongs to one project/view. Filtering changes the sibling set.
+  useEffect(() => {
+    endLensDrag();
+    return endLensDrag;
+  }, [scope?.root, scope?.generation, filter]);
   const [creatingWorkspace, setCreatingWorkspace] = useState(false);
   const [renaming, setRenaming] = useState<SectionTarget | null>(null);
+  const [deleting, setDeleting] = useState<SectionTarget | null>(null);
   const [creatingSection, setCreatingSection] = useState<SectionTarget | null>(null);
   const [actions] = useState<LensActions>(() => ({
     createWorkspace: () => setCreatingWorkspace(true),
     renameSection: (target) => setRenaming(target),
+    deleteSection: (target) => setDeleting(target),
     createSection: (target) => setCreatingSection(target),
   }));
   return (
@@ -1057,6 +1347,7 @@ export function LensTree({ workspaces }: { workspaces: readonly IrisWorkspace[] 
         ))}
         <CreateWorkspaceDialog open={creatingWorkspace} onClose={() => setCreatingWorkspace(false)} />
         <RenameSectionDialog target={renaming} onClose={() => setRenaming(null)} />
+        <DeleteSectionDialog target={deleting} onClose={() => setDeleting(null)} />
         <CreateSectionDialog target={creatingSection} onClose={() => setCreatingSection(null)} />
       </div>
     </LensActionsContext.Provider>

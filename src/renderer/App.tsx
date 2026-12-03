@@ -10,7 +10,8 @@ import {
 } from '@renderer/components/ui/confirm-dialog';
 import { NotificationHost } from '@renderer/components/ui/notification-host';
 import { AppErrorBoundary } from '@renderer/components/ui/error-boundary';
-import { SettingsView, useSettingsViewOpen } from '@renderer/components/settings/SettingsView';
+import { SettingsDialog } from '@renderer/components/settings/SettingsDialog';
+import { HealthDialog } from '@renderer/components/ui/health-dialog';
 import { WelcomeView } from '@renderer/components/project/WelcomeView';
 import { useProject } from '@renderer/stores/project-store';
 import { Loader2 } from 'lucide-react';
@@ -18,9 +19,6 @@ import { useTranslation } from 'react-i18next';
 
 export function App(): JSX.Element {
   const { t } = useTranslation();
-  // Settings is a view, not a modal (Marina CP-4 decision): it replaces the
-  // three-pane body; TitleBar stays for the drag region and window controls.
-  const settingsOpen = useSettingsViewOpen();
   const { phase, scan } = useProject();
 
   return (
@@ -29,9 +27,7 @@ export function App(): JSX.Element {
       <div className="flex h-full flex-col">
         <TitleBar />
         <div className="min-h-0 flex-1">
-          {settingsOpen ? (
-            <SettingsView />
-          ) : phase === 'opening' ? (
+          {phase === 'opening' ? (
             <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
               <Loader2 className="mr-2 h-4 w-4 animate-spin" />
               {t('app.switchingProject')}
@@ -43,6 +39,10 @@ export function App(): JSX.Element {
           )}
         </div>
       </div>
+      {/* Settings is a modal over the workspace (2026-12-02): the panes stay
+          mounted so terminals/editor survive and appearance changes show live. */}
+      <SettingsDialog />
+      <HealthDialog />
       <CreateDocDialog />
       <DeleteDocDialog />
       <ConfirmDialog />

@@ -73,7 +73,7 @@ describe('doc.move', () => {
     expect(await read(doc)).toBe(original);
     expect(await exists('.iris/default/issue/auth')).toBe(true);
     const scan = await manager.scan();
-    expect(scan.workspaces[0]!.sections).toEqual([{ type: 'issue', path: 'auth' }]);
+    expect(scan.workspaces[0]!.sections).toEqual([{ type: 'issue', path: 'auth', rank: null }]);
   });
 
   it('is a no-op for the current section and refuses to overwrite', async () => {
@@ -104,8 +104,8 @@ describe('section.create', () => {
     expect(await exists('.iris/default/report/2026/q4')).toBe(true);
     const scan = await manager.scan();
     expect(scan.workspaces[0]!.sections).toEqual([
-      { type: 'report', path: '2026' },
-      { type: 'report', path: '2026/q4' },
+      { type: 'report', path: '2026', rank: null },
+      { type: 'report', path: '2026/q4', rank: null },
     ]);
   });
 
@@ -174,6 +174,80 @@ describe('section.rename', () => {
   });
 });
 
+describe('section.delete', () => {
+  const ws = '.iris/default';
+  const base = '.iris/default/issue';
+
+  it('keep-docs lifts documents, assets and subsections into the parent and rebases links', async () => {
+    await fs.mkdir(join(dir, base, 'auth/login'), { recursive: true });
+    await fs.mkdir(join(dir, base, 'auth/a.assets'), { recursive: true });
+    await fs.writeFile(join(dir, base, 'auth/a.assets/i.png'), 'png');
+    await fs.writeFile(join(dir, base, 'auth/a.md'), '[t](../test.md) ![i](./a.assets/i.png) [b](./login/b.md)\n');
+    await fs.writeFile(join(dir, base, 'auth/login/b.md'), '[a](../a.md) [s](../../../status/s.md)\n');
+
+    const result = await manager.deleteSection({ workspacePath: ws, type: 'issue', sectionPath: 'auth', mode: 'keep-docs' });
+    expect(result.deleted).toEqual([]);
+    expect([...result.moves].sort((x, y) => x.from.localeCompare(y.from))).toEqual([
+      { from: `${base}/auth/a.md`, to: `${base}/a.md` },
+      { from: `${base}/auth/login/b.md`, to: `${base}/login/b.md` },
+    ]);
+    expect(await exists(`${base}/auth`)).toBe(false);
+    expect(await exists(`${base}/a.assets/i.png`)).toBe(true);
+    expect(await read(`${base}/a.md`)).toBe('[t](test.md) ![i](./a.assets/i.png) [b](./login/b.md)\n');
+    expect(await read(`${base}/login/b.md`)).toBe('[a](../a.md) [s](../../status/s.md)\n');
+  });
+
+  it('keep-docs on a nested section lifts into its parent section', async () => {
+    await fs.mkdir(join(dir, base, 'auth/login'), { recursive: true });
+    await fs.writeFile(join(dir, base, 'auth/login/b.md'), 'b');
+    const result = await manager.deleteSection({ workspacePath: ws, type: 'issue', sectionPath: 'auth/login', mode: 'keep-docs' });
+    expect(result.moves).toEqual([{ from: `${base}/auth/login/b.md`, to: `${base}/auth/b.md` }]);
+    expect(await exists(`${base}/auth/login`)).toBe(false);
+    expect(await exists(`${base}/auth`)).toBe(true);
+  });
+
+  it('keep-docs refuses name clashes in the parent and changes nothing', async () => {
+    await fs.mkdir(join(dir, base, 'auth'), { recursive: true });
+    await fs.writeFile(join(dir, base, 'auth/TEST.md'), 'clash');
+    await expect(
+      manager.deleteSection({ workspacePath: ws, type: 'issue', sectionPath: 'auth', mode: 'keep-docs' }),
+    ).rejects.toMatchObject({ code: 'WriteConflict' });
+    expect(await read(`${base}/auth/TEST.md`)).toBe('clash');
+    expect(await read(doc)).toBe('old\n');
+  });
+
+  it('all trashes the folder and reports the deleted documents', async () => {
+    await fs.mkdir(join(dir, base, 'auth/login'), { recursive: true });
+    await fs.writeFile(join(dir, base, 'auth/a.md'), 'a');
+    await fs.writeFile(join(dir, base, 'auth/login/b.md'), 'b');
+    const trashed: string[] = [];
+    const result = await manager.deleteSection(
+      { workspacePath: ws, type: 'issue', sectionPath: 'auth', mode: 'all' },
+      async (path) => {
+        trashed.push(path);
+        await fs.rm(path, { recursive: true });
+      },
+    );
+    expect(trashed).toEqual([join(dir, base, 'auth')]);
+    expect(result.moves).toEqual([]);
+    expect([...result.deleted].sort()).toEqual([`${base}/auth/a.md`, `${base}/auth/login/b.md`]);
+    expect(await exists(`${base}/auth`)).toBe(false);
+    expect(await exists(doc)).toBe(true);
+  });
+
+  it('rejects missing sections, the type root and unknown modes', async () => {
+    await expect(
+      manager.deleteSection({ workspacePath: ws, type: 'issue', sectionPath: 'missing', mode: 'all' }),
+    ).rejects.toMatchObject({ code: 'WriteFailed' });
+    await expect(
+      manager.deleteSection({ workspacePath: ws, type: 'issue', sectionPath: '', mode: 'all' }),
+    ).rejects.toMatchObject({ code: 'InvalidPayload' });
+    await expect(
+      manager.deleteSection({ workspacePath: ws, type: 'issue', sectionPath: 'auth', mode: 'nope' as never }),
+    ).rejects.toMatchObject({ code: 'InvalidPayload' });
+  });
+});
+
 describe('workspace.create and init', () => {
   it('creates peer workspaces only at .iris/<name> with all typed folders', async () => {
     await expect(manager.createWorkspace({ name: 'spike' })).resolves.toEqual({ path: '.iris/spike' });
@@ -228,5 +302,90 @@ describe('legacy layout', () => {
       await other.close();
       await removeTempDataDir(legacy).catch(() => {});
     }
+  });
+});
+
+describe('section order (order.txt)', () => {
+  const ws = '.iris/default';
+  const base = '.iris/default/issue';
+  const mk = async (...paths: string[]): Promise<void> => {
+    for (const path of paths) await fs.mkdir(join(dir, base, path), { recursive: true });
+  };
+  const ranks = async (): Promise<Array<[string, number | null]>> =>
+    (await manager.scan()).workspaces[0]!.sections.map((section) => [section.path, section.rank]);
+
+  it('reorder writes the sibling order, drops unknown names and is projected as ranks', async () => {
+    await mk('auth', 'billing', 'ci', 'billing/api');
+    const result = await manager.reorderSections({
+      workspacePath: ws,
+      type: 'issue',
+      parentPath: '',
+      names: ['ci', 'ghost', 'auth', 'ci', 'a/b'],
+    });
+    expect(result.names).toEqual(['ci', 'auth']);
+    expect(await read(`${base}/order.txt`)).toBe('ci/\nauth/\n');
+    expect(await ranks()).toEqual([
+      ['auth', 1],
+      ['billing', null],
+      ['billing/api', null],
+      ['ci', 0],
+    ]);
+
+    await manager.reorderSections({ workspacePath: ws, type: 'issue', parentPath: 'billing', names: ['api'] });
+    expect(await read(`${base}/billing/order.txt`)).toBe('api/\n');
+    // order.txt is never a document.
+    expect((await manager.scan()).workspaces[0]!.docs.map((d) => d.name)).toEqual(['test.md']);
+  });
+
+  it('an empty order removes the file; bad payloads are refused', async () => {
+    await mk('auth');
+    await manager.reorderSections({ workspacePath: ws, type: 'issue', parentPath: '', names: ['auth'] });
+    await manager.reorderSections({ workspacePath: ws, type: 'issue', parentPath: '', names: [] });
+    expect(await exists(`${base}/order.txt`)).toBe(false);
+    await expect(
+      manager.reorderSections({ workspacePath: ws, type: 'issue', parentPath: '../x', names: [] }),
+    ).rejects.toThrow();
+    await expect(
+      manager.reorderSections({ workspacePath: ws, type: 'nope' as never, parentPath: '', names: [] }),
+    ).rejects.toThrow();
+  });
+
+  it('rename replaces the line in the parent order', async () => {
+    await mk('auth', 'billing');
+    await fs.writeFile(join(dir, base, 'order.txt'), 'billing/\nauth/\n');
+    await manager.renameSection({ workspacePath: ws, type: 'issue', sectionPath: 'billing', newName: 'pay' });
+    expect(await read(`${base}/order.txt`)).toBe('pay/\nauth/\n');
+  });
+
+  it('rename leaves a folder without order.txt without one', async () => {
+    await mk('auth');
+    await manager.renameSection({ workspacePath: ws, type: 'issue', sectionPath: 'auth', newName: 'login' });
+    expect(await exists(`${base}/order.txt`)).toBe(false);
+  });
+
+  it('delete (all) drops the line', async () => {
+    await mk('auth', 'billing');
+    await fs.writeFile(join(dir, base, 'order.txt'), 'billing/\nauth/\n');
+    await manager.deleteSection({ workspacePath: ws, type: 'issue', sectionPath: 'billing', mode: 'all' });
+    expect(await read(`${base}/order.txt`)).toBe('auth/\n');
+  });
+
+  it('delete (keep-docs) splices the lifted subsections into its place and drops its own order.txt', async () => {
+    await mk('auth', 'billing/z', 'billing/a', 'billing/m', 'ci');
+    await fs.writeFile(join(dir, base, 'order.txt'), 'ci/\nbilling/\nauth/\n');
+    await fs.writeFile(join(dir, base, 'billing/order.txt'), 'm/\n');
+    await manager.deleteSection({ workspacePath: ws, type: 'issue', sectionPath: 'billing', mode: 'keep-docs' });
+    expect(await exists(`${base}/billing`)).toBe(false);
+    // Listed first (m), then the unlisted ones by name (a, z), at billing's place.
+    expect(await read(`${base}/order.txt`)).toBe('ci/\nm/\na/\nz/\nauth/\n');
+  });
+
+  it('delete (keep-docs) works when only the deleted section has an order.txt', async () => {
+    await mk('billing/a');
+    await fs.writeFile(join(dir, base, 'billing/order.txt'), 'a/\n');
+    await manager.deleteSection({ workspacePath: ws, type: 'issue', sectionPath: 'billing', mode: 'keep-docs' });
+    expect(await exists(`${base}/billing`)).toBe(false);
+    expect(await exists(`${base}/order.txt`)).toBe(false);
+    expect(await exists(`${base}/a`)).toBe(true);
   });
 });

@@ -1068,6 +1068,34 @@ button:focus-visible .iris-status-badge {
 }
 
 /* ──────────────────────────────────────────────────────────────────
+ * Theme fonts (issue 2026-12-02-对主题效果的进一步处理). Fonts are part of
+ * the theme, like colors:
+ *
+ *   --theme-font-ui       sidebars, buttons, document body
+ *   --theme-font-heading  document headings (defaults to the UI font)
+ *
+ * Resolution at the use sites: settings.appearance.uiFontFamily (exposed as
+ * --ui-font-family on <body>, only when non-empty) > theme font > default
+ * below. Code / editor monospace fonts stay outside the theme on purpose.
+ *
+ * To give a theme its own font, override the tokens in a per-theme block in
+ * the "Per-theme fonts" section below. No theme sets one yet.
+ * ────────────────────────────────────────────────────────────────── */
+[data-theme] {
+  /* Default = the OS UI font (Segoe UI / Microsoft YaHei on Windows, PingFang
+   * on macOS). Not LXGW WenKai: the app does not ship it. */
+  --theme-font-ui: system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --theme-font-heading: var(--theme-font-ui);
+}
+
+/* Per-theme fonts — none specified yet. Example:
+ * [data-theme='paper'] {
+ *   --theme-font-ui: 'Some Font', system-ui, sans-serif;
+ *   --theme-font-heading: 'Some Serif', serif;
+ * }
+ */
+
+/* ──────────────────────────────────────────────────────────────────
  * Shell layering (issue 2026-10-22-优化界面). The window is ONE base sheet
  * (--shell) carrying the title bar, lens tree and document column, split
  * only by hairlines; the detail column (terminal / collection document) is
@@ -1289,8 +1317,8 @@ button:focus-visible .iris-status-badge {
   --crepe-color-hover: var(--rp-highlight-low);
   --crepe-color-selected: var(--rp-highlight-med);
   --crepe-color-inline-area: var(--rp-overlay);
-  --crepe-font-title: var(--ui-font-family, 'LXGW WenKai', system-ui, sans-serif);
-  --crepe-font-default: var(--ui-font-family, 'LXGW WenKai', system-ui, sans-serif);
+  --crepe-font-title: var(--ui-font-family, var(--theme-font-heading));
+  --crepe-font-default: var(--ui-font-family, var(--theme-font-ui));
   --crepe-font-code: 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace;
   height: 100%;
   min-width: 0;
@@ -1568,8 +1596,9 @@ button:focus-visible .iris-status-badge {
     @apply bg-background text-foreground font-sans antialiased;
     margin: 0;
     overflow: hidden;
-    /* runtime override hook: settings.appearance.uiFontFamily */
-    font-family: var(--ui-font-family, 'LXGW WenKai', system-ui, sans-serif);
+    /* settings.appearance.uiFontFamily (set on body only when non-empty)
+     * overrides the theme font. */
+    font-family: var(--ui-font-family, var(--theme-font-ui));
   }
 }
 
