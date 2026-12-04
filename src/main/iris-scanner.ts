@@ -477,7 +477,16 @@ export interface ScanOptions {
  * cached (see `cacheByProject`). Failures other than "does not exist" never
  * reject the scan: they are reported in `completeness`.
  */
+/**
+ * Process-wide snapshot counter. Each scan takes the next value when it
+ * STARTS, so a higher `snapshotSeq` always reflects disk state at least as
+ * new as a lower one — whichever entry point (open, restore, rescan) asked.
+ * The renderer commits a snapshot only if it is newer than the one shown.
+ */
+let lastSnapshotSeq = 0;
+
 export async function scanProject(projectRoot: string, options: ScanOptions = {}): Promise<IrisScanResult> {
+  const snapshotSeq = ++lastSnapshotSeq;
   const projectName = basename(projectRoot);
   const irisAbs = join(projectRoot, IRIS_DIR);
   const ctx: ScanContext = {
@@ -488,7 +497,13 @@ export async function scanProject(projectRoot: string, options: ScanOptions = {}
     cache: projectCache(projectRoot),
     startedAt: Date.now(),
   };
-  const base = { projectRoot, projectName, workspaces: [] as IrisWorkspace[], scannedAt: ctx.startedAt };
+  const base = {
+    projectRoot,
+    projectName,
+    workspaces: [] as IrisWorkspace[],
+    scannedAt: ctx.startedAt,
+    snapshotSeq,
+  };
   const completeness = (): IrisScanCompleteness => ({
     complete: ctx.issues.length === 0,
     issues: [...ctx.issues].sort((a, b) => a.path.localeCompare(b.path)),

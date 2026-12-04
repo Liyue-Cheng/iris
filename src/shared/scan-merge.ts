@@ -45,7 +45,13 @@ export function mergeIncompleteScan(
 
   // The top of .iris/ itself was unreadable: nothing in `next` is trustworthy.
   if (affected(IRIS_DIR)) {
-    return { ...previous, scannedAt: next.scannedAt, completeness };
+    const { snapshotSeq: _previousSeq, ...kept } = previous;
+    return {
+      ...kept,
+      scannedAt: next.scannedAt,
+      ...(next.snapshotSeq !== undefined ? { snapshotSeq: next.snapshotSeq } : {}),
+      completeness,
+    };
   }
 
   const previousByPath = new Map(previous.workspaces.map((ws) => [ws.path, ws]));

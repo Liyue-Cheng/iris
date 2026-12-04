@@ -1,3 +1,4 @@
+import './lib/preload-api';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles/global.css';
@@ -75,6 +76,31 @@ function renderBootstrapFailure(cause: unknown): void {
   container.append(main);
 }
 
+/** Upper bound for one bootstrap hydration step before the UI renders anyway. */
+const HYDRATION_BOUND_MS = 35_000;
+
+/**
+ * Wait for a hydration step, but at most HYDRATION_BOUND_MS. Rejections keep
+ * propagating (bootstrap failure screen) exactly as before; only a step that
+ * neither resolves nor rejects is cut short.
+ */
+async function hydrateBounded(label: string, step: Promise<unknown>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const bound = new Promise<'timeout'>((resolve) => {
+    timer = setTimeout(() => resolve('timeout'), HYDRATION_BOUND_MS);
+  });
+  // The step may still settle after the bound; never leave it unhandled.
+  step.catch(() => undefined);
+  try {
+    const outcome = await Promise.race([step.then(() => 'done' as const), bound]);
+    if (outcome === 'timeout') {
+      console.warn(`[bootstrap] ${label} did not finish within ${HYDRATION_BOUND_MS / 1000} s; rendering without waiting`);
+    }
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function bootstrap(): Promise<void> {
   // Settings (theme included) load before first paint — no flash of the
   // wrong theme; index.html's static data-theme covers the load gap.
@@ -99,12 +125,15 @@ async function bootstrap(): Promise<void> {
     CHANNELS.WINDOW_BOOTSTRAP,
   );
   if (bootstrapState.activeScope) {
-    await projectStore.restoreActive(bootstrapState.activeScope);
-    await hydrateProjectSettings();
+    // Every step is bounded: a query that never answers must not keep the
+    // window blank (issue 2026-12-02, plan C.2). A step that runs late still
+    // lands in its store after the first paint; restore retries on its own.
+    await hydrateBounded('project restore', projectStore.restoreActive(bootstrapState.activeScope));
+    await hydrateBounded('project settings', hydrateProjectSettings());
     // Session projection is event-fed; reloads recover the still-live pool
     // without replaying project.open and restarting project backends.
-    await hydrateSessions();
-    await hydrateIrisAgentSessions();
+    await hydrateBounded('sessions', hydrateSessions());
+    await hydrateBounded('agent sessions', hydrateIrisAgentSessions());
   }
 
   const container = document.getElementById('root');

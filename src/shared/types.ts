@@ -590,6 +590,12 @@ export interface IrisScanResult {
   layoutError: IrisLayoutError | null;
   scannedAt: number;
   /**
+   * Main-process snapshot order, assigned when the scan started (monotonic
+   * per main process). A projection never replaces a snapshot with one whose
+   * seq is lower. Absent on hand-built results (tests): always accepted.
+   */
+  snapshotSeq?: number;
+  /**
    * Whether every directory and document could be read. An incomplete scan
    * lists failing subtrees as empty, so a consumer must not treat their
    * absence as deletion (see src/shared/scan-merge.ts). Absent = complete.
@@ -1384,6 +1390,7 @@ export type FsResyncReason = 'watcher-ready' | 'project-committed';
 /** Why the renderer asked for a scan (diagnostics only). */
 export type ScanReason =
   | 'open'
+  | 'restore'
   | 'fs-event'
   | 'resync'
   | 'focus'

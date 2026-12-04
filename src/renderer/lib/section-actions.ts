@@ -6,8 +6,20 @@
  * flushed first (the move renames the file on disk), and afterwards the
  * open editor / collection selection follow the new paths instead of
  * reading the old path's unlink as a deletion.
+ *
+ * Every action is bound to the project it started in (issue 2026-12-02,
+ * follow-up finding 2): the scope is captured before the first await,
+ * re-checked after every await, and passed explicitly as `expectedScope`, so
+ * an action can never be re-interpreted as a command for a project the user
+ * switched to meanwhile — main refuses it as stale instead.
  */
-import type { DocMoveResult, DocType, SectionDeleteMode, SectionDeleteResult } from '@shared/types';
+import type {
+  DocMoveResult,
+  DocType,
+  ProjectScope,
+  SectionDeleteMode,
+  SectionDeleteResult,
+} from '@shared/types';
 import { pipeline } from '@renderer/cpu';
 import { editorStore } from '@renderer/stores/editor-store';
 import { projectStore } from '@renderer/stores/project-store';
@@ -30,17 +42,44 @@ function reportFailure(key: string, title: string, err: unknown): void {
   });
 }
 
+/** Payload addressed to the project the action started in. */
+function scoped<T extends object>(scope: ProjectScope, payload: T): T & { expectedScope: ProjectScope } {
+  return { ...payload, expectedScope: scope };
+}
+
+/** Error for an action whose project went away while it waited. */
+function staleScopeError(): Error {
+  return new Error(translate('layout.projectChanged'));
+}
+
 export async function moveDocToSection(path: string, sectionPath: string): Promise<boolean> {
+  const scope = projectStore.actionScope();
+  if (!scope) return false;
   if (!(await flushIfEditing((candidate) => candidate === path))) return false;
-  // The left pane shows the drop at once; the rescans below make it exact.
-  const previewed = projectStore.previewDocMove(path, sectionPath);
+  if (!projectStore.isActionCurrent(scope)) return false;
+  // The left pane shows the drop at once (an overlay over the last snapshot);
+  // the operation registry also keeps the source's unlink from reading as a
+  // deletion while the move runs.
+  const preview = projectStore.previewDocMove(scope, path, sectionPath);
+  if (!preview.ok) {
+    if (preview.reason === 'conflict') {
+      reportFailure(`doc-move:${path}`, translate('layout.moveDocumentFailed'), new Error(translate('layout.moveDocumentConflict')));
+    } else if (preview.reason === 'busy') {
+      reportFailure(`doc-move:${path}`, translate('layout.moveDocumentFailed'), new Error(translate('layout.moveDocumentBusy')));
+    }
+    return false;
+  }
   try {
-    const result = (await pipeline.dispatch('doc.move', { path, sectionPath })) as DocMoveResult;
-    await projectStore.followMovedDocs(result.moves);
+    const result = (await pipeline.dispatch('doc.move', scoped(scope, { path, sectionPath }))) as DocMoveResult;
+    await projectStore.followMovedDocs(scope, result.moves);
+    projectStore.settleOp(preview.opId, 'success');
+    if (projectStore.isActionCurrent(scope)) projectStore.revealDoc(scope, preview.to);
     return true;
   } catch (err) {
-    if (previewed) await projectStore.rescan(); // roll the preview back
-    reportFailure(`doc-move:${path}`, translate('layout.moveDocumentFailed'), err);
+    projectStore.settleOp(preview.opId, 'failure');
+    if (projectStore.isActionCurrent(scope)) {
+      reportFailure(`doc-move:${path}`, translate('layout.moveDocumentFailed'), err);
+    }
     return false;
   }
 }
@@ -56,18 +95,23 @@ export async function reorderSections(target: {
   parentPath: string;
   names: string[];
 }): Promise<boolean> {
-  const previewed = projectStore.previewSectionOrder(target);
+  const scope = projectStore.actionScope();
+  if (!scope) return false;
+  const opId = projectStore.previewSectionOrder(scope, target);
   try {
-    await pipeline.dispatch('section.reorder', target);
-    await projectStore.rescan();
+    await pipeline.dispatch('section.reorder', scoped(scope, target));
+    await projectStore.rescanScope(scope);
+    if (opId) projectStore.settleOp(opId, 'success');
     return true;
   } catch (err) {
-    if (previewed) await projectStore.rescan();
-    reportFailure(
-      `section-reorder:${target.workspacePath}|${target.type}|${target.parentPath}`,
-      translate('layout.reorderSectionsFailed'),
-      err,
-    );
+    if (opId) projectStore.settleOp(opId, 'failure');
+    if (projectStore.isActionCurrent(scope)) {
+      reportFailure(
+        `section-reorder:${target.workspacePath}|${target.type}|${target.parentPath}`,
+        translate('layout.reorderSectionsFailed'),
+        err,
+      );
+    }
     return false;
   }
 }
@@ -78,10 +122,13 @@ export async function createSection(target: {
   type: DocType;
   sectionPath: string;
 }): Promise<string> {
-  const result = (await pipeline.dispatch('section.create', target)) as { sectionPath: string };
-  const scope = projectStore.get().scope;
-  if (scope) leftPanePrefs.revealDocument(scope.root, target.workspacePath, target.type, result.sectionPath);
-  await projectStore.rescan();
+  const scope = projectStore.actionScope();
+  if (!scope) throw staleScopeError();
+  const result = (await pipeline.dispatch('section.create', scoped(scope, target))) as { sectionPath: string };
+  if (projectStore.isActionCurrent(scope)) {
+    leftPanePrefs.revealDocument(scope.root, target.workspacePath, target.type, result.sectionPath);
+    await projectStore.rescanScope(scope);
+  }
   return result.sectionPath;
 }
 
@@ -91,24 +138,33 @@ export async function renameSection(target: {
   sectionPath: string;
   newName: string;
 }): Promise<boolean> {
+  const scope = projectStore.actionScope();
+  if (!scope) return false;
   const prefix = `${target.workspacePath}/${target.type}/${target.sectionPath}/`;
   if (!(await flushIfEditing((candidate) => candidate.startsWith(prefix)))) return false;
-  // Failures propagate: the rename dialog shows them inline.
-  const result = (await pipeline.dispatch('section.rename', target)) as DocMoveResult & {
-    sectionPath: string;
-  };
-  const scope = projectStore.get().scope;
-  if (scope) {
-    leftPanePrefs.renameSection(
-      scope.root,
-      target.workspacePath,
-      target.type,
-      target.sectionPath,
-      result.sectionPath,
-    );
+  if (!projectStore.isActionCurrent(scope)) return false;
+  const opId = projectStore.beginMoveTransaction(scope, (candidate) => candidate.startsWith(prefix));
+  try {
+    // Failures propagate: the rename dialog shows them inline.
+    const result = (await pipeline.dispatch('section.rename', scoped(scope, target))) as DocMoveResult & {
+      sectionPath: string;
+    };
+    if (projectStore.isActionCurrent(scope)) {
+      leftPanePrefs.renameSection(
+        scope.root,
+        target.workspacePath,
+        target.type,
+        target.sectionPath,
+        result.sectionPath,
+      );
+    }
+    await projectStore.followMovedDocs(scope, result.moves);
+    projectStore.settleOp(opId, 'success');
+    return true;
+  } catch (err) {
+    projectStore.settleOp(opId, 'failure');
+    throw err;
   }
-  await projectStore.followMovedDocs(result.moves);
-  return true;
 }
 
 /**
@@ -122,19 +178,32 @@ export async function deleteSection(
   mode: SectionDeleteMode,
   anchoredSessionIds: readonly string[] = [],
 ): Promise<boolean> {
+  const scope = projectStore.actionScope();
+  if (!scope) return false;
   const prefix = `${target.workspacePath}/${target.type}/${target.sectionPath}/`;
   if (!(await flushIfEditing((candidate) => candidate.startsWith(prefix)))) return false;
+  if (!projectStore.isActionCurrent(scope)) return false;
   if (mode === 'all') {
     for (const sessionId of anchoredSessionIds) {
-      await pipeline.dispatch('session.reanchor', {
+      await pipeline.dispatch('session.reanchor', scoped(scope, {
         sessionId,
         docPath: null,
         workspacePath: target.workspacePath,
-      });
+      }));
     }
   }
-  const result = (await pipeline.dispatch('section.delete', { ...target, mode })) as SectionDeleteResult;
-  if (result.moves.length > 0) await projectStore.followMovedDocs(result.moves);
-  else await projectStore.rescan();
-  return true;
+  const opId =
+    mode === 'keep-docs'
+      ? projectStore.beginMoveTransaction(scope, (candidate) => candidate.startsWith(prefix))
+      : null;
+  try {
+    const result = (await pipeline.dispatch('section.delete', scoped(scope, { ...target, mode }))) as SectionDeleteResult;
+    if (result.moves.length > 0) await projectStore.followMovedDocs(scope, result.moves);
+    else await projectStore.rescanScope(scope);
+    if (opId) projectStore.settleOp(opId, 'success');
+    return true;
+  } catch (err) {
+    if (opId) projectStore.settleOp(opId, 'failure');
+    throw err;
+  }
 }

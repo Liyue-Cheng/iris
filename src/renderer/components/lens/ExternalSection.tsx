@@ -31,6 +31,7 @@ import { writeClipboardText } from '@renderer/lib/clipboard';
 import { editorStore } from '@renderer/stores/editor-store';
 import { useLensPrefs } from '@renderer/stores/lens-prefs';
 import { projectScopeState, sameProjectScope } from '@renderer/stores/project-scope-state';
+import { projectStore } from '@renderer/stores/project-store';
 import { resolveSystemFilePaths, setExternalPathDragData } from '@renderer/lib/doc-drag';
 import {
   beginExternalOrderDrag,
@@ -46,7 +47,6 @@ import {
   addExternalPath,
   externalIdentity,
   listExternalDir,
-  listExternalPaths,
   moveExternalPath,
   openExternalPath,
   pickExternalPath,
@@ -80,7 +80,13 @@ export function ExternalSection({
 }): JSX.Element {
   const { t } = useTranslation();
   const { filter } = useLensPrefs();
-  const [inventory, setInventory] = useState(external);
+  // The rows come from the project snapshot (the `external` prop) — the one
+  // ordered source every projection shares. A local copy refreshed by its own
+  // query could land late and overwrite a newer snapshot (issue 2026-12-02,
+  // follow-up finding 10). The only local state is the order of a move still
+  // in flight, shown over the snapshot until the move settles.
+  const [pendingOrder, setPendingOrder] = useState<WorkspaceExternalPaths['entries'] | null>(null);
+  const inventory = pendingOrder ? { ...external, entries: pendingOrder } : external;
   const [open, setOpen] = useState(true);
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -106,9 +112,9 @@ export function ExternalSection({
     };
   }, []);
 
-  useEffect(() => setInventory(external), [external]);
-  const refresh = async (): Promise<void> => {
-    setInventory(await listExternalPaths(external.workspacePath));
+  /** Re-project the project this action started in (no-op after a switch). */
+  const refresh = async (scope = projectScopeState.get()): Promise<void> => {
+    if (scope) await projectStore.rescanScope(scope);
   };
 
   const add = async (kind: 'file' | 'directory'): Promise<void> => {
@@ -123,7 +129,7 @@ export function ExternalSection({
           const target = await pickExternalPath(kind);
           if (!target || !sameProjectScope(scope, projectScopeState.get())) return;
           await addExternalPath(external.workspacePath, target);
-          await refresh();
+          await refresh(scope);
         },
       );
     } finally {
@@ -141,11 +147,8 @@ export function ExternalSection({
     if (!scope || moving.current || adding.current) return;
     if (isNoopMove(inventory.entries, source.line, target.line, placement)) return;
     moving.current = true;
-    // Optimistic order; the refresh below replaces it with the file's truth.
-    setInventory((current) => ({
-      ...current,
-      entries: reorderEntries(current.entries, source.line, target.line, placement),
-    }));
+    // Optimistic order until the move settles and the rescan lands.
+    setPendingOrder(reorderEntries(inventory.entries, source.line, target.line, placement));
     try {
       await runProjectAction(
         { title: t('external.moveFailed'), dedupeKey: `external:move:${external.workspacePath}` },
@@ -160,12 +163,14 @@ export function ExternalSection({
             const message = error instanceof Error ? error.message : String(error);
             throw message.includes('WriteConflict') ? new Error(t('external.moveConflict')) : error;
           } finally {
-            if (sameProjectScope(scope, projectScopeState.get())) await refresh().catch(() => undefined);
+            if (sameProjectScope(scope, projectScopeState.get())) await refresh(scope).catch(() => undefined);
+            setPendingOrder(null);
           }
         },
       );
     } finally {
       moving.current = false;
+      setPendingOrder(null);
     }
   };
 
@@ -197,7 +202,7 @@ export function ExternalSection({
             }
           }
           if (!sameProjectScope(scope, projectScopeState.get())) return;
-          await refresh();
+          await refresh(scope);
           if (failures.length > 0) throw new Error(failures.join('\n'));
         },
       );
@@ -302,7 +307,7 @@ export function ExternalSection({
               key={`${entry.line}:${entry.storedPath}`}
               workspacePath={external.workspacePath}
               entry={entry}
-              onChanged={refresh}
+              onChanged={() => refresh()}
               indicator={indicator?.line === entry.line ? indicator.placement : null}
               onIndicator={setIndicator}
               onReorder={(source, placement) => {

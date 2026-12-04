@@ -173,7 +173,7 @@ export function ProjectToolbarActions(): JSX.Element | null {
 
 export function LeftPane(): JSX.Element {
   const { t } = useTranslation();
-  const { phase, error, scope, scan, view, rawTree } = useProject();
+  const { phase, error, scope, scan, view, rawTree, rawTreeStatus } = useProject();
   const leftPanePrefs = useLeftPanePrefs(scope?.root ?? null);
   const mode = leftPanePrefs.mode ?? 'documents';
   const filesOpen = mode === 'files';
@@ -195,6 +195,12 @@ export function LeftPane(): JSX.Element {
       void gitStore.refresh();
     }
   }, [phase]);
+
+  const retryRawTree = (): void => {
+    void projectStore.refreshRawTree().catch((err) => {
+      console.warn('[left-pane] file tree retry failed', err);
+    });
+  };
 
   const hasLens = phase === 'ready' && !!scan && !scan.layoutError && scan.workspaces.length > 0;
   const todoCount = hasLens && scan ? collectTodos(scan.workspaces, workspaceOfView(view)).length : 0;
@@ -521,8 +527,32 @@ export function LeftPane(): JSX.Element {
             </EmptyState>
           )}
 
+          {phase === 'ready' && scan?.hasIris && filesOpen && rawTree && rawTreeStatus === 'failed' && (
+            <div className="flex items-center justify-between gap-2 border-b px-3 py-1.5 text-xs text-destructive">
+              <span>{t('layout.fileTreeRefreshFailed')}</span>
+              <Button size="sm" variant="ghost" className="h-6 px-2" onClick={retryRawTree}>
+                {t('layout.fileTreeRetry')}
+              </Button>
+            </div>
+          )}
           {phase === 'ready' && scan?.hasIris && filesOpen && rawTree && (
             <RawTree key={rawTree.absolutePath} root={rawTree} />
+          )}
+          {phase === 'ready' && scan?.hasIris && filesOpen && !rawTree && (
+            <EmptyState>
+              {rawTreeStatus === 'failed' ? (
+                <>
+                  <p className="text-destructive">{t('layout.fileTreeLoadFailed')}</p>
+                  <Button size="sm" variant="secondary" onClick={retryRawTree}>
+                    {t('layout.fileTreeRetry')}
+                  </Button>
+                </>
+              ) : rawTreeStatus === 'loaded' ? (
+                <p>{t('layout.fileTreeEmpty')}</p>
+              ) : (
+                <p>{t('layout.fileTreeLoading')}</p>
+              )}
+            </EmptyState>
           )}
           {hasLens && mode === 'documents' && scan && (
             <LensTree workspaces={scan.workspaces} />

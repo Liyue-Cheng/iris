@@ -392,9 +392,9 @@ describe('external document deletion recovery', () => {
     );
   });
 
-  it('keeps the current view when a deleted document has no linked session', async () => {
-    const docPath = '.iris/default/issue/a.md';
-    const scope = openProjectState([scanDoc(docPath, 'issue')]);
+  it('returns to the workspace hub when a deleted document has no linked session (D1)', async () => {
+    const docPath = '.iris/spike/issue/a.md';
+    const scope = openProjectState([scanDoc(docPath, 'issue', '.iris/spike')]);
     await projectStore.selectDoc(docPath);
     const scan = projectStore.get().scan!;
     invoke.mockImplementation((channel: string) =>
@@ -412,7 +412,64 @@ describe('external document deletion recovery', () => {
       changes: [{ kind: 'unlink', path: docPath }],
     });
 
-    expect(projectStore.get().view).toEqual({ kind: 'doc', path: null });
+    expect(projectStore.get().view).toEqual({ kind: 'workspace', path: '.iris/spike' });
+  });
+
+  async function rescanWith(scope: ProjectScope, patch: Partial<IrisScanResult>): Promise<void> {
+    const scan = projectStore.get().scan!;
+    invoke.mockImplementation((channel: string) =>
+      channel === CHANNELS.PROJECT_SCAN
+        ? Promise.resolve({ ...scan, ...patch })
+        : Promise.resolve(null),
+    );
+    await projectStore.refreshFromFs({
+      projectRoot: scope.root,
+      projectGeneration: scope.generation,
+      changes: [{ kind: 'unlinkDir', path: '.iris/spike' }],
+    });
+  }
+
+  it('leaves a hub, collection or todo view whose workspace was deleted (D4)', async () => {
+    for (const open of [
+      () => projectStore.selectWorkspace('.iris/spike'),
+      () => projectStore.openCollection('issue', '.iris/spike'),
+      () => projectStore.openTodos('.iris/spike'),
+    ]) {
+      const scope = openProjectState();
+      await open();
+      expect(projectStore.get().view.kind).not.toBe('root');
+      const scan = projectStore.get().scan!;
+      await rescanWith(scope, { workspaces: scan.workspaces.filter((ws) => ws.isDefault) });
+      expect(projectStore.get().view).toEqual({ kind: 'root' });
+    }
+  });
+
+  it('leaves collection and todo views when .iris disappears (D5)', async () => {
+    for (const open of [
+      () => projectStore.openCollection('issue', '.iris/default'),
+      () => projectStore.openTodos('.iris/default'),
+    ]) {
+      const scope = openProjectState();
+      await open();
+      await rescanWith(scope, { hasIris: false, workspaces: [] });
+      expect(projectStore.get().view).toEqual({ kind: 'root' });
+    }
+  });
+
+  it('reports raw-tree loading and failure instead of an empty pane (D6)', async () => {
+    openProjectState();
+    expect(projectStore.get().rawTreeStatus).toBe('idle');
+    let reject!: (err: Error) => void;
+    invoke.mockImplementation((channel: string) =>
+      channel === CHANNELS.PROJECT_RAW_TREE
+        ? new Promise((_resolve, rej) => { reject = rej; })
+        : Promise.resolve(null),
+    );
+    const pending = projectStore.refreshRawTree();
+    expect(projectStore.get().rawTreeStatus).toBe('loading');
+    reject(new Error('boom'));
+    await pending;
+    expect(projectStore.get()).toMatchObject({ rawTree: null, rawTreeStatus: 'failed' });
   });
 });
 

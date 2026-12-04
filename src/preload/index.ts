@@ -1,7 +1,7 @@
 /**
  * @file src/preload/index.ts
  * @purpose Preload bridge: expose whitelisted IPC capabilities to the
- *   renderer as window.api. The thinnest possible bridge — no business
+ *   renderer as window.irisBridge. The thinnest possible bridge — no business
  *   logic, no direct ipcRenderer exposure.
  *
  * contextIsolation is on; sandbox is off (ESM preload, see main/index.ts).
@@ -9,12 +9,8 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import { platform, release } from 'node:os';
 import { randomUUID } from 'node:crypto';
-import {
-  RemoteAppError,
-  isIpcResult,
-  type IpcRequest,
-  type IpcRequestMeta,
-} from '@shared/app-error';
+import type { IpcRequest, IpcRequestMeta } from '@shared/app-error';
+import type { PreloadBridge } from '@shared/preload-api';
 
 /**
  * Windows build number (e.g. 22621), null elsewhere. @xterm/xterm 6.x's
@@ -32,20 +28,17 @@ const windowsBuild = ((): number | null => {
 })();
 
 /** Invoke a main-process handler. Channel names from @shared/protocol. */
-async function invoke<P, R>(
+async function invoke<P>(
   channel: string,
   payload?: P,
   context?: { correlationId?: string },
-): Promise<R> {
+): Promise<unknown> {
   const meta: IpcRequestMeta = { requestId: randomUUID() };
   if (context?.correlationId) meta.correlationId = context.correlationId;
   const request: IpcRequest<P | undefined> = { meta, payload };
-  const result: unknown = await ipcRenderer.invoke(channel, request);
-  if (!isIpcResult(result)) {
-    throw new Error(`[preload] Invalid IPC result envelope for ${channel}`);
-  }
-  if (!result.ok) throw new RemoteAppError(result.error);
-  return result.value as R;
+  // Error instances lose their custom fields across contextBridge. Forward
+  // the envelope as data; the renderer reconstructs errors in its own world.
+  return ipcRenderer.invoke(channel, request);
 }
 
 /** Subscribe to a main → renderer event. Returns an unsubscribe fn. */
@@ -62,13 +55,11 @@ function getPathForFile(file: File): string {
   return webUtils.getPathForFile(file);
 }
 
-const api = {
+const bridge = {
   invoke,
   on,
   getPathForFile,
   windowsBuild,
-} as const;
+} satisfies PreloadBridge;
 
-contextBridge.exposeInMainWorld('api', api);
-
-export type Api = typeof api;
+contextBridge.exposeInMainWorld('irisBridge', bridge);

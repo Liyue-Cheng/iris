@@ -55,7 +55,7 @@ describe('folder entry view', () => {
 
     await projectStore.restoreActive(scope);
 
-    expect(invoke).toHaveBeenCalledExactlyOnceWith(CHANNELS.PROJECT_SCAN, { expectedScope: scope });
+    expect(invoke).toHaveBeenCalledExactlyOnceWith(CHANNELS.PROJECT_SCAN, { expectedScope: scope, reason: 'restore' });
     expect(projectStore.get()).toMatchObject({ phase: 'ready', view: { kind: 'root' } });
     expect(editorStore.get()).toBeNull();
   });

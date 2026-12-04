@@ -228,6 +228,8 @@ export class ProjectManager extends EventEmitter {
    *  a reconciliation scan that finds a difference no event explained is
    *  evidence of a missed notification, and is logged as such. */
   private eventsSinceScan = 0;
+  /** Structural operations (structure lock) run since the last scan. */
+  private structuralWritesSinceScan = 0;
   private lastScanPaths: Set<string> | null = null;
   private scanSerial = 0;
   private watcherRetryTimer: NodeJS.Timeout | null = null;
@@ -343,6 +345,8 @@ export class ProjectManager extends EventEmitter {
     const trustCache = this.watcherReady && options.force !== true;
     const eventsBefore = this.eventsSinceScan;
     this.eventsSinceScan = 0;
+    const ownWritesBefore = this.structuralWritesSinceScan;
+    this.structuralWritesSinceScan = 0;
     const startedAt = Date.now();
     const result = await scanProject(root, { trustCache });
     if (this.projectRoot !== root) return result;
@@ -350,7 +354,9 @@ export class ProjectManager extends EventEmitter {
     if (result.completeness?.complete === false) {
       logger.warn('scanner', `scan #${serial} (${reason}) incomplete after ${elapsed} ms`, result.completeness.issues);
     }
-    this.noteReconciliation(serial, reason, eventsBefore, result);
+    // Iris's own structural operations explain their changes even when the
+    // follow-up scan outruns the watcher; only unexplained ones are logged.
+    this.noteReconciliation(serial, reason, eventsBefore + ownWritesBefore, result);
     return result;
   }
 
@@ -1115,16 +1121,19 @@ export class ProjectManager extends EventEmitter {
   // existence checks and the writes that rely on them can no longer
   // interleave with another Iris operation.
 
-  private structural<T>(fn: () => Promise<T>): Promise<T> {
+  private structural<T>(fn: () => Promise<T>, changesMembership = true): Promise<T> {
     const root = this.requireRoot();
     return withStructureLock(root, async () => {
       if (this.projectRoot !== root) throw new ProjectError('NoProject', mainT('error.projectNoProject'));
+      if (changesMembership) this.structuralWritesSinceScan += 1;
       return fn();
     });
   }
 
   writeDoc(relPath: string, content: string, expectedContent: string | null): Promise<{ path: string }> {
-    return this.structural(() => this.writeDocUnlocked(relPath, content, expectedContent));
+    // A save never adds or removes a document: it does not excuse a scan
+    // diff in the watcher reconciliation log.
+    return this.structural(() => this.writeDocUnlocked(relPath, content, expectedContent), false);
   }
 
   createDoc(payload: Parameters<ProjectManager['createDocUnlocked']>[0]): Promise<{ path: string }> {

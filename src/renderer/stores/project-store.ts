@@ -19,6 +19,14 @@ import type {
   TerminalSessionInfo,
 } from '@shared/types';
 import { isIncompleteScan, mergeIncompleteScan } from '@shared/scan-merge';
+import {
+  applyOverlays,
+  duplicateDocPaths,
+  movedDocPath,
+  moveTargetTaken,
+  overlayState,
+  type ScanOverlay,
+} from '@shared/scan-overlay';
 import { CHANNELS } from '@shared/protocol';
 import { editorStore } from './editor-store';
 import { sessionAnchorKey, sessionStore, workspaceAnchorKey } from './session-store';
@@ -30,13 +38,11 @@ import { createProjectRequestTracker } from '@renderer/lib/project-request';
 import { findDocByPath, workspaceExists } from '@renderer/lib/doc-utils';
 import {
   DEFAULT_WORKSPACE_PATH,
-  docPath,
-  parentSectionPath,
   parseDocPath,
-  sectionLeafName,
   workspaceOf,
 } from '@shared/layout';
 import { documentNavigationStore } from './document-navigation-store';
+import { lensPrefs } from './lens-prefs';
 import {
   leftPanePrefs,
   reconcileDirectoryPrefs,
@@ -69,6 +75,8 @@ export type CollectionView = {
 
 export type MiddleView = MainView | CollectionView;
 
+export type RawTreeStatus = 'idle' | 'loading' | 'loaded' | 'failed';
+
 export interface ProjectState {
   phase: ProjectPhase;
   /** Human-readable open failure (lastRoot vanished, not a directory…). */
@@ -76,6 +84,8 @@ export interface ProjectState {
   scope: ProjectScope | null;
   scan: IrisScanResult | null;
   rawTree: RawTreeNode | null;
+  /** Lifecycle of the latest raw-tree request; a failure keeps the old tree. */
+  rawTreeStatus: RawTreeStatus;
   docLoading: boolean;
   docError: string | null;
   view: MiddleView;
@@ -87,6 +97,7 @@ let state: ProjectState = {
   scope: null,
   scan: null,
   rawTree: null,
+  rawTreeStatus: 'idle',
   docLoading: false,
   docError: null,
   view: { kind: 'root' },
@@ -129,16 +140,17 @@ const SCAN_RETRY_DELAYS_MS = [500, 2_000, 5_000] as const;
 const SCAN_TIMEOUT_MS = 30_000;
 
 class ScanTimeoutError extends Error {
-  constructor() {
-    super(`Project scan did not answer within ${SCAN_TIMEOUT_MS / 1000} s`);
+  constructor(what = 'Project scan') {
+    super(`${what} did not answer within ${SCAN_TIMEOUT_MS / 1000} s`);
     this.name = 'ScanTimeoutError';
   }
 }
 
-function withScanTimeout<T>(request: Promise<T>): Promise<T> {
+/** Bound every projection query (scan, raw tree, restore): none may wedge a lane. */
+function withScanTimeout<T>(request: Promise<T>, what?: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | null = null;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new ScanTimeoutError()), SCAN_TIMEOUT_MS);
+    timer = setTimeout(() => reject(new ScanTimeoutError(what)), SCAN_TIMEOUT_MS);
   });
   // The losing request may still settle later; never leave it unhandled.
   request.catch(() => undefined);
@@ -150,11 +162,24 @@ function withScanTimeout<T>(request: Promise<T>): Promise<T> {
 let scanLane: ScanLane | null = null;
 
 /**
- * A file-system event for a scope that is not (yet) committed in this
- * renderer — it arrived while the project was opening/restoring. The open
- * commit replays it as one rescan when the scopes match.
+ * File-system events for scopes that are not (yet) committed in this
+ * renderer — they arrived while a project was opening/restoring. Kept per
+ * scope: an event of the project being opened must not be overwritten by one
+ * of the project being left (follow-up finding 4). A commit replays only its
+ * own scope's entry as one rescan and drops the rest.
  */
-let pendingOpenRefresh: ProjectScope | null = null;
+const pendingOpenRefresh = new Set<string>();
+
+function scopeKey(scope: ProjectScope): string {
+  return `${scope.root}\u0000${scope.generation}`;
+}
+
+/** Take (and clear) the parked refresh of `scope`; other scopes' entries are dropped. */
+function takePendingOpenRefresh(scope: ProjectScope | null): boolean {
+  const pending = scope !== null && pendingOpenRefresh.has(scopeKey(scope));
+  pendingOpenRefresh.clear();
+  return pending;
+}
 
 type ScanOutcome = 'complete' | 'incomplete' | 'failed' | 'stale';
 
@@ -234,6 +259,199 @@ function fallbackWorkspacePath(
 const scanRequests = createProjectRequestTracker();
 const rawRequests = createProjectRequestTracker();
 
+/*
+ * ── Projection = trusted base snapshot ⊕ pending operations ─────────────
+ *
+ * `state.scan` is derived, never written directly. The base is the last disk
+ * snapshot committed through `commitScan` — the single entry point for every
+ * source (open, restore, rescans) — and only a snapshot whose main-process
+ * `snapshotSeq` is newer replaces it (follow-up finding 4). Operations still
+ * in flight (a dragged document, a section reorder) are overlays applied on
+ * top, so a scan landing mid-drag can no longer paint the old position back
+ * and a preview can never produce a duplicate path (finding 7). The same
+ * registry tells the fs-event handler which vanished paths are moves Iris is
+ * performing rather than deletions (finding 6).
+ */
+
+let baseScan: IrisScanResult | null = null;
+let baseScope: ProjectScope | null = null;
+let committedSeq: number | null = null;
+
+interface PendingOp {
+  id: string;
+  scope: ProjectScope;
+  overlay: ScanOverlay | null;
+  /** True for document paths this operation is moving away. */
+  moves: (path: string) => boolean;
+  /** The operation returned (successfully); the overlay waits for the base. */
+  resolved: boolean;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
+/** An operation that never settles must not hold the projection forever. */
+const PENDING_OP_TIMEOUT_MS = 15_000;
+
+const pendingOps = new Map<string, PendingOp>();
+let nextOpId = 0;
+
+function dropOp(id: string): void {
+  const op = pendingOps.get(id);
+  if (!op) return;
+  if (op.timer) clearTimeout(op.timer);
+  pendingOps.delete(id);
+}
+
+function clearOps(): void {
+  for (const id of [...pendingOps.keys()]) dropOp(id);
+}
+
+function liveOverlays(): ScanOverlay[] {
+  const overlays: ScanOverlay[] = [];
+  for (const op of pendingOps.values()) {
+    if (op.overlay && sameProjectScope(op.scope, baseScope)) overlays.push(op.overlay);
+  }
+  return overlays;
+}
+
+function projection(): IrisScanResult | null {
+  if (!baseScan) return null;
+  const overlays = liveOverlays();
+  const scan = overlays.length > 0 ? applyOverlays(baseScan, overlays) : baseScan;
+  if (import.meta.env.DEV) {
+    const duplicates = duplicateDocPaths(scan);
+    if (duplicates.length > 0) console.error('[project-store] projection has duplicate paths', duplicates);
+  }
+  return scan;
+}
+
+/** Recompute the projection (plus any other state) and notify once. */
+function publish(patch: Partial<ProjectState> = {}): void {
+  setState({ ...patch, scan: projection() });
+  applyRevealIntent();
+}
+
+/** A resolved operation leaves as soon as the base no longer needs it. */
+function pruneOps(): void {
+  if (!baseScan) return;
+  for (const op of [...pendingOps.values()]) {
+    if (!sameProjectScope(op.scope, baseScope)) {
+      dropOp(op.id);
+    } else if (op.resolved && (!op.overlay || overlayState(baseScan, op.overlay) !== 'pending')) {
+      dropOp(op.id);
+    }
+  }
+}
+
+/**
+ * The only way a disk snapshot enters the projection. Returns false when the
+ * snapshot is older than the one already committed for this scope.
+ */
+function commitScan(scope: ProjectScope, next: IrisScanResult): boolean {
+  const same = sameProjectScope(scope, baseScope);
+  if (
+    same &&
+    committedSeq !== null &&
+    typeof next.snapshotSeq === 'number' &&
+    next.snapshotSeq <= committedSeq
+  ) {
+    return false;
+  }
+  if (!same) {
+    clearOps();
+    committedSeq = null;
+  }
+  // An incomplete scan lists unreadable folders as empty: keep what the
+  // last trusted snapshot showed there instead of "deleting" those documents.
+  const scan = mergeIncompleteScan(same ? baseScan : null, next);
+  baseScan = scan;
+  baseScope = scope;
+  if (typeof next.snapshotSeq === 'number') committedSeq = next.snapshotSeq;
+  reconcileLensPrefs(scope.root, scan.workspaces);
+  pruneOps();
+  return true;
+}
+
+function registerOp(scope: ProjectScope, overlay: ScanOverlay | null, moves: (path: string) => boolean): string {
+  const id = `op-${++nextOpId}`;
+  const op: PendingOp = { id, scope, overlay, moves, resolved: false, timer: null };
+  op.timer = setTimeout(() => {
+    if (!pendingOps.has(id)) return;
+    console.warn(`[project-store] operation ${id} did not settle within ${PENDING_OP_TIMEOUT_MS / 1000} s; dropping its preview`);
+    dropOp(id);
+    publish();
+    if (sameProjectScope(scope, projectScopeState.get())) void requestScan(scope, { reason: 'command' });
+  }, PENDING_OP_TIMEOUT_MS);
+  pendingOps.set(id, op);
+  return id;
+}
+
+/** True while an operation of `scope` is moving `path` away. */
+function isBeingMoved(scope: ProjectScope, path: string): boolean {
+  for (const op of pendingOps.values()) {
+    if (sameProjectScope(op.scope, scope) && op.moves(path)) return true;
+  }
+  return false;
+}
+
+/*
+ * ── Reveal intent (follow-up finding 8) ─────────────────────────────────
+ * Selecting, creating or moving a document expands its ancestors in the left
+ * pane. When the document is not in the projection yet (a create racing its
+ * watcher event), the request waits for the snapshot that contains it.
+ */
+const REVEAL_INTENT_MS = 10_000;
+let revealIntent: { scope: ProjectScope; path: string; deadline: number } | null = null;
+
+function revealIfProjected(scope: ProjectScope, path: string): boolean {
+  if (!state.scan || !sameProjectScope(scope, state.scope)) return false;
+  const doc = findDocByPath(state.scan.workspaces, path);
+  if (!doc) return false;
+  leftPanePrefs.revealDocument(scope.root, doc.workspacePath, doc.type, doc.sectionPath);
+  return true;
+}
+
+function applyRevealIntent(): void {
+  const intent = revealIntent;
+  if (!intent) return;
+  if (!sameProjectScope(intent.scope, state.scope) || Date.now() > intent.deadline) {
+    revealIntent = null;
+    return;
+  }
+  if (revealIfProjected(intent.scope, intent.path)) revealIntent = null;
+}
+
+/**
+ * After a snapshot lands, a view scoped to a workspace that no longer exists
+ * (deleted externally, or the whole `.iris/` gone) falls back to the root
+ * hub instead of showing a stale hub, an empty collection, or — once there
+ * are no workspaces at all — the document placeholder (D4, D5). Workspaces
+ * never nest, so root is the only surviving parent.
+ */
+function reconcileViewWithScan(): void {
+  const scan = state.scan;
+  if (state.phase !== 'ready' || !scan || scan.layoutError) return;
+  const view = state.view;
+  const workspacePath =
+    view.kind === 'workspace'
+      ? view.path
+      : view.kind === 'collection' || view.kind === 'todos'
+        ? view.workspacePath
+        : null;
+  if (workspacePath === null) return;
+  // The default workspace's hub is root itself; its collections and todos
+  // still need the workspace to be there.
+  if (view.kind === 'workspace' && workspacePath === DEFAULT_WORKSPACE_PATH) return;
+  if (workspaceExists(scan.workspaces, workspacePath)) return;
+
+  if (view.kind === 'collection') {
+    collectionSelectionByScope.delete(collectionScopeKey(view.type, view.workspacePath));
+  }
+  if (view.kind === 'todos') todosReturnTarget = null;
+  beginNavigationIntent();
+  editorStore.closeSession();
+  setState({ view: { kind: 'root' }, docLoading: false, docError: null });
+}
+
 class IncompleteScanError extends Error {
   constructor(readonly issues: NonNullable<IrisScanResult['completeness']>['issues']) {
     super(
@@ -265,12 +483,11 @@ async function refreshScanProjection(
       ...(options.reason ? { reason: options.reason } : {}),
     }));
     if (!isCurrent()) return 'stale';
-    // An incomplete scan lists unreadable folders as empty: keep what the
-    // last projection showed there instead of "deleting" those documents.
-    const previous = state.scan && sameProjectScope(scope, state.scope) ? state.scan : null;
-    const scan = mergeIncompleteScan(previous, next);
-    reconcileLensPrefs(scope.root, scan.workspaces);
-    setState({ scan });
+    // Older than what another entry point (an open, a restore) already
+    // committed: that newer snapshot stands.
+    if (!commitScan(scope, next)) return 'stale';
+    publish();
+    reconcileViewWithScan();
     if (isIncompleteScan(next)) {
       healthStore.degrade({
         key: 'project-projection', domain: 'project-projection', scope, retry,
@@ -354,8 +571,9 @@ function requestScan(
         } else if (outcome === 'incomplete' || outcome === 'failed') {
           scheduleRetry(lane);
         }
-        if (leftPanePrefs.getMode(scope.root) === 'files') await refreshRawProjection(scope);
-        if (!isLaneCurrent(lane)) return;
+        // The raw tree has its own lane: a slow or hung directory listing must
+        // not hold the document lane (follow-up finding 3).
+        if (leftPanePrefs.getMode(scope.root) === 'files') void requestRawTree(scope);
       } while (lane.dirty);
     } finally {
       lane.inFlight = null;
@@ -377,23 +595,62 @@ function eventScope(event: FsIrisChangedEvent): ProjectScope | null {
 async function refreshRawProjection(scope: ProjectScope): Promise<boolean> {
   if (!sameProjectScope(scope, projectScopeState.get())) return false;
   const isCurrent = rawRequests.begin(scope);
+  setState({ rawTreeStatus: 'loading' });
   try {
-    const rawTree = await window.api.invoke<
+    const rawTree = await withScanTimeout(window.api.invoke<
       { expectedScope: ProjectScope },
       RawTreeNode | null
-    >(CHANNELS.PROJECT_RAW_TREE, { expectedScope: scope });
+    >(CHANNELS.PROJECT_RAW_TREE, { expectedScope: scope }), 'Project file tree');
     if (!isCurrent()) return false;
     reconcileDirectoryPrefs(scope.root, rawTree);
-    setState({ rawTree });
+    setState({ rawTree, rawTreeStatus: 'loaded' });
     healthStore.resolve('project-raw-tree', scope);
     return true;
   } catch (cause) {
-    if (isCurrent()) healthStore.degrade({
-      key: 'project-raw-tree', domain: 'project-projection', cause, scope,
-      retry: async () => { await refreshRawProjection(scope); },
-    });
+    if (isCurrent()) {
+      setState({ rawTreeStatus: 'failed' });
+      healthStore.degrade({
+        key: 'project-raw-tree', domain: 'project-projection', cause, scope,
+        retry: async () => { await requestRawTree(scope); },
+      });
+    }
     return false;
   }
+}
+
+interface RawLane {
+  scope: ProjectScope;
+  inFlight: Promise<boolean> | null;
+  dirty: boolean;
+}
+
+let rawLane: RawLane | null = null;
+
+/** Same coalescing as `requestScan`, for the raw file tree only. */
+function requestRawTree(scope: ProjectScope): Promise<boolean> {
+  if (!sameProjectScope(scope, projectScopeState.get())) return Promise.resolve(false);
+  if (!rawLane || !sameProjectScope(rawLane.scope, scope)) rawLane = { scope, inFlight: null, dirty: false };
+  const lane = rawLane;
+  if (lane.inFlight) {
+    lane.dirty = true;
+    return lane.inFlight;
+  }
+  const run = async (): Promise<boolean> => {
+    let ok = false;
+    try {
+      do {
+        lane.dirty = false;
+        ok = await refreshRawProjection(scope);
+      } while (lane.dirty && rawLane === lane && sameProjectScope(scope, projectScopeState.get()));
+      return ok;
+    } finally {
+      lane.inFlight = null;
+    }
+  };
+  // async-boundary: handled — refreshRawProjection never rejects (failures
+  // become projection health); callers await the stored promise.
+  lane.inFlight = run();
+  return lane.inFlight;
 }
 
 /** A view change may discard the only mounted draft, so it waits for the
@@ -582,9 +839,13 @@ async function navigateToDoc(
 
 function revealDocumentInLeftPane(path: string): void {
   const scope = state.scope;
-  if (!scope || !state.scan) return;
-  const doc = findDocByPath(state.scan.workspaces, path);
-  if (doc) leftPanePrefs.revealDocument(scope.root, doc.workspacePath, doc.type, doc.sectionPath);
+  if (!scope) return;
+  if (revealIfProjected(scope, path)) {
+    if (revealIntent?.path === path) revealIntent = null;
+    return;
+  }
+  // Not projected yet (e.g. created a moment ago): reveal once it is.
+  if (parseDocPath(path)) revealIntent = { scope, path, deadline: Date.now() + REVEAL_INTENT_MS };
 }
 
 function loadCollectionDoc(intent: number, path: string): Promise<boolean> {
@@ -643,24 +904,27 @@ export const projectStore = {
     this.commitOpened(result);
     // Changes that landed while the project was opening were not part of
     // `scan`; their events could not be applied yet. Replay them now.
-    const pending = pendingOpenRefresh;
-    pendingOpenRefresh = null;
-    if (pending && sameProjectScope(pending, result.scope)) {
+    if (takePendingOpenRefresh(result.scope)) {
       void requestScan(result.scope, { reason: 'fs-event' });
     }
   },
 
   commitOpened(result: Omit<ProjectOpenResult, 'projectSettings'>): void {
     const { scan, scope } = result;
-    reconcileLensPrefs(scope.root, scan.workspaces);
     const idempotent = sameProjectScope(scope, state.scope);
     healthStore.resetForScope(scope);
+    // Same scope: a rescan that started after this open's scan may already
+    // have committed a newer snapshot, which then stands (commitScan).
+    commitScan(scope, scan);
     if (idempotent) {
       projectScopeState.set(scope);
       projectScopeState.setSwitching(false);
-      setState({ phase: 'ready', error: null, scope, scan });
+      publish({ phase: 'ready', error: null, scope });
       return;
     }
+    revealIntent = null;
+    activeDocLoad = null;
+    lensPrefs.switchProject(scope.root);
     beginNavigationIntent();
     collectionSelectionByScope.clear();
     todosReturnTarget = null;
@@ -668,18 +932,18 @@ export const projectStore = {
     editorStore.closeSession();
     projectScopeState.set(scope);
     projectScopeState.setSwitching(false);
-    setState({
+    publish({
       phase: 'ready',
       error: null,
       scope,
-      scan,
       rawTree: null,
+      rawTreeStatus: 'idle',
       // An opened folder starts at its hub; no document means no editor pane.
       view: { kind: 'root' },
       docLoading: false,
       docError: null,
     });
-    if (leftPanePrefs.getMode(scope.root) === 'files') void this.refreshRawTree();
+    if (leftPanePrefs.getMode(scope.root) === 'files') void requestRawTree(scope);
   },
 
   handleOpenFailed(message: string): void {
@@ -687,29 +951,39 @@ export const projectStore = {
     setState({ phase: state.scan ? 'ready' : 'error', error: message });
     // The switch rolled back: events the current project received meanwhile
     // were parked as pending; apply them now.
-    const pending = pendingOpenRefresh;
-    pendingOpenRefresh = null;
     const scope = state.scope;
-    if (state.phase === 'ready' && scope && pending && sameProjectScope(pending, scope)) {
+    if (takePendingOpenRefresh(state.phase === 'ready' ? scope : null) && scope) {
       void requestScan(scope, { reason: 'fs-event' });
     }
   },
 
   /** Renderer reload: main already owns the project, so hydrate by query
    *  instead of replaying the external project.open verb. */
-  async restoreActive(scope: ProjectScope): Promise<void> {
+  async restoreActive(scope: ProjectScope, attempt = 0): Promise<void> {
     projectScopeState.set(scope);
     setState({ phase: 'opening', error: null, scope });
     try {
-      const scan = await window.api.invoke<
-        { expectedScope: ProjectScope },
+      // Bounded like every projection query: a restore scan that never
+      // answers must not leave the window "opening" forever.
+      const scan = await withScanTimeout(window.api.invoke<
+        { expectedScope: ProjectScope; reason: ScanReason },
         IrisScanResult
-      >(CHANNELS.PROJECT_SCAN, { expectedScope: scope });
+      >(CHANNELS.PROJECT_SCAN, { expectedScope: scope, reason: 'restore' }));
       if (!sameProjectScope(scope, projectScopeState.get())) return;
       this.handleOpened({ scope, scan, sessions: [] });
     } catch (err) {
       if (!sameProjectScope(scope, projectScopeState.get())) return;
       this.handleOpenFailed(err instanceof Error ? err.message : String(err));
+      // Same bounded retries as a failed scan; a later open/switch wins.
+      const delay = SCAN_RETRY_DELAYS_MS[attempt];
+      if (delay !== undefined) {
+        setTimeout(() => {
+          // Abandoned (another project) or already restored (a snapshot of
+          // this scope was committed meanwhile, e.g. by an open).
+          if (!sameProjectScope(scope, projectScopeState.get()) || sameProjectScope(baseScope, scope)) return;
+          void this.restoreActive(scope, attempt + 1);
+        }, delay);
+      }
     }
   },
 
@@ -720,7 +994,7 @@ export const projectStore = {
    */
   noteUncommittedFsEvent(event: FsIrisChangedEvent): void {
     const scope = eventScope(event);
-    if (scope) pendingOpenRefresh = scope;
+    if (scope) pendingOpenRefresh.add(scopeKey(scope));
   },
 
   /** ISR entry: a batch of .iris/ changes landed — re-project. */
@@ -730,7 +1004,7 @@ export const projectStore = {
     if (state.phase !== 'ready') {
       // Opening/restoring: the scan in flight may already have listed the
       // changed folder. Remember the event instead of dropping it.
-      if (target) pendingOpenRefresh = target;
+      if (target) pendingOpenRefresh.add(scopeKey(target));
       return;
     }
     if (!scope || !target || !sameProjectScope(scope, target)) return;
@@ -764,14 +1038,22 @@ export const projectStore = {
     // reload, conflict flag, unlink) is handled by editorStore via the ISR
     // in cpu/interrupts.ts — not here. But if the selected doc vanished,
     // clear the selection.
+    // A path counts as deleted only if it is still gone NOW: not a document
+    // Iris is moving (followMovedDocs re-targets those, finding 6), and not
+    // present in the latest projection (an unlink followed by a re-create in
+    // a later batch, whose scan already landed).
+    const stillGone = (path: string): boolean =>
+      changeRemovesPath(path, event.changes) &&
+      !isBeingMoved(scope, path) &&
+      !(state.scan && findDocByPath(state.scan.workspaces, path));
     for (const [key, path] of collectionSelectionByScope) {
-      if (changeRemovesPath(path, event.changes)) collectionSelectionByScope.delete(key);
+      if (stillGone(path)) collectionSelectionByScope.delete(key);
     }
 
     const selectedPath = selectedPathForView(state.view);
     const selectedWasDeleted =
       selectedPathBeforeRefresh !== null &&
-      changeRemovesPath(selectedPathBeforeRefresh, event.changes) &&
+      stillGone(selectedPathBeforeRefresh) &&
       selectedPath === selectedPathBeforeRefresh;
     if (selectedWasDeleted) {
       const selectedDeletedSessions = deletedLinkedSessions.filter(
@@ -836,7 +1118,14 @@ export const projectStore = {
           docError: null,
         });
       } else {
-        setState({ view: { kind: 'doc', path: null }, docLoading: false, docError: null });
+        // D1: no empty editor pane — return to the deleted document's
+        // workspace hub while it still exists, otherwise to root.
+        const workspacePath = workspaceOf(selectedPathBeforeRefresh);
+        const view: MainView =
+          workspacePath && state.scan && workspaceExists(state.scan.workspaces, workspacePath)
+            ? hubView(workspacePath)
+            : { kind: 'root' };
+        setState({ view, docLoading: false, docError: null });
       }
     }
   },
@@ -1073,82 +1362,103 @@ export const projectStore = {
   },
 
   /**
-   * Show a document in its target section before doc.move resolves, so a
-   * drop lands at once instead of after the move and a rescan. Scans that
-   * started before the patch are superseded so they cannot paint the old
-   * position back; the caller rescans afterwards either way (followMovedDocs
-   * on success, `rescan()` to roll back on failure).
+   * The scope a new structural action may run in: the committed project, or
+   * null while none is ready or a switch is in progress. Actions capture it
+   * once, before their first await, and pass it along (follow-up finding 2).
    */
-  previewDocMove(path: string, sectionPath: string): boolean {
-    const scope = state.scope;
-    const scan = state.scan;
-    const parsed = parseDocPath(path);
-    if (!scope || !scan || !parsed || parsed.sectionPath === sectionPath) return false;
-    const nextPath = docPath(parsed.workspacePath, parsed.type, sectionPath, parsed.fileName);
-    let found = false;
-    const workspaces = scan.workspaces.map((ws) => {
-      if (ws.path !== parsed.workspacePath) return ws;
-      const docs = ws.docs.map((doc) => {
-        if (doc.path !== path) return doc;
-        found = true;
-        return { ...doc, path: nextPath, sectionPath };
-      });
-      docs.sort((a, b) => a.path.localeCompare(b.path));
-      return { ...ws, docs };
-    });
-    if (!found) return false;
-    scanRequests.begin(scope);
-    setState({ scan: { ...scan, workspaces } });
-    return true;
+  actionScope(): ProjectScope | null {
+    if (state.phase !== 'ready' || projectScopeState.isSwitching()) return null;
+    return state.scope;
+  },
+
+  /** Whether an action started in `scope` may still touch the UI or dispatch. */
+  isActionCurrent(scope: ProjectScope): boolean {
+    return (
+      state.phase === 'ready' &&
+      !projectScopeState.isSwitching() &&
+      sameProjectScope(scope, state.scope) &&
+      sameProjectScope(scope, projectScopeState.get())
+    );
   },
 
   /**
-   * Show a new subsection order at once, before section.reorder resolves.
-   * Mirrors what the scanner will report: listed names get their index,
-   * every other sibling becomes unlisted.
+   * Register a document move before doc.move is dispatched and show it at
+   * once as an overlay. Refused when the target name is already taken in the
+   * projection, or the document is already being moved.
    */
-  previewSectionOrder(target: {
-    workspacePath: string;
-    type: DocType;
-    parentPath: string;
-    names: readonly string[];
-  }): boolean {
-    const scope = state.scope;
-    const scan = state.scan;
-    if (!scope || !scan) return false;
-    const ranks = new Map(target.names.map((name, index) => [name, index]));
-    let changed = false;
-    const workspaces = scan.workspaces.map((ws) => {
-      if (ws.path !== target.workspacePath) return ws;
-      const sections = ws.sections.map((section) => {
-        if (section.type !== target.type || parentSectionPath(section.path) !== target.parentPath) return section;
-        const rank = ranks.get(sectionLeafName(section.path)) ?? null;
-        if (rank === section.rank) return section;
-        changed = true;
-        return { ...section, rank };
-      });
-      return changed ? { ...ws, sections } : ws;
-    });
-    if (!changed) return false;
-    scanRequests.begin(scope);
-    setState({ scan: { ...scan, workspaces } });
-    return true;
+  previewDocMove(
+    scope: ProjectScope,
+    path: string,
+    sectionPath: string,
+  ): { ok: true; opId: string; to: string } | { ok: false; reason: 'conflict' | 'busy' | 'invalid' } {
+    if (!this.isActionCurrent(scope)) return { ok: false, reason: 'invalid' };
+    const to = movedDocPath(path, sectionPath);
+    if (!to || to === path) return { ok: false, reason: 'invalid' };
+    if (isBeingMoved(scope, path)) return { ok: false, reason: 'busy' };
+    const current = state.scan;
+    if (current && moveTargetTaken(current, path, to)) return { ok: false, reason: 'conflict' };
+    const opId = registerOp(scope, { kind: 'docMove', from: path, to, sectionPath }, (candidate) => candidate === path);
+    publish();
+    // The user dropped it there: open the target section.
+    revealDocumentInLeftPane(to);
+    return { ok: true, opId, to };
   },
 
   /**
-   * Follow documents Iris itself moved (doc.move / section.rename): the
-   * open document, the collection selection and remembered selections move
-   * to the new paths instead of reading as deleted. Call right after the
-   * move resolves — before the watcher's unlink batch lands.
+   * Register a move of whole folders (section rename / delete-keep-docs):
+   * no preview, but the fs-event handler must not read the source paths'
+   * unlink as deletions while it runs.
    */
-  async followMovedDocs(moves: readonly DocMove[]): Promise<void> {
-    if (moves.length === 0) return;
+  beginMoveTransaction(scope: ProjectScope, moves: (path: string) => boolean): string {
+    return registerOp(scope, null, moves);
+  },
+
+  /** Show a new subsection order at once, before section.reorder resolves. */
+  previewSectionOrder(
+    scope: ProjectScope,
+    target: { workspacePath: string; type: DocType; parentPath: string; names: readonly string[] },
+  ): string | null {
+    if (!this.isActionCurrent(scope)) return null;
+    const opId = registerOp(scope, { kind: 'sectionOrder', ...target, names: [...target.names] }, () => false);
+    publish();
+    return opId;
+  },
+
+  /**
+   * The operation returned. Success keeps its overlay until a snapshot shows
+   * the result (no jump back to the old position); failure drops it and
+   * rescans so the projection shows the disk again.
+   */
+  settleOp(opId: string, outcome: 'success' | 'failure'): void {
+    const op = pendingOps.get(opId);
+    if (!op) return;
+    if (outcome === 'failure') {
+      dropOp(opId);
+      publish();
+      if (sameProjectScope(op.scope, projectScopeState.get())) void requestScan(op.scope, { reason: 'command' });
+      return;
+    }
+    op.resolved = true;
+    pruneOps();
+    publish();
+  },
+
+  /**
+   * Follow documents Iris itself moved (doc.move / section.rename / delete):
+   * the open document, the collection selection and remembered selections
+   * move to the new paths instead of reading as deleted. Bound to the scope
+   * the move was issued in; a navigation the user made meanwhile wins.
+   */
+  async followMovedDocs(scope: ProjectScope, moves: readonly DocMove[]): Promise<void> {
+    if (!this.isActionCurrent(scope)) return;
     const byFrom = new Map(moves.map((move) => [move.from, move.to]));
     for (const [key, path] of collectionSelectionByScope) {
       const next = byFrom.get(path);
       if (next) collectionSelectionByScope.set(key, next);
     }
-    await this.rescan();
+    const intentBefore = navigationIntent;
+    await requestScan(scope, { reason: 'command' });
+    if (moves.length === 0 || !this.isActionCurrent(scope) || navigationIntent !== intentBefore) return;
     const view = state.view;
     if (view.kind === 'doc' && view.path) {
       const next = byFrom.get(view.path);
@@ -1166,6 +1476,17 @@ export const projectStore = {
         await loadCollectionDoc(intent, next);
       }
     }
+  },
+
+  /** Rescan the project an action ran in (no-op once another one is open). */
+  async rescanScope(scope: ProjectScope, options: { force?: boolean; reason?: ScanReason } = {}): Promise<void> {
+    if (!this.isActionCurrent(scope)) return;
+    await requestScan(scope, { reason: options.reason ?? 'command', ...(options.force ? { force: true } : {}) });
+  },
+
+  /** Expand the left pane to `path`, now or as soon as a snapshot contains it. */
+  revealDoc(scope: ProjectScope, path: string): void {
+    if (sameProjectScope(scope, state.scope)) revealDocumentInLeftPane(path);
   },
 
   /** Explicit re-projection (used by init/workspace commits). */
@@ -1204,7 +1525,7 @@ export const projectStore = {
   async refreshRawTree(): Promise<void> {
     const scope = state.scope;
     if (!scope) return;
-    await refreshRawProjection(scope);
+    await requestRawTree(scope);
   },
 };
 

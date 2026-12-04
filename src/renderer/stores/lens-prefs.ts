@@ -23,9 +23,25 @@ function setState(patch: Partial<LensPrefs>): void {
   subscribers.forEach((cb) => cb());
 }
 
+/**
+ * The text filter belongs to a project: switching projects must not carry a
+ * query over and silently hide the new project's documents (issue
+ * 2026-12-02, follow-up finding 9). Sort order stays global.
+ */
+const filterByProject = new Map<string, Pick<LensPrefs, 'filter' | 'filterOpen'>>();
+let projectRoot: string | null = null;
+
 export const lensPrefs = {
   get(): LensPrefs {
     return state;
+  },
+  /** Save the current project's filter and load (or clear) the next one's. */
+  switchProject(root: string | null): void {
+    if (root === projectRoot) return;
+    if (projectRoot !== null) filterByProject.set(projectRoot, { filter: state.filter, filterOpen: state.filterOpen });
+    projectRoot = root;
+    const next = (root !== null ? filterByProject.get(root) : undefined) ?? { filter: '', filterOpen: false };
+    setState(next);
   },
   toggleSort(): void {
     setState({ sort: state.sort === 'mtime' ? 'alpha' : 'mtime' });

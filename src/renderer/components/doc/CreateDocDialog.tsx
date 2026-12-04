@@ -105,6 +105,10 @@ export function CreateDocDialog(): JSX.Element | null {
 
   const create = async (): Promise<void> => {
     if (!title.trim() || busy) return;
+    // Bound to the project the dialog was submitted in: a create that lands
+    // after a project switch must not navigate the other project.
+    const scope = projectStore.actionScope();
+    if (!scope) return;
     setBusy(true);
     setError(null);
     try {
@@ -114,12 +118,17 @@ export function CreateDocDialog(): JSX.Element | null {
         title: title.trim(),
         ...(sectionPath ? { sectionPath } : {}),
         ...(formatChoice && format === 'html' ? { format } : {}),
+        expectedScope: scope,
       })) as { path: string };
       close();
+      if (!projectStore.isActionCurrent(scope)) return;
       if (t.destination === 'collection') {
-        await projectStore.rescan();
-        void projectStore.selectCollectionDoc(result.path);
+        await projectStore.rescanScope(scope);
+        if (projectStore.isActionCurrent(scope)) void projectStore.selectCollectionDoc(result.path);
       } else {
+        // Selecting reveals the document in the left pane — at once if the
+        // watcher already projected it, else when the snapshot containing it
+        // lands (reveal intent).
         void projectStore.selectDoc(result.path);
       }
     } catch (err) {

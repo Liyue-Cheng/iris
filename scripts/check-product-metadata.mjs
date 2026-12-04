@@ -16,7 +16,7 @@ const packageJson = readJson('package.json');
 const packageLock = readJson('package-lock.json');
 const builder = loadYaml(readText('electron-builder.yml'));
 const license = readText('LICENSE');
-const settingsView = readText('src/renderer/components/settings/SettingsView.tsx');
+const aboutPanel = readText('src/renderer/components/settings/AboutPanel.tsx');
 const i18n = readText('src/shared/i18n/resources.ts');
 
 const expected = {
@@ -71,12 +71,12 @@ const staleLiterals = [
 ];
 for (const literal of staleLiterals) {
   check(
-    !settingsView.includes(literal) && !i18n.includes(literal),
+    !aboutPanel.includes(literal) && !i18n.includes(literal),
     `stale About literal remains in renderer sources: ${literal}`,
   );
 }
 check(
-  !new RegExp(`['\"]v?${packageJson.version.replaceAll('.', '\\.')}['\"]`).test(settingsView),
+  !new RegExp(`['\"]v?${packageJson.version.replaceAll('.', '\\.')}['\"]`).test(aboutPanel),
   'AboutPanel must not hard-code the package version',
 );
 

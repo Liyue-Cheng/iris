@@ -31,6 +31,7 @@ import {
   CircleDot,
   Copy,
   ExternalLink,
+  EyeOff,
   FilePlus,
   FileWarning,
   FolderOpen,
@@ -94,8 +95,8 @@ import {
 } from '@renderer/stores/session-store';
 import type { DocType, IrisDoc, IrisSection, IrisWorkspace } from '@shared/types';
 import { cn } from '@renderer/lib/utils';
-import { docDisplayTitle, isActiveIssue, shouldShowLensStatusBadge } from '@renderer/lib/doc-utils';
-import { useLensPrefs, type LensSort } from '@renderer/stores/lens-prefs';
+import { docDisplayTitle, findDocByPath, isActiveIssue, shouldShowLensStatusBadge } from '@renderer/lib/doc-utils';
+import { lensPrefs, useLensPrefs, type LensSort } from '@renderer/stores/lens-prefs';
 import { useSettings } from '@renderer/stores/settings-store';
 import { openWorkspaceSession } from '@renderer/lib/session-actions';
 import { openIrisAgent } from '@renderer/lib/iris-agent-actions';
@@ -177,6 +178,61 @@ function matchesFilter(doc: IrisDoc, filter: string): boolean {
   return (
     doc.name.toLowerCase().includes(filter) ||
     docDisplayTitle(doc).toLowerCase().includes(filter)
+  );
+}
+
+/** A document or its section name matches the text filter. */
+function matchesLensFilter(doc: IrisDoc, filter: string): boolean {
+  return matchesFilter(doc, filter) || sectionMatchesFilter(doc.sectionPath, filter);
+}
+
+/** Whether a workspace holds anything the current text filter keeps. */
+function workspaceHasFilterHit(ws: IrisWorkspace, filter: string): boolean {
+  return (
+    ws.docs.some((doc) => matchesLensFilter(doc, filter)) ||
+    ws.sections.some((section) => sectionMatchesFilter(section.path, filter))
+  );
+}
+
+/**
+ * Why the selected document has no row in the lens, if it is hidden by a
+ * rule rather than by a fold: its status (the same rule TypeSection applies)
+ * or the text filter. Folds are opened by selection itself.
+ */
+function SelectedDocHiddenNotice({ workspaces }: { workspaces: readonly IrisWorkspace[] }): JSX.Element | null {
+  const { t } = useTranslation();
+  const { view } = useProject();
+  const { filter } = useLensPrefs();
+  const projections = useSessionProjections();
+  const path = view.kind === 'doc' ? view.path : null;
+  const doc = path ? findDocByPath(workspaces, path) : null;
+  if (!doc) return null;
+  const anchored = projections.some(
+    (session) => session.anchor.kind === 'document' && session.anchor.path === doc.path,
+  );
+  const statusHidden =
+    doc.type === 'issue' ? !(isActiveIssue(doc) || anchored) : !isActiveDocumentStatus(doc.status);
+  const filterHidden = filter !== '' && !matchesLensFilter(doc, filter);
+  if (!statusHidden && !filterHidden) return null;
+  return (
+    <div
+      role="status"
+      className="mx-1 flex items-center gap-2 rounded-sm bg-muted px-2 py-1 text-xs text-muted-foreground"
+    >
+      <EyeOff className="h-3.5 w-3.5 shrink-0" />
+      <span className="min-w-0 flex-1">
+        {statusHidden ? t('layout.selectedHiddenByStatus') : t('layout.selectedHiddenByFilter')}
+      </span>
+      {!statusHidden && (
+        <button
+          type="button"
+          className="shrink-0 underline-offset-2 hover:text-foreground hover:underline"
+          onClick={() => lensPrefs.setFilter('')}
+        >
+          {t('layout.clearFilter')}
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -1243,9 +1299,13 @@ function WorkspaceSection({ ws }: { ws: IrisWorkspace }): JSX.Element {
   const { view, scope } = useProject();
   const prefs = useLeftPanePrefs(scope?.root ?? null);
   const projections = useSessionProjections();
+  const { filter } = useLensPrefs();
   const isDefault = ws.isDefault;
   const workspacePath = ws.path;
-  const sectionsOpen = prefs.workspaces[workspacePath] ?? isDefault;
+  // While searching, a folded workspace with hits opens for the duration —
+  // like types and sections do; the stored fold returns with an empty query.
+  const sectionsOpen =
+    (filter !== '' && workspaceHasFilterHit(ws, filter)) || (prefs.workspaces[workspacePath] ?? isDefault);
   const toggleSections = (): void => {
     if (scope) leftPanePrefs.setWorkspaceOpen(scope.root, workspacePath, isDefault, !sectionsOpen);
   };
@@ -1342,6 +1402,7 @@ export function LensTree({ workspaces }: { workspaces: readonly IrisWorkspace[] 
   return (
     <LensActionsContext.Provider value={actions}>
       <div className="space-y-2 px-1 py-1">
+        <SelectedDocHiddenNotice workspaces={workspaces} />
         {workspaces.map((ws) => (
           <WorkspaceSection key={ws.path} ws={ws} />
         ))}

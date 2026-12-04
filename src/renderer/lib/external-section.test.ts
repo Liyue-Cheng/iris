@@ -17,6 +17,10 @@ vi.mock('@renderer/stores/notification-store', async (importOriginal) => {
   return { ...actual, notify: vi.fn(actual.notify) };
 });
 vi.mock('@renderer/stores/editor-store', () => ({ editorStore: {} }));
+// Rows come from the project snapshot (issue 2026-12-02, follow-up finding
+// 10): a rescan re-renders the section with the manifest as listed on "disk".
+const project = vi.hoisted(() => ({ rescanScope: vi.fn() }));
+vi.mock('@renderer/stores/project-store', () => ({ projectStore: project }));
 vi.mock('./external-actions', () => ({
   addExternalPath: vi.fn(), listExternalPaths: vi.fn(),
   externalIdentity: vi.fn((workspacePath: string, entry: { storedPath: string; line: number }) => ({
@@ -68,6 +72,10 @@ beforeEach(async () => {
   lensPrefs.setFilter('');
   vi.mocked(addExternalPath).mockReset().mockResolvedValue(populated.entries[0]!);
   vi.mocked(listExternalPaths).mockReset().mockResolvedValue(populated);
+  project.rescanScope.mockReset().mockImplementation(async () => {
+    const next = await listExternalPaths('.iris/child');
+    root.render(createElement(ExternalSection, { external: next }));
+  });
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -120,7 +128,7 @@ describe('External section and native file drops', () => {
     expect(addExternalPath).toHaveBeenNthCalledWith(1, '.iris/child', 'C:/file.txt');
     expect(addExternalPath).toHaveBeenNthCalledWith(2, '.iris/child', 'C:/folder');
     expect(addExternalPath).toHaveBeenCalledTimes(2);
-    expect(listExternalPaths).toHaveBeenCalledWith('.iris/child');
+    expect(project.rescanScope).toHaveBeenCalledExactlyOnceWith({ root: 'C:/project', generation: 1 });
     expect(host.querySelector('[aria-label="C:/file.txt"]')).not.toBeNull();
     expect(host.querySelector('[role="status"]')).toBeNull();
     expect(region().getAttribute('aria-busy')).toBe('false');
@@ -150,7 +158,7 @@ describe('External section and native file drops', () => {
     vi.mocked(addExternalPath).mockRejectedValueOnce(new Error('write failed'));
     await act(async () => { drag('drop', transfer(['bad.txt', 'folder', 'virtual'])); });
     expect(addExternalPath).toHaveBeenCalledTimes(2);
-    expect(listExternalPaths).toHaveBeenCalledTimes(1);
+    expect(project.rescanScope).toHaveBeenCalledTimes(1);
     expect(notify).toHaveBeenCalledWith(expect.objectContaining({
       title: 'external.addFailed', message: expect.stringContaining('external.dropPathFailed'),
     }));
@@ -185,6 +193,31 @@ describe('External section and native file drops', () => {
     });
     await act(async () => { drag('drop', transfer(['file.txt', 'folder'])); });
     expect(addExternalPath).toHaveBeenCalledTimes(1);
+    expect(project.rescanScope).not.toHaveBeenCalled();
+  });
+});
+
+describe('External rows follow the project snapshot (follow-up finding 10)', () => {
+  it('a slow refresh after an add cannot overwrite a newer snapshot', async () => {
+    let finishRescan!: () => void;
+    project.rescanScope.mockImplementationOnce(() => new Promise<void>((resolve) => {
+      finishRescan = resolve;
+    }));
+    await act(async () => { drag('drop', transfer(['file.txt'])); });
+    expect(project.rescanScope).toHaveBeenCalledTimes(1);
+    // A newer snapshot (with a row added elsewhere) lands while the
+    // add's refresh is still pending.
+    const newer: WorkspaceExternalPaths = {
+      ...populated,
+      entries: [
+        ...populated.entries,
+        { name: 'newer.txt', storedPath: 'C:/newer.txt', absolutePath: 'C:/newer.txt', kind: 'file', exists: true, line: 1, error: null },
+      ],
+    };
+    await act(async () => root.render(createElement(ExternalSection, { external: newer })));
+    await act(async () => finishRescan());
+    expect(host.querySelector('[aria-label="C:/newer.txt"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="C:/file.txt"]')).not.toBeNull();
     expect(listExternalPaths).not.toHaveBeenCalled();
   });
 });

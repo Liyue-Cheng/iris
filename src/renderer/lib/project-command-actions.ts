@@ -15,12 +15,16 @@ export async function runProjectToolbarAction(
   action: ProjectToolbarAction,
   snapshot: ProjectSettingsSnapshot,
 ): Promise<void> {
+  // The command belongs to the project whose toolbar was clicked; a switch
+  // while the save or trust prompt is pending must not run it elsewhere.
+  const scope = projectStore.actionScope();
+  if (!scope) return;
   if (!(await editorStore.flushBeforeSwitch('before-external-action'))) return;
+  if (!projectStore.isActionCurrent(scope)) return;
 
   let approveRevision: string | undefined;
   if (!snapshot.trusted) {
-    const root = projectStore.get().scope?.root;
-    if (!root) return;
+    const root = scope.root;
     const approved = await confirmDialog({
       title: translate('projectSettings.trustTitle'),
       message: translate('projectSettings.trustMessage', {
@@ -35,12 +39,13 @@ export async function runProjectToolbarAction(
       }),
       confirmText: translate('projectSettings.trustAndRun'),
     });
-    if (!approved) return;
+    if (!approved || !projectStore.isActionCurrent(scope)) return;
     approveRevision = snapshot.revision;
   }
 
   if (action.terminal === 'iris' && !(await projectStore.selectRoot())) return;
-  const { cols, rows } = getLastTerminalDims(projectStore.get().scan?.projectRoot, {
+  if (!projectStore.isActionCurrent(scope)) return;
+  const { cols, rows } = getLastTerminalDims(scope.root, {
     kind: 'root-hub',
   });
   const result = await pipeline.dispatch<
@@ -50,9 +55,11 @@ export async function runProjectToolbarAction(
       approveRevision?: string;
       cols: number;
       rows: number;
+      expectedScope: typeof scope;
     },
     ProjectCommandRunResult
   >('project-command.run', {
+    expectedScope: scope,
     actionIndex,
     revision: snapshot.revision,
     ...(approveRevision ? { approveRevision } : {}),

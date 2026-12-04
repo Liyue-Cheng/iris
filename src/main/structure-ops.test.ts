@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { ProjectManager } from './project-manager';
 import { renameNoReplace, TargetExistsError } from './no-replace-rename';
 import { structureLockCount, withStructureLock } from './structure-lock';
+import { logger } from './logger';
 
 vi.mock('./logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 
@@ -171,6 +172,21 @@ describe('concurrent same-name moves never overwrite a document', () => {
     expect(saved).toMatchObject({ status: 'rejected', reason: { code: 'WriteConflict' } });
     expect(await read(`${ISSUE}/a/doc.md`)).toBeNull();
     expect(await read(`${ISSUE}/dest/doc.md`)).toBe('v1\n');
+  });
+});
+
+describe('watcher reconciliation diagnostics', () => {
+  it("a scan right after Iris's own move is not reported as a missed watcher event", async () => {
+    await write(`${ISSUE}/a/doc.md`, 'doc');
+    const manager = await openManager();
+    await manager.scan();
+    vi.mocked(logger.info).mockClear();
+    await manager.moveDoc({ path: `${ISSUE}/a/doc.md`, sectionPath: 'dest' });
+    const result = await manager.scan();
+    expect(result.workspaces[0]!.docs.map((doc) => doc.path)).toContain(`${ISSUE}/dest/doc.md`);
+    const reported = vi.mocked(logger.info).mock.calls.filter(([, message]) =>
+      String(message).includes('no watcher event reported'));
+    expect(reported).toEqual([]);
   });
 });
 
