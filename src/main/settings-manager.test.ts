@@ -46,15 +46,56 @@ describe('agent launcher settings', () => {
     expect(() => validateSettings(normalized)).not.toThrow();
   });
 
-  it('keeps presets independent from the four-item initial launcher list', () => {
+  it('keeps presets independent from the five-item initial launcher list', () => {
     expect(DEFAULT_SETTINGS.agents.map((agent) => agent.id)).toEqual([
       'claude',
       'codex',
-      'gemini',
+      'antigravity',
+      'deepseek-harness',
       'shell',
     ]);
     expect(AGENT_PRESETS.map((preset) => preset.id)).toContain('pi');
     expect(AGENT_PRESETS.length).toBeGreaterThan(DEFAULT_SETTINGS.agents.length);
+    expect(DEFAULT_SETTINGS.agents.find((agent) => agent.id === 'antigravity'))
+      .toEqual({ id: 'antigravity', label: 'Antigravity', command: 'agy' });
+    expect(DEFAULT_SETTINGS.agents.find((agent) => agent.id === 'deepseek-harness'))
+      .toEqual({ id: 'deepseek-harness', label: 'DeepSeek Harness', command: 'dsh --profile tui' });
+  });
+
+  it('migrates the untouched Gemini default, preserving identity and order, and persists once', async () => {
+    const legacy = structuredClone(DEFAULT_SETTINGS);
+    legacy.agents[2] = { id: 'gemini', label: 'gemini', command: 'gemini' };
+    const store = {
+      load: vi.fn(async () => ({ value: legacy, source: 'main' as const })),
+      set: vi.fn(),
+    } as unknown as JsonStore<Settings>;
+    const manager = new SettingsManager(store);
+    await manager.initialize();
+    const expected = structuredClone(legacy.agents);
+    expected[2] = { id: 'gemini', label: 'Antigravity', command: 'agy' };
+    expect(manager.get().agents).toEqual(expected);
+    expect(store.set).toHaveBeenCalledWith(expect.objectContaining({ agents: expected }));
+    legacy.agents = expected;
+    vi.mocked(store.set).mockClear();
+    await manager.initialize();
+    expect(store.set).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ id: 'gemini', label: 'My Gemini', command: 'gemini' }],
+    [{ id: 'gemini', label: 'gemini', command: 'gemini --model custom' }],
+    [{ id: 'custom', label: 'gemini', command: 'gemini' }],
+    [{ id: 'shell', label: 'terminal', command: '' }],
+  ])('preserves customized or removed Gemini launchers: %j', async (...agents) => {
+    const saved = { ...structuredClone(DEFAULT_SETTINGS), agents };
+    const store = {
+      load: vi.fn(async () => ({ value: saved, source: 'main' as const })),
+      set: vi.fn(),
+    } as unknown as JsonStore<Settings>;
+    const manager = new SettingsManager(store);
+    await manager.initialize();
+    expect(manager.get().agents).toEqual(agents);
+    expect(store.set).not.toHaveBeenCalled();
   });
 
   it('persists the normalized launcher list when loading a legacy main file', async () => {

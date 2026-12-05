@@ -198,16 +198,11 @@ export function sectionAncestors(sectionPath: string): string[] {
 
 // ── layout detection ────────────────────────────────────────────────
 
-export const LEGACY_LAYOUT_MESSAGE =
-  `This project uses the legacy ${IRIS_DIR} layout. Iris requires ${DEFAULT_WORKSPACE_PATH}/. ` +
-  `Move the typed folders into ${DEFAULT_WORKSPACE_PATH}/ manually.`;
+export const INVALID_LAYOUT_MESSAGE =
+  `Unsupported ${IRIS_DIR} layout. Expected ${IRIS_DIR}/<workspace>/<type>/, ` +
+  `with the default workspace named exactly "${DEFAULT_WORKSPACE_NAME}".`;
 
-export const MIXED_LAYOUT_MESSAGE =
-  `This project mixes ${IRIS_DIR} layouts: typed folders sit directly under ${IRIS_DIR}/ next to ` +
-  `${DEFAULT_WORKSPACE_PATH}/, or the default workspace folder is not named exactly "${DEFAULT_WORKSPACE_NAME}". ` +
-  `Move every typed folder into ${DEFAULT_WORKSPACE_PATH}/ manually.`;
-
-export type LayoutState = 'none' | 'uninitialized' | 'v2' | 'legacy' | 'mixed';
+export type LayoutState = 'none' | 'uninitialized' | 'v2' | 'invalid';
 
 export interface IrisRootListing {
   /** Directory names directly inside `.iris/` (null when `.iris/` is absent). */
@@ -217,9 +212,8 @@ export interface IrisRootListing {
 /**
  * Classify `.iris/` by its top level only.
  * - none: no `.iris/`.
- * - legacy: typed folders directly under `.iris/` and no default workspace.
- * - mixed: typed folders under `.iris/` AND a default workspace, or a
- *   case-variant of `default` (for example `Default/`) — ambiguous, refused.
+ * - invalid: typed folders directly under `.iris/`, or a case-variant of
+ *   `default` (for example `Default/`).
  * - uninitialized: `.iris/` exists but has no default workspace yet.
  * - v2: `.iris/default/` exists.
  */
@@ -229,9 +223,8 @@ export function classifyLayout(listing: IrisRootListing): LayoutState {
   const defaultVariant = listing.dirs.some(
     (name) => name !== DEFAULT_WORKSPACE_NAME && name.toLowerCase() === DEFAULT_WORKSPACE_NAME,
   );
-  const legacyTypes = listing.dirs.some((name) => isDocType(name.toLowerCase()));
-  if (defaultVariant || (legacyTypes && hasDefault)) return 'mixed';
-  if (legacyTypes) return 'legacy';
+  const misplacedTypes = listing.dirs.some((name) => isDocType(name.toLowerCase()));
+  if (defaultVariant || misplacedTypes) return 'invalid';
   return hasDefault ? 'v2' : 'uninitialized';
 }
 

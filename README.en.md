@@ -62,7 +62,7 @@ Features and regressions are worked from focused documents in Iris, implemented 
 1. Open a local project in Iris.
 2. Initialize the Iris protocol, or use an existing `.iris/` tree.
 3. Create or select an issue, status document, report, or workspace hub.
-4. Launch Claude Code, Codex, Gemini, another CLI, a plain shell, or the experimental Iris Agent from that context.
+4. Launch Claude Code, Codex, Antigravity, another CLI, a plain shell, or the experimental Iris Agent from that context.
 5. Give the agent an instruction. Iris has already supplied the document or workspace context when the configured CLI supports it.
 6. Let the agent edit code and Markdown on disk.
 7. Iris watches the files and re-projects the interface from the new disk state.
@@ -160,7 +160,9 @@ The protocol preserves portability. The app adds workflow efficiency, safety che
 
 ### Agent execution
 
-By default, Iris runs agent commands that are already installed and authenticated on your machine. Default entries include Claude Code, Codex, Gemini, and a plain terminal; the list and command lines are editable.
+By default, Iris runs agent commands that are already installed and authenticated on your machine. Default entries include Claude Code, Codex, Antigravity (agy), DeepSeek Harness, and a plain terminal; the list and command lines are editable.
+
+DeepSeek Harness runs `dsh --profile tui`. Install `dsh` and configure a terminal `tui` profile first, for example with [Turtle UI](https://github.com/turtle1999/turtle-ui#run). This entry launches the terminal interface. Existing launcher lists are preserved; add the DeepSeek Harness preset in settings.
 
 The embedded Iris Agent is disabled by default and requires your own model provider, API key, and model configuration. It supports streaming conversations, image attachments, file operations, managed terminals, subtasks, MCP tools, context compaction, and local session history and recovery. These features remain experimental and are intended for testing and feedback.
 

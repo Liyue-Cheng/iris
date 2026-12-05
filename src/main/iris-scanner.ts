@@ -12,8 +12,8 @@
  *   - Typed folders exist only directly under a workspace root.
  *   - Every directory below a typed folder is a section, whatever its name:
  *     `issue/report/` is the section `report`, never a re-typed subtree.
- *   - The legacy layout (typed folders directly under `.iris/`) is refused
- *     with a LegacyLayout error and no partial projection. See
+ *   - Invalid root structures are refused with an InvalidLayout error
+ *     and no partial projection. See
  *     src/shared/layout.ts for the grammar.
  *
  *   Keys are hard (folder names, frontmatter keys parsed literally); values
@@ -50,8 +50,7 @@ import {
   DEFAULT_WORKSPACE_NAME,
   IRIS_DIR,
   isDocType,
-  LEGACY_LAYOUT_MESSAGE,
-  MIXED_LAYOUT_MESSAGE,
+  INVALID_LAYOUT_MESSAGE,
   validateWorkspaceName,
   workspaceRootPath,
   type LayoutState,
@@ -444,8 +443,7 @@ function typedChildren(listing: DirListing): { name: DocType; abs: string }[] {
 }
 
 function layoutError(state: LayoutState): IrisLayoutError | null {
-  if (state === 'legacy') return { code: 'LegacyLayout', message: LEGACY_LAYOUT_MESSAGE };
-  if (state === 'mixed') return { code: 'MixedLayout', message: MIXED_LAYOUT_MESSAGE };
+  if (state === 'invalid') return { code: 'InvalidLayout', message: INVALID_LAYOUT_MESSAGE };
   return null;
 }
 

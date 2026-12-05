@@ -263,8 +263,22 @@ function AssetPanelContent({
           )}
         </div>
 
-        <div className="truncate border-t px-5 py-3 font-mono text-[11px] text-muted-foreground">
-          {inventory?.directoryPath ?? docPath}
+        <div className="flex items-center gap-3 border-t px-5 py-3">
+          <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground" title={inventory?.directoryPath ?? docPath}>
+            {inventory?.directoryPath ?? docPath}
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            className="shrink-0"
+            disabled={!inventory}
+            onClick={() => {
+              if (inventory) void openProjectItem(inventory.directoryPath);
+            }}
+          >
+            <FolderOpen />
+            {t('editor.openAssetFolder')}
+          </Button>
         </div>
       </DialogContent>
     </Dialog>

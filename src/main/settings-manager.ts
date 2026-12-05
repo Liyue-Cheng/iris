@@ -92,7 +92,7 @@ export const DEFAULT_SETTINGS: Settings = {
     mcpServers: [],
   },
   agents: AGENT_PRESETS.filter((preset) =>
-    ['claude', 'codex', 'gemini', 'shell'].includes(preset.id),
+    ['claude', 'codex', 'antigravity', 'deepseek-harness', 'shell'].includes(preset.id),
   ).map((preset) => ({ ...preset })),
   advanced: {
     activeIdleThresholdSeconds: 2,
@@ -162,6 +162,18 @@ export class SettingsManager extends EventEmitter {
           ('injection' in agent || 'onExit' in agent),
       );
     const merged = normalizeAgentSettings(loaded);
+    // Only migrate the untouched built-in Gemini launcher on load. Keep its
+    // stable id for session references, and leave user-edited launchers alone.
+    let migratedGemini = false;
+    if (Array.isArray(merged.agents)) {
+      merged.agents = merged.agents.map((agent) => {
+        if (agent?.id !== 'gemini' || agent.label !== 'gemini' || agent.command !== 'gemini') {
+          return agent;
+        }
+        migratedGemini = true;
+        return { ...agent, label: 'Antigravity', command: 'agy' };
+      });
+    }
     const retiredTheme = RETIRED_THEMES[merged.appearance.theme];
     if (retiredTheme) merged.appearance.theme = retiredTheme;
     const legacyUiFont = merged.appearance.uiFontFamily.trim() === LEGACY_DEFAULT_UI_FONT;
@@ -175,7 +187,7 @@ export class SettingsManager extends EventEmitter {
     }
     validateSettings(merged);
     this.settings = merged;
-    if ((hadLegacyAgentFields || retiredTheme || legacyUiFont) && result.source === 'main') {
+    if ((hadLegacyAgentFields || migratedGemini || retiredTheme || legacyUiFont) && result.source === 'main') {
       this.store.set(structuredClone(merged));
     }
     return result.source;

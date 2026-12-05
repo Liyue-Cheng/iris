@@ -160,7 +160,8 @@ export interface AgentConfig {
 export const AGENT_PRESETS: readonly AgentConfig[] = [
   { id: 'claude', label: 'claude', command: 'claude' },
   { id: 'codex', label: 'codex', command: 'codex' },
-  { id: 'gemini', label: 'gemini', command: 'gemini' },
+  { id: 'antigravity', label: 'Antigravity', command: 'agy' },
+  { id: 'deepseek-harness', label: 'DeepSeek Harness', command: 'dsh --profile tui' },
   { id: 'qwen', label: 'qwen', command: 'qwen' },
   { id: 'cursor', label: 'cursor', command: 'cursor-agent' },
   { id: 'pi', label: 'pi', command: 'pi' },
@@ -573,7 +574,7 @@ export interface SectionDeleteResult extends DocMoveResult {
 
 /** Why a project's .iris/ cannot be projected (the App refuses to open it). */
 export interface IrisLayoutError {
-  code: 'LegacyLayout' | 'MixedLayout';
+  code: 'InvalidLayout';
   message: string;
 }
 

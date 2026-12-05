@@ -189,7 +189,7 @@ describe('layout v2 grammar', () => {
     expect(defaultWs(scan).docs.map((d) => d.path)).toEqual(['.iris/default/issue/kept.md']);
   });
 
-  it('refuses the legacy layout with LegacyLayout and no partial projection', async () => {
+  it('refuses the legacy layout with InvalidLayout and no partial projection', async () => {
     temp = await createTempDataDir('iris-scanner-legacy-');
     await writeDoc(temp, '.iris/issue/old.md');
     await writeDoc(temp, '.iris/spike/issue/s.md');
@@ -198,21 +198,21 @@ describe('layout v2 grammar', () => {
     const scan = await scanProject(temp);
     expect(scan.hasIris).toBe(true);
     expect(scan.workspaces).toEqual([]);
-    expect(scan.layoutError).toMatchObject({ code: 'LegacyLayout' });
-    expect(scan.layoutError?.message).toContain('.iris/default/');
+    expect(scan.layoutError).toMatchObject({ code: 'InvalidLayout' });
+    expect(scan.layoutError?.message).toContain('Unsupported .iris layout');
     expect(await fs.readdir(join(temp, '.iris'))).toEqual(before);
-    expect(await detectLayout(temp)).toBe('legacy');
+    expect(await detectLayout(temp)).toBe('invalid');
   });
 
   it('refuses a mixed layout and a case-variant default folder', async () => {
     temp = await createTempDataDir('iris-scanner-mixed-');
     await writeDoc(temp, '.iris/issue/old.md');
     await writeDoc(temp, '.iris/default/issue/new.md');
-    expect((await scanProject(temp)).layoutError).toMatchObject({ code: 'MixedLayout' });
+    expect((await scanProject(temp)).layoutError).toMatchObject({ code: 'InvalidLayout' });
 
     await fs.rm(join(temp, '.iris'), { recursive: true });
     await writeDoc(temp, '.iris/Default/issue/new.md');
-    expect((await scanProject(temp)).layoutError).toMatchObject({ code: 'MixedLayout' });
+    expect((await scanProject(temp)).layoutError).toMatchObject({ code: 'InvalidLayout' });
   });
 
   it('treats .iris/ without a default workspace as uninitialized', async () => {

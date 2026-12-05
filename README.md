@@ -62,7 +62,7 @@ Iris 完全通过自身工作流进行开发。本仓库的 [`.iris/`](./.iris/)
 1. 在 Iris 中打开一个本地项目。
 2. 初始化 Iris 协议，或使用已有的 `.iris/` 目录树。
 3. 创建或选择 issue、status、report 或 workspace hub。
-4. 从该上下文启动 Claude Code、Codex、Gemini、其他 CLI、普通 shell，或选择实验性的 Iris Agent。
+4. 从该上下文启动 Claude Code、Codex、Antigravity、其他 CLI、普通 shell，或选择实验性的 Iris Agent。
 5. 向 Agent 提出指令。对于支持的 CLI，Iris 已经提供当前文档或工作区上下文。
 6. 让 Agent 直接修改磁盘上的代码和 Markdown。
 7. Iris 监听文件变化，并重新投影界面状态。
@@ -158,7 +158,9 @@ Electron 应用是协议的参考实现和操作控制面，提供：
 
 ### Agent 执行
 
-Iris 默认运行你已经安装并完成认证的 Agent 命令。默认配置包括 Claude Code、Codex、Gemini 和普通终端，所有条目和命令行都可以编辑。
+Iris 默认运行你已经安装并完成认证的 Agent 命令。默认配置包括 Claude Code、Codex、Antigravity（agy）、DeepSeek Harness 和普通终端，所有条目和命令行都可以编辑。
+
+DeepSeek Harness 使用 `dsh --profile tui`，需事先安装 `dsh` 并配置终端 `tui` profile（例如 [Turtle UI](https://github.com/turtle1999/turtle-ui#run)）。该入口运行终端界面。已有启动器列表不会自动追加新预设，可在设置中添加 DeepSeek Harness。
 
 内置 Iris Agent 默认关闭，需要自行配置模型供应商、API Key 和模型。它提供流式对话、图片附件、文件读写、受管终端、子任务、MCP 工具接入、上下文压缩及本地会话历史恢复。该功能仍处于实验阶段，适合试用和反馈。
 

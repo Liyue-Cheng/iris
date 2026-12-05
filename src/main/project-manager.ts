@@ -163,7 +163,7 @@ export class ProjectError<TDetails = unknown> extends AppError<TDetails> {
       | 'WriteConflict'
       | 'WriteFailed'
       | 'InvalidPayload'
-      | 'LegacyLayout',
+      | 'InvalidLayout',
     message: string,
     options: {
       domain?: AppErrorDomain;
@@ -611,7 +611,7 @@ export class ProjectManager extends EventEmitter {
     ) {
       throw new ProjectError('InvalidPayload', mainT('error.projectCreatePayload'));
     }
-    await this.requireV2Layout(root);
+    await this.requireValidLayout(root);
     const extension = format === 'html' ? '.html' : '.md';
     const slug = slugify(title);
     const today = new Date();
@@ -724,7 +724,7 @@ export class ProjectManager extends EventEmitter {
     if (!parsed || target === null || !isIrisDocFileName(parsed.fileName)) {
       throw new ProjectError('InvalidPayload', mainT('error.projectMovePayload'));
     }
-    await this.requireV2Layout(root);
+    await this.requireValidLayout(root);
     if (target === parsed.sectionPath) return { moves: [] };
 
     const from = payload.path.replace(/\\/g, '/');
@@ -818,7 +818,7 @@ export class ProjectManager extends EventEmitter {
     ) {
       throw new ProjectError('InvalidPayload', mainT('error.sectionReorderPayload'));
     }
-    await this.requireV2Layout(root);
+    await this.requireValidLayout(root);
     const parentRel = sectionDirPath(workspacePath, type, parentPath);
     const parentAbs = this.resolveInside(root, parentRel);
     const entries = await fs.readdir(parentAbs, { withFileTypes: true }).catch(() => null);
@@ -888,7 +888,7 @@ export class ProjectManager extends EventEmitter {
     ) {
       throw new ProjectError('InvalidPayload', mainT('error.sectionCreatePayload'));
     }
-    await this.requireV2Layout(root);
+    await this.requireValidLayout(root);
     const rel = sectionDirPath(workspacePath, type, sectionPath);
     const abs = this.resolveInside(root, rel);
     // Case-insensitive collision check against the would-be siblings.
@@ -927,7 +927,7 @@ export class ProjectManager extends EventEmitter {
     ) {
       throw new ProjectError('InvalidPayload', mainT('error.sectionRenamePayload'));
     }
-    await this.requireV2Layout(root);
+    await this.requireValidLayout(root);
     const parent = parentSectionPath(sectionPath);
     const nextPath = parent === '' ? newName : `${parent}/${newName}`;
     if (nextPath === sectionPath) return { moves: [], sectionPath };
@@ -999,7 +999,7 @@ export class ProjectManager extends EventEmitter {
     ) {
       throw new ProjectError('InvalidPayload', mainT('error.sectionDeletePayload'));
     }
-    await this.requireV2Layout(root);
+    await this.requireValidLayout(root);
     const rel = sectionDirPath(workspacePath, type, sectionPath);
     const abs = this.resolveInside(root, rel);
     const stat = await fs.lstat(abs).catch(() => null);
@@ -1176,11 +1176,11 @@ export class ProjectManager extends EventEmitter {
     return this.structural(() => this.createWorkspaceUnlocked(payload));
   }
 
-  /** Refuse writes into a project whose .iris/ is not layout v2. */
-  private async requireV2Layout(root: string): Promise<void> {
+  /** Refuse writes into a project with an invalid .iris/ structure. */
+  private async requireValidLayout(root: string): Promise<void> {
     const state = await detectLayout(root);
-    if (state === 'legacy' || state === 'mixed') {
-      throw new ProjectError('LegacyLayout', mainT('error.projectLegacyLayout'));
+    if (state === 'invalid') {
+      throw new ProjectError('InvalidLayout', mainT('error.projectInvalidLayout'));
     }
   }
 
@@ -1195,7 +1195,7 @@ export class ProjectManager extends EventEmitter {
    */
   async initIris(): Promise<ProjectInitResult> {
     const root = this.requireRoot();
-    await this.requireV2Layout(root);
+    await this.requireValidLayout(root);
     const defaultAbs = this.resolveInside(root, DEFAULT_WORKSPACE_PATH);
 
     const createdFolders: string[] = [];
@@ -1606,7 +1606,7 @@ export class ProjectManager extends EventEmitter {
     if (nameError === 'reserved') {
       throw new ProjectError('InvalidPayload', mainT('error.workspaceReservedName', { name: trimmed }));
     }
-    await this.requireV2Layout(root);
+    await this.requireValidLayout(root);
     const wsPath = workspaceRootPath(trimmed);
     const wsAbs = this.resolveInside(root, wsPath);
     // Case-insensitive collision check, so `Spike` and `spike` cannot both

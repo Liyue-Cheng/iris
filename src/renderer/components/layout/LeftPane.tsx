@@ -509,9 +509,8 @@ export function LeftPane(): JSX.Element {
 
           {phase === 'ready' && scan?.layoutError && (
             <EmptyState>
-              <p className="font-medium text-destructive">{t('layout.legacyLayoutTitle')}</p>
-              <p className="max-w-56 text-muted-foreground">{scan.layoutError.message}</p>
-              <p className="max-w-56 text-muted-foreground">{t('layout.legacyLayoutHint')}</p>
+              <p className="font-medium text-destructive">{t('layout.invalidLayoutTitle')}</p>
+              <p className="max-w-56 text-muted-foreground">{t('layout.invalidLayoutHint')}</p>
             </EmptyState>
           )}
 

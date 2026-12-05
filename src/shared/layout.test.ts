@@ -84,9 +84,9 @@ describe('classifyLayout', () => {
     expect(classifyLayout({ dirs: null })).toBe('none');
     expect(classifyLayout({ dirs: [] })).toBe('uninitialized');
     expect(classifyLayout({ dirs: ['default', 'peer'] })).toBe('v2');
-    expect(classifyLayout({ dirs: ['issue', 'spike'] })).toBe('legacy');
-    expect(classifyLayout({ dirs: ['issue', 'default'] })).toBe('mixed');
-    expect(classifyLayout({ dirs: ['Default'] })).toBe('mixed');
+    expect(classifyLayout({ dirs: ['issue', 'spike'] })).toBe('invalid');
+    expect(classifyLayout({ dirs: ['issue', 'default'] })).toBe('invalid');
+    expect(classifyLayout({ dirs: ['Default'] })).toBe('invalid');
   });
 });
 

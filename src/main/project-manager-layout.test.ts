@@ -279,11 +279,11 @@ describe('legacy layout', () => {
     await fs.mkdir(join(dir, '.iris', 'issue'), { recursive: true });
     await expect(
       manager.createDoc({ workspacePath: '.iris/default', type: 'issue', title: 'x' }),
-    ).rejects.toMatchObject({ code: 'LegacyLayout' });
-    await expect(manager.createWorkspace({ name: 'spike' })).rejects.toMatchObject({ code: 'LegacyLayout' });
-    await expect(manager.initIris()).rejects.toMatchObject({ code: 'LegacyLayout' });
+    ).rejects.toMatchObject({ code: 'InvalidLayout' });
+    await expect(manager.createWorkspace({ name: 'spike' })).rejects.toMatchObject({ code: 'InvalidLayout' });
+    await expect(manager.initIris()).rejects.toMatchObject({ code: 'InvalidLayout' });
     await expect(manager.moveDoc({ path: doc, sectionPath: 'a' })).rejects.toMatchObject({
-      code: 'LegacyLayout',
+      code: 'InvalidLayout',
     });
   });
 
@@ -295,7 +295,7 @@ describe('legacy layout', () => {
       await fs.writeFile(join(legacy, '.iris', 'issue', 'a.md'), 'a');
       await fs.writeFile(join(legacy, 'AGENTS.md'), '# agents\n');
       const scan = await other.open(legacy);
-      expect(scan.layoutError?.code).toBe('LegacyLayout');
+      expect(scan.layoutError?.code).toBe('InvalidLayout');
       expect((await fs.readdir(join(legacy, '.iris'))).sort()).toEqual(['issue']);
       expect(await fs.readFile(join(legacy, 'AGENTS.md'), 'utf8')).toBe('# agents\n');
     } finally {
