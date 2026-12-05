@@ -116,6 +116,7 @@ const VALID_THEMES: ThemeId[] = [
   'tokyo-night',
   'catppuccin-mocha',
   'catppuccin-latte',
+  'iris',
   'paper',
   'drenched-blossoms',
 ];

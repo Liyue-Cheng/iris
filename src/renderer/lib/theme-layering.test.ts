@@ -136,6 +136,16 @@ const THEMES = Object.keys(THEME_BASE_COLORS) as ThemeId[];
 const onShell = onShellDeclarations();
 
 describe('layered-style theme colours', () => {
+  it('Iris text, actions and syntax colours remain readable on porcelain', () => {
+    const color = makeResolver(themeDeclarations('iris'));
+    const background = color('var(--background)');
+    for (const token of ['--foreground', '--muted-foreground', '--rp-iris', '--rp-rose', '--rp-gold', '--rp-pine', '--rp-foam']) {
+      expect(contrast(color(`var(${token})`), background), token).toBeGreaterThanOrEqual(4.5);
+    }
+    expect(contrast(color('var(--primary)'), color('var(--primary-foreground)'))).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(color('var(--destructive)'), color('var(--destructive-foreground)'))).toBeGreaterThanOrEqual(4.5);
+  });
+
   it('.iris-on-shell re-scopes hover, selection and inset surfaces', () => {
     expect(onShell.get('--muted')).toBe('var(--shell-hover)');
     expect(onShell.get('--accent')).toBe('var(--shell-active)');
@@ -156,7 +166,9 @@ describe('layered-style theme colours', () => {
       hex(THEME_BASE_COLORS[theme].background).slice(0, 3),
     );
 
-    expect(contrast(raised, shell), 'raised / shell').toBeGreaterThanOrEqual(1.04);
+    // Iris intentionally shares one white surface across the existing layout.
+    if (theme === 'iris') expect(raised).toEqual(shell);
+    else expect(contrast(raised, shell), 'raised / shell').toBeGreaterThanOrEqual(1.04);
     expect(contrast(over(color('var(--shell-hover)'), shell), shell), 'hover / shell')
       .toBeGreaterThanOrEqual(1.08);
     expect(contrast(over(color('var(--shell-active)'), shell), shell), 'selected / shell')

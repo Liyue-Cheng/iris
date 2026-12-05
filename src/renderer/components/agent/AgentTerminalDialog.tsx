@@ -251,7 +251,7 @@ function AgentTerminalPane({
   };
 
   return (
-    <div className="relative h-full min-h-0 bg-background">
+    <div className="iris-terminal-scope relative h-full min-h-0 bg-background">
       {recovery && <TerminalRecoveryBanner recovery={recovery} retry={() => {
         // async-boundary: handled - the replay controller reports recovery failures.
         void replayRef.current?.retryRecovery();

@@ -39,7 +39,8 @@ const THEME_META: Record<ThemeId, { label: string; icon: typeof Moon; toneKey: T
   'tokyo-night': { label: 'Tokyo Night', icon: Moon, toneKey: 'settings.dark' },
   'catppuccin-mocha': { label: 'Catppuccin Mocha', icon: Moon, toneKey: 'settings.dark' },
   'catppuccin-latte': { label: 'Catppuccin Latte', icon: Sun, toneKey: 'settings.light' },
-  'paper': { label: 'Paper', icon: Sun, toneKey: 'settings.lightDefault' },
+  iris: { label: 'Iris', icon: Sun, toneKey: 'settings.lightDefault' },
+  'paper': { label: 'Paper', icon: Sun, toneKey: 'settings.light' },
   'drenched-blossoms': { label: 'Drenched Blossoms', icon: Sun, toneKey: 'settings.light' },
 };
 
@@ -61,6 +62,7 @@ const THEME_COLORS: Record<ThemeId, [string, string, string, string, string]> = 
   'tokyo-night':      ['#1a1b26', '#16161e', '#bb9af7', '#7dcfff', '#ff9e64'],
   'catppuccin-mocha': ['#1e1e2e', '#181825', '#cba6f7', '#94e2d5', '#fab387'],
   'catppuccin-latte': ['#eff1f5', '#e6e9ef', '#8839ef', '#179299', '#fe640b'],
+  iris:              ['#fcfcf9', '#fcfcf9', '#167d88', '#7568ad', '#c27635'],
   'paper':            ['#ffffff', '#fafaf8', '#b9573a', '#2f6f8f', '#d97757'],
   'drenched-blossoms': ['#fdfaf6', '#faf2f1', '#a63b58', '#2f6b7c', '#e07a8c'],
 };
@@ -80,6 +82,10 @@ function ThemeSwatch({ id }: { id: ThemeId }): JSX.Element {
         <span className="h-1.5 w-1/2 rounded-full opacity-80" style={{ backgroundColor: info }} />
         <span className="h-1.5 w-2/3 rounded-full opacity-60" style={{ backgroundColor: secondary }} />
       </span>
+      {id === 'iris' && <span className="flex w-1/3 flex-col justify-center gap-1.5 bg-[#26242d] px-2">
+        <span className="h-1 w-full rounded bg-[#6dc8c7]" />
+        <span className="h-1 w-2/3 rounded bg-[#eac45c]" />
+      </span>}
     </span>
   );
 }

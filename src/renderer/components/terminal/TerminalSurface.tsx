@@ -19,7 +19,7 @@ export function TerminalSurface({
   return (
     <div
       ref={hostRef}
-      className="h-full w-full px-1 pt-1"
+      className="iris-terminal-surface h-full w-full px-1 pt-1"
       style={revealed ? undefined : { opacity: 0 }}
       onContextMenu={onContextMenu}
       onWheel={onWheel}

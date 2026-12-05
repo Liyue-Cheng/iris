@@ -13,14 +13,14 @@ describe('theme catalog', () => {
     expect([...listed].sort()).toEqual([...all].sort());
   });
 
-  it('puts each theme in the group matching its tone', () => {
-    for (const id of LIGHT_THEMES) expect(isLightTheme(id), id).toBe(true);
+  it('uses matching terminal tones except the intentionally mixed Iris theme', () => {
+    for (const id of LIGHT_THEMES) expect(isLightTheme(id), id).toBe(id !== 'iris');
     for (const id of DARK_THEMES) expect(isLightTheme(id), id).toBe(false);
   });
 
-  it('leads the light group with the default Paper theme', () => {
-    expect(DEFAULT_THEME).toBe('paper');
-    expect(LIGHT_THEMES[0]).toBe('paper');
+  it('leads the light group with the default Iris theme', () => {
+    expect(DEFAULT_THEME).toBe('iris');
+    expect(LIGHT_THEMES[0]).toBe('iris');
     expect(DARK_THEMES[0]).toBe('saas-dark');
   });
 });

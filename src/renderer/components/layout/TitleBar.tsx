@@ -49,6 +49,7 @@ const THEME_LABELS: Record<ThemeId, { label: string; icon: typeof Moon }> = {
   'tokyo-night': { label: 'Tokyo Night', icon: Moon },
   'catppuccin-mocha': { label: 'Catppuccin Mocha', icon: Moon },
   'catppuccin-latte': { label: 'Catppuccin Latte', icon: Sun },
+  iris: { label: 'Iris', icon: Sun },
   paper: { label: 'Paper', icon: Sun },
   'drenched-blossoms': { label: 'Drenched Blossoms', icon: Sun },
 };
