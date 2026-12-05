@@ -650,7 +650,7 @@ export function TerminalView({ sessionId }: { sessionId: string }): JSX.Element 
   }, [settings]);
 
   return (
-    <div className="iris-terminal-scope relative h-full w-full">
+    <div className="relative h-full w-full">
       {disconnected && (
         <div role="alert" className="absolute inset-x-0 top-0 z-40 border-b border-destructive/30 bg-destructive/90 px-3 py-1.5 text-xs text-destructive-foreground">
           {t('errors.sessionDisconnected')}

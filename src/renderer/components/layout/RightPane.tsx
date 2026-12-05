@@ -191,9 +191,9 @@ export function RightPane(): JSX.Element {
   };
 
   return (
-    <div className={`flex h-full flex-col bg-background ${shownItem?.kind !== 'iris-agent' ? 'iris-terminal-scope' : ''}`}>
+    <div className="flex h-full flex-col bg-background">
       {/* Terminal banner — aligned (h-11) with the other panes' first rows. */}
-      <div className="iris-session-toolbar flex h-11 shrink-0 items-center gap-1 px-2">
+      <div className="flex h-11 shrink-0 items-center gap-1 px-2">
         {shownItem ? (
           <ContextMenu>
             <ContextMenuTrigger asChild>

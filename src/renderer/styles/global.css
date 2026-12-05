@@ -1013,28 +1013,7 @@ button:focus-visible .iris-status-badge {
   color-scheme: light;
 }
 
-/* Iris: porcelain surfaces and distinct, flat keyboard-inspired hues. */
-[data-theme='iris'] {
-  --color-bg-primary: #fcfcf9;
-  --color-bg-secondary: #fcfcf9;
-  --color-bg-elevated: #fcfcf9;
-  --color-bg-hover: #e5ece8;
-  --color-bg-active: #c2dfdb;
-  --color-bg-strong: #a6c4be;
-  --color-text-primary: #303c40;
-  --color-text-secondary: #536267;
-  --color-text-muted: #657176;
-  --color-danger: #b73d49;
-  --color-warning: #956415;
-  --color-success: #36794c;
-  --color-info: #167d88;
-  --color-accent-secondary: #ad5927;
-  --color-accent-special: #167d88;
-  color-scheme: light;
-}
-
 /* Shared Iris token adapter for the semantic-token palettes above. */
-[data-theme='iris'],
 [data-theme='saas-light'],
 [data-theme='saas-dark'],
 [data-theme='cutie'],
@@ -1581,7 +1560,7 @@ button:focus-visible .iris-status-badge {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background-color: var(--scrollbar-thumb, var(--rp-highlight-med));
+  background-color: var(--rp-highlight-med);
   border-radius: 5px;
   /* transparent border + content-box clip: slim 6px visual bar,
      full 10px hit target */
@@ -1589,7 +1568,7 @@ button:focus-visible .iris-status-badge {
   background-clip: content-box;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background-color: var(--scrollbar-thumb-hover, var(--rp-highlight-high));
+  background-color: var(--rp-highlight-high);
 }
 ::-webkit-scrollbar-corner {
   background: transparent;
@@ -1652,66 +1631,3 @@ button:focus-visible .iris-status-badge {
 .mac-caption:focus-visible > svg { opacity: 1; }
 .mac-caption:active::before { filter: brightness(0.85); }
 .mac-caption-group[data-focused='false']:not(:hover) .mac-caption::before { background: #a8a8a8; }
-
-/* Iris overrides follow the shared adapter, including legacy syntax tokens. */
-[data-theme='iris'] {
-  --shell: #fcfcf9;
-  --shell-hover: #dfe9e4;
-  --shell-active: #c2dfdb;
-  --border: #dde2de;
-  --border-subtle: #e7ebe7;
-  --border-raised: #dde2de;
-  --input: #b7c5c0;
-  --rp-iris: #7568ad;
-  --rp-rose: #ad5927;
-  --status-review: #7568ad;
-  --iris-type-status: #4b9161;
-  --iris-type-issue: #c27635;
-  --iris-type-report: #8071ba;
-  --iris-type-misc: #657176;
-  --scrollbar-thumb: #a399be;
-  --scrollbar-thumb-hover: #8071a5;
-}
-
-/* Scoped semantic tokens prevent dark terminal controls inheriting light text.
- * Portaled menus intentionally keep the global porcelain surface. */
-[data-theme='iris'] .iris-terminal-scope {
-  color-scheme: dark;
-  --background: #26242d;
-  --foreground: #e8e5ed;
-  --card: #302d38;
-  --card-foreground: #e8e5ed;
-  --popover: #302d38;
-  --popover-foreground: #e8e5ed;
-  --primary: #6dc8c7;
-  --primary-foreground: #26242d;
-  --secondary: #37333f;
-  --secondary-foreground: #e8e5ed;
-  --muted: #37333f;
-  --muted-foreground: #b2adbe;
-  --accent: #494254;
-  --accent-foreground: #e8e5ed;
-  --destructive: #ef8389;
-  --destructive-foreground: #26242d;
-  --border: #494352;
-  --input: #807591;
-  --ring: #6dc8c7;
-  --rp-base: #26242d;
-  --rp-surface: #302d38;
-  --rp-overlay: #37333f;
-  --rp-text: #e8e5ed;
-  --rp-subtle: #b2adbe;
-  --rp-muted: #b2adbe;
-  --rp-highlight-low: #37333f;
-  --rp-highlight-med: #494254;
-  --rp-highlight-high: #807591;
-  --rp-love: #ef8389;
-  --rp-gold: #eac45c;
-  --rp-pine: #8fc79e;
-  --rp-foam: #6dc8c7;
-  --rp-iris: #b3a3e4;
-  --rp-rose: #efad78;
-  background: var(--background);
-  color: var(--foreground);
-}
-[data-theme='iris'] .iris-terminal-surface { background: #26242d; }

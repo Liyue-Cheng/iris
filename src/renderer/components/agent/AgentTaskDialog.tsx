@@ -140,7 +140,7 @@ export function AgentTaskDialog({
       bodyClassName="flex min-h-0 flex-1 flex-col"
       onClose={onClose}
     >
-      <div className="iris-terminal-scope relative min-h-0 flex-1 bg-background">
+      <div className="relative min-h-0 flex-1 bg-background">
         <TerminalSurface hostRef={hostRef} revealed />
         {state.text === '' && !error && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-muted-foreground">

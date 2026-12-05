@@ -461,17 +461,6 @@ export const XTERM_THEMES: Record<ThemeId, XtermTheme> = {
     brightWhite: '#4c4f69',
     extendedAnsi: LIGHT_EXTENDED_ANSI,
   },
-  iris: {
-    background: '#26242d', foreground: '#e8e5ed',
-    cursor: '#6dc8c7', cursorAccent: '#26242d', selectionBackground: '#494254',
-    scrollbarSliderBackground: '#807591', scrollbarSliderHoverBackground: '#a399be',
-    scrollbarSliderActiveBackground: '#b2adbe', overviewRulerBorder: '#26242d',
-    black: '#303c48', red: '#ef8389', green: '#8fc79e', yellow: '#eac45c',
-    blue: '#8eb9e8', magenta: '#b3a3e4', cyan: '#6dc8c7', white: '#e8e5ed',
-    brightBlack: '#b2adbe', brightRed: '#ffa3a8', brightGreen: '#b0dfb8',
-    brightYellow: '#f5d98a', brightBlue: '#b1d2f5', brightMagenta: '#d0bff5',
-    brightCyan: '#98e0db', brightWhite: '#fcfcf9',
-  },
   paper: {
     background: '#ffffff',
     foreground: '#2a2925',

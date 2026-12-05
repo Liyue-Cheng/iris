@@ -154,36 +154,6 @@ app.on('browser-window-created', (_event, win) => {
           );
           console.log('[smoke] ' + (${sectionDragCheck} ? 'section drag verified ' : 'document rendering verified ') + JSON.stringify(result));
         }
-        if (process.env.IRIS_SMOKE_THEME) {
-          const themeResult = await contents.executeJavaScript(\`(async () => {
-            if (document.documentElement.dataset.theme !== 'iris') throw new Error('Default theme is not Iris');
-            const launcher = [...document.querySelectorAll('button')].find(b => /terminal/i.test(b.textContent));
-            if (!launcher) throw new Error('Shell launcher missing');
-            launcher.click();
-            const deadline = Date.now() + 15000;
-            while (!document.querySelector('.xterm-screen') && Date.now() < deadline) {
-              await new Promise(r => setTimeout(r, 100));
-            }
-            const surface = document.querySelector('.iris-terminal-surface');
-            if (!surface || !document.querySelector('.xterm-screen')) throw new Error('Terminal did not mount');
-            const terminal = getComputedStyle(surface).backgroundColor;
-            const shell = getComputedStyle(document.documentElement).getPropertyValue('--background').trim();
-            const toolbar = document.querySelector('.iris-session-toolbar');
-            if (terminal !== 'rgb(38, 36, 45)' || shell !== '#fcfcf9') throw new Error('Mixed palette mismatch: ' + terminal + ' / ' + shell);
-            if (getComputedStyle(toolbar).backgroundColor !== 'rgba(0, 0, 0, 0)') throw new Error('Toolbar mismatch');
-            await new Promise(r => setTimeout(r, 1500));
-            const cancel = [...document.querySelectorAll('[role="dialog"] button')].find(b => /^(取消|Cancel)$/.test(b.textContent.trim()));
-            if (cancel) cancel.click();
-            await new Promise(r => setTimeout(r, 2500));
-            if (document.querySelector('[role="dialog"]')) throw new Error('Unexpected dialog covers preview');
-            return { terminal, shell, toolbar: getComputedStyle(toolbar).backgroundColor };
-          })()\`);
-          console.log('[smoke] mixed theme verified ' + JSON.stringify(themeResult));
-        }
-        if (process.env.IRIS_SMOKE_SCREENSHOT) {
-          const image = await contents.capturePage();
-          require('node:fs').writeFileSync(process.env.IRIS_SMOKE_SCREENSHOT, image.toPNG());
-        }
         finish(0, 'production renderer and preload ready; survived 5 seconds');
       } catch (error) { finish(1, String(error)); }
     }, 5000);

@@ -734,7 +734,7 @@ function TypeSection({
           onClick={() => projectStore.openCollection(type, workspacePath)}
           className="flex min-w-0 flex-1 items-center gap-2 py-1 text-xs font-medium uppercase tracking-wider text-muted-foreground hover:text-foreground"
         >
-          <Icon className="h-3.5 w-3.5" style={{ color: `var(--iris-type-${type}, currentColor)` }} />
+          <Icon className="h-3.5 w-3.5" />
           {label}
           <span className="ml-1 font-normal text-muted-foreground/60">{visibleDocs.length}</span>
         </button>
@@ -1141,7 +1141,7 @@ function WorkspaceContextMenu({
                   key={type}
                   onClick={() => openCreateDialog({ workspacePath, type })}
                 >
-                  <Icon style={{ color: `var(--iris-type-${type}, currentColor)` }} /> {typeLabel}
+                  <Icon /> {typeLabel}
                 </ContextMenuItem>
               );
             })}
