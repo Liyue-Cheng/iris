@@ -16,7 +16,7 @@ export interface PlatformCapabilities {
   shell: ShellSpec;
   supportsConpty: boolean;
   supportsExternalTerminal: boolean;
-  windowChrome: 'windows-custom' | 'macos-native' | 'linux-native';
+  windowChrome: 'windows-custom' | 'macos-native' | 'linux-custom';
 }
 
 export interface PtySpawnSpec {

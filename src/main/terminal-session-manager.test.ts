@@ -15,6 +15,7 @@ import {
   removeIrisHookHandlers,
 } from './agent-injection';
 import { logger } from './logger';
+import { createPlatformServices } from './platform';
 import { TerminalSessionManager, type CreateSessionInput, type PtySpawnFn } from './terminal-session-manager';
 
 afterEach(() => {
@@ -278,7 +279,7 @@ describe('session shutdown', () => {
     await manager.shutdown();
   });
 
-  it('kills the Windows process tree before closing node-pty and waits for exit', async () => {
+  it('closes ConPTY without preemptively killing its clients and waits for exit', async () => {
     const order: string[] = [];
     const controlled = controllablePty();
     const spawnFn: PtySpawnFn = () => controlled.pty;
@@ -289,9 +290,11 @@ describe('session shutdown', () => {
     });
     vi.mocked(controlled.pty.kill).mockImplementation(() => {
       order.push('pty.kill');
+      controlled.emitExit();
     });
     const manager = new TerminalSessionManager(fakeSettingsManager(), {
       spawnFn,
+      platform: createPlatformServices('win32'),
       processTreeKillFn,
       ptyExitWaitMs: 100,
     });
@@ -309,9 +312,9 @@ describe('session shutdown', () => {
     expect(secondShutdown).toBe(firstShutdown);
     await firstShutdown;
 
-    expect(processTreeKillFn).toHaveBeenCalledOnce();
-    expect(processTreeKillFn).toHaveBeenCalledWith(4242);
-    expect(order).toEqual(['tree:4242', 'exit', 'pty.kill']);
+    expect(processTreeKillFn).not.toHaveBeenCalled();
+    expect(controlled.pty.write).not.toHaveBeenCalled();
+    expect(order).toEqual(['pty.kill']);
     expect(manager.list()).toEqual([]);
   });
 
@@ -321,6 +324,7 @@ describe('session shutdown', () => {
     vi.mocked(controlled.pty.kill).mockImplementation(() => controlled.emitExit());
     const manager = new TerminalSessionManager(fakeSettingsManager(), {
       spawnFn: () => controlled.pty,
+      platform: createPlatformServices('linux'),
       processTreeKillFn: vi.fn().mockRejectedValue(new Error('taskkill failed')),
       ptyExitWaitMs: 100,
     });

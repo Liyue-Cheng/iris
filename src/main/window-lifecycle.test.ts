@@ -23,6 +23,7 @@ import { registerIpcHandlers } from './ipc';
 import { registerContext, removeContext, type WindowContext } from './window-context';
 import { wireRendererLifecycle, beginWindowShutdown } from './window-lifecycle';
 import { TerminalSessionManager } from './terminal-session-manager';
+import { logger } from './logger';
 
 const scope = { root: process.cwd(), generation: 1 };
 const snapshot = {
@@ -262,6 +263,7 @@ describe('renderer document and terminal ownership', () => {
   });
 
   it('serializes a PTY write rejection as a failure instead of successful I/O', async () => {
+    const errorLog = vi.spyOn(logger, 'error').mockImplementation(() => {});
     const terminal = active.session();
     vi.mocked(active.pty.write).mockImplementationOnce(() => { throw new Error('closed pipe'); });
     expect(await active.invoke(CHANNELS.SESSION_INPUT, {
@@ -271,6 +273,25 @@ describe('renderer document and terminal ownership', () => {
       details: { reason: 'pty-write-failed' },
     } });
     expect(active.pty.write).toHaveBeenCalledOnce();
+    expect(errorLog).toHaveBeenCalledOnce();
+  });
+
+  it.each([CHANNELS.SESSION_INPUT, CHANNELS.SESSION_RESIZE])('retires late %s quietly during and after close', async channel => {
+    const terminal = active.session();
+    const errorLog = vi.spyOn(logger, 'error').mockImplementation(() => {});
+    const changed = vi.fn();
+    active.manager.on('sessionStateChanged', changed);
+    const close = active.manager.closeSession(terminal.id);
+    expect(changed).toHaveBeenCalledWith(expect.objectContaining({ patch: { closing: true } }));
+    const payload = { expectedScope: scope, sessionId: terminal.id, data: 'YQ==', cols: 100, rows: 30 };
+    expect(await active.invoke(channel, payload)).toMatchObject({ ok: false, error: { code: 'SessionClosing' } });
+    await close;
+    expect(await active.invoke(channel, payload)).toMatchObject({ ok: false, error: { code: 'SessionNotFound' } });
+    expect(active.pty.write).not.toHaveBeenCalled();
+    expect(errorLog).not.toHaveBeenCalled();
+    // An unknown ID remains a genuine error, not a closed-session receipt.
+    await active.invoke(channel, { ...payload, sessionId: 'unknown' });
+    expect(errorLog).toHaveBeenCalledOnce();
   });
 
   it.each([CHANNELS.SESSION_INPUT, CHANNELS.SESSION_RESIZE])('rejects %s after the PTY has exited', async (channel) => {

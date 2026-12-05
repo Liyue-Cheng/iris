@@ -6,7 +6,7 @@ export function createWindowChromeService(platform: NodeJS.Platform): WindowChro
       ? { frame: false, ...(icon ? { icon } : {}) }
       : platform === 'darwin'
         ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 12, y: 12 }, ...(icon ? { icon } : {}) }
-        : { ...(icon ? { icon } : {}) },
+        : { frame: false, ...(icon ? { icon } : {}) },
     shouldQuitWhenLastWindowCloses: () => platform !== 'darwin',
   };
 }

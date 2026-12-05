@@ -92,8 +92,7 @@ const REPLAY_REDRAW_QUIET_MS = 50;
 const REPLAY_REDRAW_CAP_MS = 500;
 const REPLAY_NUDGE_QUIET_MS = 20;
 const REPLAY_NUDGE_CAP_MS = 150;
-/** After the process-tree terminator returns, allow node-pty's exit event a
- * short bounded window to close its native handles before forgetting the PTY. */
+/** Allow node-pty's exit event a bounded window after requesting PTY closure. */
 const PTY_EXIT_WAIT_MS = 2000;
 
 interface OutputQuietResult {
@@ -632,9 +631,10 @@ export class TerminalSessionManager extends EventEmitter {
   sendInput(
     sessionId: string,
     base64Data: string,
-  ): { accepted: boolean; reason?: 'session-not-found' | 'pty-exited' | 'pty-write-failed' } {
+  ): { accepted: boolean; reason?: 'session-not-found' | 'session-closing' | 'pty-exited' | 'pty-write-failed' } {
     const managed = this.sessions.get(sessionId);
     if (!managed) return { accepted: false, reason: 'session-not-found' };
+    if (managed.info.closing) return { accepted: false, reason: 'session-closing' };
     if (!managed.pty || managed.processState !== 'running') {
       return { accepted: false, reason: 'pty-exited' };
     }
@@ -655,9 +655,10 @@ export class TerminalSessionManager extends EventEmitter {
     sessionId: string,
     cols: number,
     rows: number,
-  ): { accepted: boolean; reason?: 'session-not-found' | 'pty-exited' | 'invalid-dimensions' } {
+  ): { accepted: boolean; reason?: 'session-not-found' | 'session-closing' | 'pty-exited' | 'invalid-dimensions' } {
     const managed = this.sessions.get(sessionId);
     if (!managed) return { accepted: false, reason: 'session-not-found' };
+    if (managed.info.closing) return { accepted: false, reason: 'session-closing' };
     if (!managed.pty || managed.processState !== 'running') {
       return { accepted: false, reason: 'pty-exited' };
     }
@@ -947,6 +948,7 @@ export class TerminalSessionManager extends EventEmitter {
     if (managed.closePromise) return managed.closePromise;
 
     managed.processState = reduceTerminalProcess(managed.processState, { type: 'CLOSE' });
+    this.emitStateChanged(managed, { closing: true });
     managed.recorder.record('closing', { reason });
     logger.info('session', 'closing ' + JSON.stringify({
       windowId: this.windowId, sessionId: sid, scope: this.scopeOf(managed), reason,
@@ -1026,19 +1028,18 @@ export class TerminalSessionManager extends EventEmitter {
     const pty = managed.pty;
     if (pty) {
       const exited = this.waitForPtyExit(pty);
-      if (this.platform.processTree) {
+      if (!this.platform.capabilities.supportsConpty && this.platform.processTree) {
         try {
-          // Run while the root shell PID still exists. Once node-pty closes the
-          // pseudoconsole, detached descendants can outlive that PID and can no
-          // longer be reached reliably through taskkill's /T traversal.
+          // Preserve the existing non-ConPTY process-group cleanup.
           await this.platform.processTree.kill(managed.info.pid);
         } catch (err) {
           logger.warn('session', `process-tree kill failed sid=${sid} pid=${managed.info.pid}`, err);
         }
       }
       try {
-        // taskkill terminates processes; node-pty.kill still must close the
-        // pseudoconsole, pipes and native worker owned by this Electron process.
+        // With useConptyDll, node-pty closes ConPTY and sends CTRL_CLOSE_EVENT
+        // to attached clients, matching Windows Terminal's close action.
+        // Do not preempt that notification with taskkill /F or inject Ctrl+C.
         pty.kill();
       } catch (err) {
         logger.warn('session', `kill failed sid=${sid}`, err);

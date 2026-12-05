@@ -337,6 +337,13 @@ function createWindow(initialRoot: string | null): BrowserWindow {
     },
   });
 
+  const applyWindowChrome = (): void => {
+    if (win.isDestroyed() || process.platform !== 'darwin') return;
+    const style = settingsManager.get().appearance.titleBarStyle;
+    win.setWindowButtonVisibility(style !== 'windows');
+  };
+  applyWindowChrome();
+  win.on('leave-full-screen', applyWindowChrome);
   win.once('ready-to-show', () => win.show());
 
   win.webContents.on('preload-error', (_e, preloadPath, error) => {
@@ -429,6 +436,7 @@ function createWindow(initialRoot: string | null): BrowserWindow {
       win.setBackgroundColor(themeBaseColors(settingsManager.get().appearance.theme).background);
     }
     if (changedKeys.includes('appearance.uiZoom')) applyZoom();
+    if (changedKeys.includes('appearance.titleBarStyle')) applyWindowChrome();
   };
   settingsManager.on('settingsChanged', onSettingsChanged);
   win.on('closed', () => settingsManager.off('settingsChanged', onSettingsChanged));

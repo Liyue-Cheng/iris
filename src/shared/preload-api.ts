@@ -1,5 +1,6 @@
 /** Values and functions that can safely cross Electron's contextBridge. */
 export interface PreloadBridge {
+  platform: string;
   /** Keep application failures in their data envelope until they reach the renderer. */
   invoke<P>(channel: string, payload?: P, context?: { correlationId?: string }): Promise<unknown>;
   on<P>(channel: string, handler: (payload: P) => void): () => void;

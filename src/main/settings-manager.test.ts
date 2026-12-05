@@ -14,6 +14,34 @@ import {
   validateSettings,
 } from './settings-manager';
 
+describe('title bar settings', () => {
+  it('migrates an older appearance and accepts each explicit style', () => {
+    const merged = deepMerge(DEFAULT_SETTINGS, { appearance: { uiZoom: 1.25 } });
+    expect(merged.appearance.titleBarStyle).toBe('system');
+    for (const titleBarStyle of ['system', 'macos', 'windows'] as const) {
+      expect(() => validateSettings(deepMerge(merged, { appearance: { titleBarStyle } }))).not.toThrow();
+    }
+  });
+
+  it('rejects unknown styles without changing settings', () => {
+    const store = { set: vi.fn() } as unknown as JsonStore<Settings>;
+    const manager = new SettingsManager(store);
+    expect(() => manager.update({ appearance: { titleBarStyle: 'bad' } } as unknown as DeepPartial<Settings>)).toThrow();
+    expect(manager.get().appearance.titleBarStyle).toBe('system');
+    expect(store.set).not.toHaveBeenCalled();
+  });
+
+  it('persists and broadcasts a style change for all windows', () => {
+    const store = { set: vi.fn() } as unknown as JsonStore<Settings>;
+    const manager = new SettingsManager(store);
+    const changed = vi.fn();
+    manager.on('settingsChanged', changed);
+    manager.update({ appearance: { titleBarStyle: 'macos' } });
+    expect(store.set).toHaveBeenCalledWith(expect.objectContaining({ appearance: expect.objectContaining({ titleBarStyle: 'macos' }) }));
+    expect(changed).toHaveBeenCalledWith(expect.objectContaining({ changedKeys: ['appearance.titleBarStyle'] }));
+  });
+});
+
 describe('agent launcher settings', () => {
   it('strips legacy behavior fields without changing launcher identity or order', () => {
     const legacy = structuredClone(DEFAULT_SETTINGS) as Settings;

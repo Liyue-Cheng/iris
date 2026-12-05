@@ -162,7 +162,12 @@ export function registerIpcHandler(channel: string, handler: RawIpcHandler): voi
       return { ok: true, value };
     } catch (error) {
       const serialized = serializeIpcError(channel, error, request.meta, randomUUID());
-      logger.error(
+      // In-flight terminal I/O can arrive after close begins or after its
+      // destruction receipt. Preserve the rejection without logging a fault.
+      const retiredSessionIo = (channel === CHANNELS.SESSION_INPUT || channel === CHANNELS.SESSION_RESIZE) &&
+        (serialized.code === 'SessionClosing' ||
+          (serialized.code === 'SessionNotFound' && Boolean((serialized.details as { lastClosure?: unknown } | undefined)?.lastClosure)));
+      if (!retiredSessionIo) logger.error(
         'ipc',
         `${channel} failed code=${serialized.code} request=${serialized.requestId} incident=${serialized.incidentId}` +
           (serialized.correlationId ? ` correlation=${serialized.correlationId}` : '') +
@@ -1140,6 +1145,7 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
       requireSessionInScope(ctx, payload.sessionId, scope, CHANNELS.SESSION_INPUT);
       const result = ctx.terminalSessionManager.sendInput(payload.sessionId, payload.data);
       if (!result.accepted) {
+        if (result.reason === 'session-closing') throw new AppError('session', 'SessionClosing', 'Terminal session is closing');
         const exited = result.reason === 'pty-exited';
         throw new AppError('session', exited ? 'SessionExited' : 'SessionInputRejected',
           exited ? mainT('errors.sessionExited') : `[session:input] ${result.reason}`, {
@@ -1161,6 +1167,7 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
       requireSessionInScope(ctx, payload.sessionId, scope, CHANNELS.SESSION_RESIZE);
       const result = ctx.terminalSessionManager.resize(payload.sessionId, payload.cols, payload.rows);
       if (!result.accepted) {
+        if (result.reason === 'session-closing') throw new AppError('session', 'SessionClosing', 'Terminal session is closing');
         const exited = result.reason === 'pty-exited';
         throw new AppError('session', exited ? 'SessionExited' : 'SessionResizeRejected',
           exited ? mainT('errors.sessionExited') : `[session:resize] ${result.reason}`, {

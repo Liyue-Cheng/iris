@@ -51,6 +51,7 @@ export const DEFAULT_SETTINGS: Settings = {
   appearance: {
     theme: DEFAULT_THEME,
     paneStyle: 'layered',
+    titleBarStyle: 'system',
     // Empty = follow the theme's font (--theme-font-ui in global.css).
     uiFontFamily: '',
     terminalFontFamily:
@@ -365,6 +366,9 @@ export function diffKeys<T>(prefix: string, a: T, b: T): string[] {
 
 /** @throws SettingsError on any out-of-range / invalid-enum field. */
 export function validateSettings(s: Settings): void {
+  if (!['system', 'macos', 'windows'].includes(s.appearance.titleBarStyle)) {
+    throw new SettingsError('InvalidSettings', 'appearance.titleBarStyle must be system, macos or windows');
+  }
   if (!VALID_LOCALES.includes(s.locale)) {
     throw new SettingsError(
       'InvalidSettings',

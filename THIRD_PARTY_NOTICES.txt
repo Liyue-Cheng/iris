@@ -17023,7 +17023,7 @@ SOFTWARE.
 
 ------------------------------------------------------------------------
 
-dompurify@3.4.17
+dompurify@3.5.1
 License: Apache-2.0
 Source: git://github.com/cure53/DOMPurify.git
 
@@ -26634,7 +26634,7 @@ SOFTWARE.
 
 ------------------------------------------------------------------------
 
-ws@8.21.3
+ws@8.23.1
 License: MIT
 Source: git+https://github.com/websockets/ws.git
 

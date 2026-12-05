@@ -28,7 +28,7 @@ const THEME_META: Record<ThemeId, { label: string; icon: typeof Moon; toneKey: T
   'rose-pine': { label: 'Rosé Pine', icon: Moon, toneKey: 'settings.dark' },
   'rose-pine-dawn': { label: 'Rosé Pine Dawn', icon: Sun, toneKey: 'settings.light' },
   'rose-pine-moon': { label: 'Rosé Pine Moon', icon: MoonStar, toneKey: 'settings.dark' },
-  'saas-light': { label: 'SaaS Light', icon: Sun, toneKey: 'settings.lightDefault' },
+  'saas-light': { label: 'SaaS Light', icon: Sun, toneKey: 'settings.light' },
   'saas-dark': { label: 'SaaS Dark', icon: Moon, toneKey: 'settings.dark' },
   'cutie': { label: 'Cutie', icon: Sun, toneKey: 'settings.lightKawaii' },
   'business': { label: 'Business', icon: Moon, toneKey: 'settings.dark' },
@@ -39,7 +39,7 @@ const THEME_META: Record<ThemeId, { label: string; icon: typeof Moon; toneKey: T
   'tokyo-night': { label: 'Tokyo Night', icon: Moon, toneKey: 'settings.dark' },
   'catppuccin-mocha': { label: 'Catppuccin Mocha', icon: Moon, toneKey: 'settings.dark' },
   'catppuccin-latte': { label: 'Catppuccin Latte', icon: Sun, toneKey: 'settings.light' },
-  'paper': { label: 'Paper', icon: Sun, toneKey: 'settings.light' },
+  'paper': { label: 'Paper', icon: Sun, toneKey: 'settings.lightDefault' },
   'drenched-blossoms': { label: 'Drenched Blossoms', icon: Sun, toneKey: 'settings.light' },
 };
 
@@ -127,6 +127,17 @@ export function AppearancePanel({ setError }: { setError: SetError }): JSX.Eleme
       ))}
 
       <SettingGroup title={t('settings.interface')}>
+        <SettingRow label={t('settings.titleBarStyle')} hint={t('settings.titleBarStyleHint')}>
+          <Segmented
+            value={settings?.appearance.titleBarStyle ?? 'system'}
+            options={[
+              { value: 'system', label: t('locale.system') },
+              { value: 'macos', label: 'macOS' },
+              { value: 'windows', label: 'Windows' },
+            ]}
+            onChange={(v) => void updateSettings({ appearance: { titleBarStyle: v } }, setError)}
+          />
+        </SettingRow>
         <SettingRow label={t('settings.paneStyle')} hint={t('settings.paneStyleHint')}>
           <Segmented
             value={settings?.appearance.paneStyle ?? 'layered'}

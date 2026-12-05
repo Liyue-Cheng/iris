@@ -26,6 +26,7 @@ import {
   DropdownMenuTrigger,
 } from '@renderer/components/ui/dropdown-menu';
 import { DEFAULT_THEME, THEME_GROUPS } from '@shared/theme-catalog';
+import { nativeTitleBarSpace, resolveTitleBarStyle } from '@shared/window-chrome';
 import {
   Tooltip,
   TooltipContent,
@@ -63,9 +64,21 @@ function ProjectCrumb(): JSX.Element | null {
 }
 
 /** Windows-layout caption buttons (minimize / maximize-restore / close). */
-function WindowControls(): JSX.Element {
+function WindowControls({ macos = false }: { macos?: boolean }): JSX.Element {
   const { t } = useTranslation();
   const [maximized, setMaximized] = useState(false);
+  const [focused, setFocused] = useState(() => document.hasFocus());
+
+  useEffect(() => {
+    const focus = (): void => setFocused(true);
+    const blur = (): void => setFocused(false);
+    window.addEventListener('focus', focus);
+    window.addEventListener('blur', blur);
+    return () => {
+      window.removeEventListener('focus', focus);
+      window.removeEventListener('blur', blur);
+    };
+  }, []);
 
   useEffect(() => {
     void attemptAction(() =>
@@ -78,15 +91,16 @@ function WindowControls(): JSX.Element {
     );
   }, []);
 
-  const caption =
-    'flex h-10 w-11 items-center justify-center text-muted-foreground hover:text-foreground';
+  const caption = macos
+    ? 'mac-caption flex h-6 w-5 items-center justify-center rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary'
+    : 'flex h-10 w-11 items-center justify-center text-muted-foreground hover:text-foreground';
 
-  return (
-    <div className="app-region-no-drag ml-1 flex shrink-0 self-start">
+  const minimize = (
       <button
+        key="minimize"
         type="button"
         aria-label={t('layout.minimize')}
-        className={cn(caption, 'hover:bg-muted')}
+        className={cn(caption, macos ? 'mac-caption-minimize' : 'hover:bg-muted')}
         onClick={() => void runUserAction(
           { title: t('errors.windowActionFailed'), dedupeKey: 'window:minimize' },
           () => window.api.invoke(CHANNELS.WINDOW_MINIMIZE),
@@ -94,10 +108,13 @@ function WindowControls(): JSX.Element {
       >
         <Minus className="h-3.5 w-3.5" />
       </button>
+  );
+  const maximize = (
       <button
+        key="maximize"
         type="button"
         aria-label={maximized ? t('layout.restore') : t('layout.maximize')}
-        className={cn(caption, 'hover:bg-muted')}
+        className={cn(caption, macos ? 'mac-caption-maximize' : 'hover:bg-muted')}
         onClick={() => void runUserAction(
           { title: t('errors.windowActionFailed'), dedupeKey: 'window:maximize' },
           () => window.api.invoke(CHANNELS.WINDOW_MAXIMIZE_TOGGLE),
@@ -109,10 +126,13 @@ function WindowControls(): JSX.Element {
           <Square className="h-3 w-3" />
         )}
       </button>
+  );
+  const close = (
       <button
+        key="close"
         type="button"
         aria-label={t('layout.closeWindow')}
-        className={cn(caption, 'hover:bg-[var(--rp-love)] hover:text-[var(--rp-base)]')}
+        className={cn(caption, macos ? 'mac-caption-close' : 'hover:bg-[var(--rp-love)] hover:text-[var(--rp-base)]')}
         onClick={() => void runUserAction(
           { title: t('errors.windowActionFailed'), dedupeKey: 'window:close' },
           () => window.api.invoke(CHANNELS.WINDOW_CLOSE),
@@ -120,6 +140,10 @@ function WindowControls(): JSX.Element {
       >
         <X className="h-3.5 w-3.5" />
       </button>
+  );
+  return (
+    <div data-focused={focused} className={cn('app-region-no-drag flex shrink-0', macos ? 'mac-caption-group gap-0.5 pr-2' : 'ml-1 self-start')}>
+      {macos ? [close, minimize, maximize] : [minimize, maximize, close]}
     </div>
   );
 }
@@ -131,6 +155,9 @@ export function TitleBar(): JSX.Element {
   const theme = settings?.appearance.theme ?? DEFAULT_THEME;
   // The title bar shares the backdrop of the pane shell below it (ThreePane).
   const layered = settings?.appearance.paneStyle === 'layered';
+  const style = resolveTitleBarStyle(settings?.appearance.titleBarStyle ?? 'system', window.api.platform);
+  const nativeMac = style === 'macos' && window.api.platform === 'darwin';
+  const nativeSpace = nativeTitleBarSpace(settings?.appearance.uiZoom ?? 1);
 
   function switchTheme(next: string): void {
     // Side effect → instruction. The store updates when the main process
@@ -145,11 +172,15 @@ export function TitleBar(): JSX.Element {
   return (
     <div
       className={cn(
-        'app-region-drag flex h-10 shrink-0 items-center gap-2 pl-3',
+        'app-region-drag flex h-10 shrink-0 select-none items-center gap-2',
+        nativeMac ? 'pr-3' : style === 'macos' ? 'px-3' : 'pl-3',
         layered ? 'iris-on-shell bg-shell' : 'bg-card',
       )}
+      style={nativeMac ? { minHeight: nativeSpace.minHeight } : undefined}
     >
-      <span className="text-sm font-semibold tracking-wide text-primary">Iris</span>
+      {nativeMac && <span aria-hidden="true" className="app-region-no-drag shrink-0 self-stretch" style={{ width: nativeSpace.width }} />}
+      {style === 'macos' && !nativeMac && <WindowControls macos />}
+      <span className="shrink-0 text-sm font-semibold tracking-wide text-primary">Iris</span>
       <ProjectCrumb />
       <div className="app-region-no-drag ml-auto flex shrink-0 items-center gap-1.5">
         <HealthIndicator onOpenAll={openHealthDialog} />
@@ -197,7 +228,7 @@ export function TitleBar(): JSX.Element {
         </Tooltip>
       </div>
 
-      <WindowControls />
+      {style === 'windows' && <WindowControls />}
     </div>
   );
 }

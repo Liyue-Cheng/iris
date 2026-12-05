@@ -39,6 +39,7 @@ export interface Settings {
     theme: ThemeId;
     /** Column framing of the main window; independent of the color theme. */
     paneStyle: PaneStyle;
+    titleBarStyle: import('./window-chrome').TitleBarStyle;
     /** UI font stack override. '' (default) follows the theme's font
      *  (--theme-font-ui / --theme-font-heading in global.css). */
     uiFontFamily: string;
@@ -786,6 +787,8 @@ export interface TerminalSessionInfo {
   rows: number;
   pid: number;
   state: SessionState;
+  /** Close has started; input and resize are no longer accepted. */
+  closing?: boolean;
   createdAt: number;
   exitCode?: number;
   exitedAt?: number;

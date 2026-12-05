@@ -5,6 +5,7 @@ import type { RendererApi } from '@shared/preload-api';
 // contract. Error reconstruction must happen AFTER crossing contextBridge.
 const bridge = window.irisBridge;
 const api: RendererApi = {
+  platform: bridge.platform,
   async invoke<P, R>(channel: string, payload?: P, context?: { correlationId?: string }): Promise<R> {
     const result = await bridge.invoke(channel, payload, context);
     if (!isIpcResult(result)) {

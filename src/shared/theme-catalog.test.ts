@@ -18,9 +18,9 @@ describe('theme catalog', () => {
     for (const id of DARK_THEMES) expect(isLightTheme(id), id).toBe(false);
   });
 
-  it('leads each group with the neutral SaaS pair, light being the default', () => {
-    expect(DEFAULT_THEME).toBe('saas-light');
-    expect(LIGHT_THEMES[0]).toBe('saas-light');
+  it('leads the light group with the default Paper theme', () => {
+    expect(DEFAULT_THEME).toBe('paper');
+    expect(LIGHT_THEMES[0]).toBe('paper');
     expect(DARK_THEMES[0]).toBe('saas-dark');
   });
 });

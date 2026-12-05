@@ -10,7 +10,7 @@ export function createPlatformServices(platform: NodeJS.Platform = process.platf
   const shell = createShellService(platform);
   const capabilities: PlatformCapabilities = {
     platform, arch: process.arch, shell: shell.resolve(process.env), supportsConpty: platform === 'win32',
-    supportsExternalTerminal: true, windowChrome: platform === 'win32' ? 'windows-custom' : platform === 'darwin' ? 'macos-native' : 'linux-native',
+    supportsExternalTerminal: true, windowChrome: platform === 'win32' ? 'windows-custom' : platform === 'darwin' ? 'macos-native' : 'linux-custom',
   };
   return {
     capabilities, shell, processTree: createProcessTreeService(platform), systemTerminal: createSystemTerminalService(platform), windowChrome: createWindowChromeService(platform),

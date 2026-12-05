@@ -106,12 +106,13 @@ describe('terminal I/O ownership and recovery', () => {
     expect(getNotifications()).toHaveLength(0);
   });
 
-  it.each(['destroyed', 'reset', 'exited'] as const)('cleans notices when the session is %s', async kind => {
+  it.each(['destroyed', 'reset', 'exited', 'closing'] as const)('cleans notices when the session is %s', async kind => {
     invoke.mockRejectedValueOnce(new Error('failed'));
     await expect(input()).rejects.toThrow('failed');
     if (kind === 'destroyed') sessionStore.handleDestroyed(session.id);
     if (kind === 'reset') sessionStore.reset([]);
     if (kind === 'exited') sessionStore.handlePatch(session.id, { state: 'exited', exitCode: 0 });
+    if (kind === 'closing') sessionStore.handlePatch(session.id, { closing: true });
     expect(getNotifications()).toHaveLength(0);
     expect(disconnected()).toBe(false);
   });
@@ -154,7 +155,7 @@ describe('terminal I/O ownership and recovery', () => {
     expect(disconnected()).toBe(true);
   });
 
-  it.each(['WindowClosed', 'WindowClosing', 'RendererDocumentInactive', 'StaleProjectScope', 'ProjectSwitchInProgress'])(
+  it.each(['WindowClosed', 'WindowClosing', 'RendererDocumentInactive', 'StaleProjectScope', 'ProjectSwitchInProgress', 'SessionClosing'])(
     'propagates %s without falsely marking the PTY disconnected', async code => {
       const error = new AppError('ipc', code, 'request retired');
       invoke.mockRejectedValueOnce(error);
@@ -202,11 +203,13 @@ describe('terminal I/O ownership and recovery', () => {
     expect(getNotifications()).toHaveLength(0);
   });
 
-  it.each(['missing', 'exited', 'switching'] as const)('rejects a %s session before invoking IPC', async kind => {
+  it.each(['missing', 'exited', 'switching', 'closing'] as const)('rejects a %s session before invoking IPC', async kind => {
     if (kind === 'missing') sessionStore.reset([]);
     if (kind === 'exited') sessionStore.handlePatch(session.id, { state: 'exited' });
     if (kind === 'switching') projectScopeState.setSwitching(true);
+    if (kind === 'closing') sessionStore.handlePatch(session.id, { closing: true });
     await expect(input()).rejects.toMatchObject({ code: 'Cancelled' });
+    await expect(resize()).rejects.toMatchObject({ code: 'Cancelled' });
     expect(invoke).not.toHaveBeenCalled();
     expect(getNotifications()).toHaveLength(0);
   });

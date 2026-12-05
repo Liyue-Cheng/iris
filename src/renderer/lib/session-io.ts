@@ -20,6 +20,7 @@ const ioStates = new Map<string, IoState>();
 const retiredRequestCodes = new Set([
   'WindowClosed', 'WindowClosing', 'RendererDocumentInactive',
   'StaleProjectScope', 'ProjectSwitchInProgress',
+  'SessionClosing',
 ]);
 
 function hasLiveSession(sessionId: string, scope: ProjectScope): boolean {
@@ -27,7 +28,7 @@ function hasLiveSession(sessionId: string, scope: ProjectScope): boolean {
     sameProjectScope(scope, sessionStore.get().scope) &&
     sessionStore.get().sessions.some(session => session.id === sessionId &&
       session.projectRoot === scope.root && session.projectGeneration === scope.generation &&
-      session.state !== 'exited');
+      session.state !== 'exited' && !session.closing);
 }
 
 function clearFailure(sessionId: string, state: IoState): void {

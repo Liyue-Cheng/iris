@@ -264,9 +264,14 @@ function AssetPanelContent({
         </div>
 
         <div className="flex items-center gap-3 border-t px-5 py-3">
-          <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground" title={inventory?.directoryPath ?? docPath}>
-            {inventory?.directoryPath ?? docPath}
-          </span>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span tabIndex={0} className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground">
+                {inventory?.directoryPath ?? docPath}
+              </span>
+            </TooltipTrigger>
+            <TooltipContent>{inventory?.directoryPath ?? docPath}</TooltipContent>
+          </Tooltip>
           <Button
             size="sm"
             variant="outline"

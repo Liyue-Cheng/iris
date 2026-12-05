@@ -56,6 +56,7 @@ function getPathForFile(file: File): string {
 }
 
 const bridge = {
+  platform: platform(),
   invoke,
   on,
   getPathForFile,

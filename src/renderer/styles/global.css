@@ -1610,3 +1610,24 @@ button:focus-visible .iris-status-badge {
 .app-region-no-drag {
   -webkit-app-region: no-drag;
 }
+
+/* Non-Mac hosts can opt into the traffic-light layout. Keep the hit area
+   larger than the 12px visual dot, and reveal glyphs for keyboard users too. */
+.mac-caption { position: relative; color: #372d26; }
+.mac-caption::before {
+  content: '';
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--caption-color);
+  border: 1px solid rgb(0 0 0 / 12%);
+}
+.mac-caption-close { --caption-color: #ff5f57; }
+.mac-caption-minimize { --caption-color: #febc2e; }
+.mac-caption-maximize { --caption-color: #28c840; }
+.mac-caption > svg { position: relative; width: 8px; height: 8px; opacity: 0; stroke-width: 2.5; }
+.mac-caption-group:hover .mac-caption > svg,
+.mac-caption:focus-visible > svg { opacity: 1; }
+.mac-caption:active::before { filter: brightness(0.85); }
+.mac-caption-group[data-focused='false']:not(:hover) .mac-caption::before { background: #a8a8a8; }
