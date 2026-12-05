@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Iris 主题色卡</title>
+<style>
+  :root {
+    --page: #EFECF1;
+    --page-ink: #332D3D;
+    --page-ink-2: #6B6375;
+    --card: #FFFFFF;
+    --hair: #DFDAE4;
+    --mono: "Cascadia Mono", "JetBrains Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--page);
+    color: var(--page-ink);
+    font: 14px/1.6 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    padding: 40px 24px 64px;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; }
+
+  header { margin-bottom: 32px; }
+  .kicker {
+    font-size: 12px; letter-spacing: .18em; text-transform: uppercase;
+    color: var(--page-ink-2); margin: 0 0 10px;
+  }
+  h1 { font-size: 40px; line-height: 1.1; margin: 0 0 12px; font-weight: 650; letter-spacing: -.02em; }
+  .lede { margin: 0; max-width: 640px; color: var(--page-ink-2); font-size: 15px; }
+  .lede strong { color: var(--page-ink); font-weight: 600; }
+
+  h2 {
+    font-size: 13px; letter-spacing: .12em; text-transform: uppercase;
+    color: var(--page-ink-2); margin: 48px 0 14px; font-weight: 600;
+  }
+
+  /* ── spectrum ───────────────────────────────────────────── */
+  .spectrum { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; }
+  .swatch {
+    background: var(--card); border: 1px solid var(--hair); border-radius: 10px;
+    overflow: hidden;
+  }
+  .swatch .fill { height: 54px; }
+  .swatch .meta { padding: 8px 10px 10px; }
+  .swatch .name { font-size: 12px; font-weight: 600; }
+  .swatch .hex { font-family: var(--mono); font-size: 11px; color: var(--page-ink-2); }
+
+  /* ── window mocks ───────────────────────────────────────── */
+  .windows { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  @media (max-width: 860px) { .windows { grid-template-columns: 1fr; } .spectrum { grid-template-columns: repeat(3, 1fr); } }
+
+  .win {
+    border-radius: 14px; overflow: hidden;
+    box-shadow: 0 1px 2px rgb(51 45 61 / .10), 0 10px 30px -12px rgb(51 45 61 / .35);
+    border: 1px solid rgb(51 45 61 / .06);
+  }
+  .win .bar {
+    display: flex; align-items: center; gap: 8px;
+    padding: 9px 12px; font-size: 12px;
+  }
+  .win .dots { display: flex; gap: 5px; }
+  .win .dots i { width: 8px; height: 8px; border-radius: 50%; display: block; }
+  .win .crumb { font-family: var(--mono); font-size: 11px; opacity: .7; }
+  .win .panes { display: flex; height: 250px; }
+
+  .tree { width: 34%; padding: 10px 8px; font-size: 11.5px; }
+  .tree .row { padding: 4px 8px; border-radius: 6px; margin-bottom: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tree .row.sel { font-weight: 600; }
+  .tree .row.dim { opacity: .62; }
+
+  .doc { flex: 1; padding: 14px 16px; min-width: 0; }
+  .doc h3 { font-size: 13px; margin: 0 0 10px; font-weight: 650; }
+  .doc .line { height: 6px; border-radius: 3px; margin-bottom: 7px; opacity: .82; }
+  .doc .line.s { width: 62%; }
+  .doc .badges { display: flex; gap: 6px; margin-top: 14px; flex-wrap: wrap; }
+  .doc .b {
+    font-size: 10px; padding: 2px 7px; border-radius: 999px; font-weight: 600;
+  }
+
+  .term { width: 38%; padding: 12px 12px; font-family: var(--mono); font-size: 10.5px; line-height: 1.65; }
+  .term .p { opacity: .55; }
+  .term .c { opacity: .72; }
+
+  /* Iris light mock */
+  .light { background: #FFFDFC; }
+  .light .bar { background: #F6F1F2; color: #5E5768; border-bottom: 1px solid #EAE4F3; }
+  .light .dots i:nth-child(1) { background: #D99AA5; }
+  .light .dots i:nth-child(2) { background: #E8C27F; }
+  .light .dots i:nth-child(3) { background: #9CC3B0; }
+  .light .tree { background: #F6F1F2; color: #5E5768; }
+  .light .tree .row.sel { background: #EAE4F3; color: #332D3D; box-shadow: inset 2px 0 0 #5A4FC4; }
+  .light .doc { background: #FFFDFC; }
+  .light .doc h3 { color: #332D3D; }
+  .light .doc .line { background: #C9C2D2; }
+  .light .doc .b.todo { background: #EDEAF0; color: #6B6377; }
+  .light .doc .b.prog { background: #E1EEF5; color: #2E7396; }
+  .light .doc .b.rev { background: #E8E5F8; color: #5A4FC4; }
+  .light .doc .b.block { background: #F5E3E6; color: #AD4E5C; }
+  .light .doc .b.done { background: #E3EFE6; color: #46744F; }
+  .light .doc .b.hold { background: #F5EBD9; color: #925F14; }
+  .light .term { background: #1B1824; color: #EDE8F3; }
+  .light .term .p { color: #A79DF2; }
+  .light .term .ok { color: #82C39A; }
+  .light .term .warn { color: #E6B463; }
+  .light .term .dim { color: #9A91AC; }
+
+  /* Iris Night mock */
+  .night { background: #1B1824; }
+  .night .bar { background: #12101E; color: #C0B8CE; border-bottom: 1px solid #332C44; }
+  .night .dots i:nth-child(1) { background: #E48BA6; }
+  .night .dots i:nth-child(2) { background: #E6B463; }
+  .night .dots i:nth-child(3) { background: #82C39A; }
+  .night .tree { background: #12101E; color: #C0B8CE; }
+  .night .tree .row.sel { background: #332C44; color: #EDE8F3; box-shadow: inset 2px 0 0 #A79DF2; }
+  .night .doc { background: #1B1824; }
+  .night .doc h3 { color: #EDE8F3; }
+  .night .doc .line { background: #4A4160; }
+  .night .doc .b.todo { background: #2B2637; color: #B9B1C7; }
+  .night .doc .b.prog { background: #21303C; color: #79BDE0; }
+  .night .doc .b.rev { background: #302A4D; color: #A79DF2; }
+  .night .doc .b.block { background: #3B2730; color: #F08A96; }
+  .night .doc .b.done { background: #22352C; color: #82C39A; }
+  .night .doc .b.hold { background: #3A2F1E; color: #E6B463; }
+  .night .term { background: #12101E; color: #EDE8F3; }
+  .night .term .p { color: #A79DF2; }
+  .night .term .ok { color: #82C39A; }
+  .night .term .warn { color: #E6B463; }
+  .night .term .dim { color: #9A91AC; }
+
+  .caption { font-size: 12px; color: var(--page-ink-2); margin: 8px 2px 0; display: flex; justify-content: space-between; }
+  .caption b { color: var(--page-ink); font-weight: 600; }
+
+  /* ── token grids ────────────────────────────────────────── */
+  .grids { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  @media (max-width: 860px) { .grids { grid-template-columns: 1fr; } }
+  .panel {
+    background: var(--card); border: 1px solid var(--hair); border-radius: 14px; padding: 16px 18px;
+  }
+  .panel h3 { margin: 0 0 12px; font-size: 13px; letter-spacing: .06em; text-transform: uppercase; color: var(--page-ink-2); }
+  .tokens { display: grid; gap: 7px; }
+  .tok { display: flex; align-items: center; gap: 10px; font-size: 12px; }
+  .tok .chip { width: 22px; height: 22px; border-radius: 6px; flex: none; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .10); }
+  .tok .k { font-family: var(--mono); font-size: 11px; opacity: .78; width: 190px; flex: none; }
+  .tok .v { font-family: var(--mono); font-size: 11px; }
+
+  /* ── contrast ───────────────────────────────────────────── */
+  table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--hair); border-radius: 12px; overflow: hidden; font-size: 12.5px; }
+  th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--hair); }
+  th { background: #F7F5F8; font-weight: 600; font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: var(--page-ink-2); }
+  tr:last-child td { border-bottom: 0; }
+  td.num { font-family: var(--mono); font-size: 12px; }
+  .pass { color: #46744F; font-weight: 600; }
+  .near { color: #925F14; }
+
+  footer { margin-top: 44px; color: var(--page-ink-2); font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <p class="kicker">Iris Theme · 2026-12-05</p>
+    <h1>纸是界面，墨是终端，彩是批注</h1>
+    <p class="lede">
+      默认主题 <strong>Iris</strong> 不是把彩虹铺满屏幕，而是把五彩羽毛笔的六种颜色收进语义：
+      状态、进度、类型。大面积近乎无色，彩色只在有信息的地方出现。
+      文档区是纸，终端是墨——<strong>浅色界面 + 深色终端</strong>的混排是这套设计的主张。
+    </p>
+  </header>
+
+  <h2>六色语义 · 同一盒彩色铅笔</h2>
+  <div class="spectrum">
+    <div class="swatch"><div class="fill" style="background:#736B7E"></div><div class="meta"><div class="name">Todo</div><div class="hex">#736B7E</div></div></div>
+    <div class="swatch"><div class="fill" style="background:#2E7396"></div><div class="meta"><div class="name">In Progress</div><div class="hex">#2E7396</div></div></div>
+    <div class="swatch"><div class="fill" style="background:#5A4FC4"></div><div class="meta"><div class="name">In Review</div><div class="hex">#5A4FC4</div></div></div>
+    <div class="swatch"><div class="fill" style="background:#AD4E5C"></div><div class="meta"><div class="name">Blocked</div><div class="hex">#AD4E5C</div></div></div>
+    <div class="swatch"><div class="fill" style="background:#925F14"></div><div class="meta"><div class="name">On Hold</div><div class="hex">#925F14</div></div></div>
+    <div class="swatch"><div class="fill" style="background:#46744F"></div><div class="meta"><div class="name">Done</div><div class="hex">#46744F</div></div></div>
+  </div>
+
+  <h2>两套主题</h2>
+  <div class="windows">
+
+    <div>
+      <div class="win light">
+        <div class="bar">
+          <span class="dots"><i></i><i></i><i></i></span>
+          <span class="crumb">iris / issue / 新的默认主题</span>
+        </div>
+        <div class="panes">
+          <div class="tree">
+            <div class="row sel">新的默认主题</div>
+            <div class="row">产品命名和图标</div>
+            <div class="row dim">发布前检查</div>
+            <div class="row dim">终端显示问题</div>
+          </div>
+          <div class="doc">
+            <h3>纸是界面，墨是终端</h3>
+            <div class="line"></div>
+            <div class="line"></div>
+            <div class="line s"></div>
+            <div class="badges">
+              <span class="b todo">Todo</span>
+              <span class="b prog">In Progress</span>
+              <span class="b rev">In Review</span>
+              <span class="b block">Blocked</span>
+              <span class="b hold">On Hold</span>
+              <span class="b done">Done</span>
+            </div>
+          </div>
+          <div class="term">
+            <div><span class="p">~</span> npm test</div>
+            <div class="ok">✓ 1288 passing</div>
+            <div class="dim">  4 skipped</div>
+            <div><span class="p">~</span> git status</div>
+            <div class="warn">  M src/renderer</div>
+          </div>
+        </div>
+      </div>
+      <p class="caption"><b>Iris</b><span>浅色纸面 + 深墨终端（默认）</span></p>
+    </div>
+
+    <div>
+      <div class="win night">
+        <div class="bar">
+          <span class="dots"><i></i><i></i><i></i></span>
+          <span class="crumb">iris / issue / 新的默认主题</span>
+        </div>
+        <div class="panes">
+          <div class="tree">
+            <div class="row sel">新的默认主题</div>
+            <div class="row">产品命名和图标</div>
+            <div class="row dim">发布前检查</div>
+            <div class="row dim">终端显示问题</div>
+          </div>
+          <div class="doc">
+            <h3>纸是界面，墨是终端</h3>
+            <div class="line"></div>
+            <div class="line"></div>
+            <div class="line s"></div>
+            <div class="badges">
+              <span class="b todo">Todo</span>
+              <span class="b prog">In Progress</span>
+              <span class="b rev">In Review</span>
+              <span class="b block">Blocked</span>
+              <span class="b hold">On Hold</span>
+              <span class="b done">Done</span>
+            </div>
+          </div>
+          <div class="term">
+            <div><span class="p">~</span> npm test</div>
+            <div class="ok">✓ 1288 passing</div>
+            <div class="dim">  4 skipped</div>
+            <div><span class="p">~</span> git status</div>
+            <div class="warn">  M src/renderer</div>
+          </div>
+        </div>
+      </div>
+      <p class="caption"><b>Iris Night</b><span>全深色版本</span></p>
+    </div>
+
+  </div>
+
+  <h2>色板</h2>
+  <div class="grids">
+    <div class="panel">
+      <h3>Iris · 浅色</h3>
+      <div class="tokens">
+        <div class="tok"><span class="chip" style="background:#FFFDFC"></span><span class="k">--color-bg-primary</span><span class="v">#FFFDFC</span></div>
+        <div class="tok"><span class="chip" style="background:#F6F1F2"></span><span class="k">--shell</span><span class="v">#F6F1F2</span></div>
+        <div class="tok"><span class="chip" style="background:#FBF6F7"></span><span class="k">--color-bg-secondary</span><span class="v">#FBF6F7</span></div>
+        <div class="tok"><span class="chip" style="background:#EAE4F3"></span><span class="k">--color-bg-active</span><span class="v">#EAE4F3</span></div>
+        <div class="tok"><span class="chip" style="background:#332D3D"></span><span class="k">--color-text-primary</span><span class="v">#332D3D</span></div>
+        <div class="tok"><span class="chip" style="background:#5E5768"></span><span class="k">--color-text-secondary</span><span class="v">#5E5768</span></div>
+        <div class="tok"><span class="chip" style="background:#736B7E"></span><span class="k">--color-text-muted</span><span class="v">#736B7E</span></div>
+        <div class="tok"><span class="chip" style="background:#5A4FC4"></span><span class="k">--color-accent-special</span><span class="v">#5A4FC4</span></div>
+        <div class="tok"><span class="chip" style="background:#B24E69"></span><span class="k">--color-accent-secondary</span><span class="v">#B24E69</span></div>
+        <div class="tok"><span class="chip" style="background:#1B1824"></span><span class="k">终端 background</span><span class="v">#1B1824</span></div>
+      </div>
+    </div>
+    <div class="panel">
+      <h3>Iris Night · 深色</h3>
+      <div class="tokens">
+        <div class="tok"><span class="chip" style="background:#1B1824"></span><span class="k">--color-bg-primary</span><span class="v">#1B1824</span></div>
+        <div class="tok"><span class="chip" style="background:#12101E"></span><span class="k">--shell</span><span class="v">#12101E</span></div>
+        <div class="tok"><span class="chip" style="background:#221E2D"></span><span class="k">--color-bg-secondary</span><span class="v">#221E2D</span></div>
+        <div class="tok"><span class="chip" style="background:#332C44"></span><span class="k">--color-bg-active</span><span class="v">#332C44</span></div>
+        <div class="tok"><span class="chip" style="background:#EDE8F3"></span><span class="k">--color-text-primary</span><span class="v">#EDE8F3</span></div>
+        <div class="tok"><span class="chip" style="background:#C0B8CE"></span><span class="k">--color-text-secondary</span><span class="v">#C0B8CE</span></div>
+        <div class="tok"><span class="chip" style="background:#9A91AC"></span><span class="k">--color-text-muted</span><span class="v">#9A91AC</span></div>
+        <div class="tok"><span class="chip" style="background:#A79DF2"></span><span class="k">--color-accent-special</span><span class="v">#A79DF2</span></div>
+        <div class="tok"><span class="chip" style="background:#E48BA6"></span><span class="k">--color-accent-secondary</span><span class="v">#E48BA6</span></div>
+        <div class="tok"><span class="chip" style="background:#292435"></span><span class="k">--color-bg-elevated</span><span class="v">#292435</span></div>
+      </div>
+    </div>
+  </div>
+
+  <h2>对比度 · WCAG 实测</h2>
+  <table>
+    <thead>
+      <tr><th>文字</th><th>纸面 #FFFDFC</th><th>底板 #F6F1F2</th><th>卡片 #FBF6F7</th><th>选中 #EAE4F3</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>正文 #332D3D</td><td class="num pass">13.08</td><td class="num pass">11.86</td><td class="num pass">12.39</td><td class="num pass">10.67</td></tr>
+      <tr><td>次要 #5E5768</td><td class="num pass">6.81</td><td class="num pass">6.18</td><td class="num pass">6.46</td><td class="num pass">5.56</td></tr>
+      <tr><td>弱提示 #736B7E</td><td class="num pass">5.01</td><td class="num pass">4.54</td><td class="num pass">4.75</td><td class="num near">4.09</td></tr>
+      <tr><td>主色 #5A4FC4</td><td class="num pass">6.18</td><td class="num pass">5.61</td><td class="num pass">5.86</td><td class="num pass">5.04</td></tr>
+      <tr><td>危险 #AD4E5C</td><td class="num pass">5.15</td><td class="num pass">4.67</td><td class="num pass">4.88</td><td class="num near">4.20</td></tr>
+      <tr><td>警告 #925F14</td><td class="num pass">5.35</td><td class="num pass">4.85</td><td class="num pass">5.07</td><td class="num near">4.37</td></tr>
+      <tr><td>成功 #46744F</td><td class="num pass">5.35</td><td class="num pass">4.85</td><td class="num pass">5.07</td><td class="num near">4.36</td></tr>
+      <tr><td>信息 #2E7396</td><td class="num pass">5.17</td><td class="num pass">4.69</td><td class="num pass">4.90</td><td class="num near">4.21</td></tr>
+    </tbody>
+  </table>
+
+  <footer>
+    Iris · 浅色界面 + 深色终端 · 主色 #5A4FC4 · 正文 #332D3D ·
+    终端 16 色在 #1B1824 上均 ≥ 5.8:1
+  </footer>
+
+</div>
+</body>
+</html>
