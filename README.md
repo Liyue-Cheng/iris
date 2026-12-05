@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="build/wordmark.svg" alt="Iris" width="220">
+  <img src="build/icon.png" alt="Iris" width="128" height="128">
 </p>
 
-<h1 align="center">鸢尾工坊 · Iris</h1>
+<h1 align="center">Iris</h1>
 
 <p align="center">
   简体中文 · <a href="./README.en.md">English</a>
@@ -16,7 +16,7 @@ Iris 是一个以持久项目记忆为核心的本地优先人机协同开发工
 
 项目状态以普通 Markdown 文件保存在 `.iris/` 下。外部 Agent 在项目根目录的真实 PTY 中运行，Git 仍然是协作与交付层。Iris 不需要账户或云端数据库，也不使用专有项目格式。
 
-> 当前源码版本：`0.1.9`。本地发布构建面向 Windows x64，实际可下载版本以 [GitHub Releases](https://github.com/Liyue-Cheng/iris/releases) 为准。内置 Iris Agent 仍为实验功能，默认关闭。
+> 当前源码版本：`0.1.10`。本地发布构建面向 Windows x64，实际可下载版本以 [GitHub Releases](https://github.com/Liyue-Cheng/iris/releases) 为准。内置 Iris Agent 仍为实验功能，默认关闭。
 
 ![Iris 工作区](docs/images/readme-overview.png)
 
