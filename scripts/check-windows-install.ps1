@@ -8,7 +8,8 @@ $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
 $baseline = '0.1.11'
 $directory = Join-Path $env:RUNNER_TEMP 'iris-installer-check'
 $installPath = Join-Path $directory 'installed'
-$smokeProfile = Join-Path ([IO.Path]::GetTempPath()) ('iris-packaged-smoke-' + [guid]::NewGuid())
+$smokeProfile = node -e "process.stdout.write(require('node:fs').mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'iris-packaged-smoke-')))"
+if ($LASTEXITCODE -ne 0) { throw 'Could not create an isolated smoke profile.' }
 New-Item -ItemType Directory -Force $directory, $smokeProfile | Out-Null
 gh release download "v$baseline" --pattern "Iris-$baseline-setup.exe" --dir $directory
 if ($LASTEXITCODE -ne 0) { throw 'Could not download the installer baseline.' }

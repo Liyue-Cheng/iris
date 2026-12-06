@@ -59,7 +59,7 @@ jobs:
           app="dist/release/$version/$folder/Iris.app"
           codesign --verify --deep --strict --verbose=2 "$app"
           if [ "$TARGET_ARCH" = arm64 ]; then native=arm64; else native=x86_64; fi
-          lipo -verify_arch "$native" "$app/Contents/MacOS/Iris"
+          lipo "$app/Contents/MacOS/Iris" -verify_arch "$native"
       - run: node scripts/release-artifacts.mjs record macos-${{ matrix.arch }}
       - uses: actions/upload-artifact@v4
         with:
