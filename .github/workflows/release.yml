@@ -53,31 +53,9 @@ jobs:
       ref: ${{ needs.resolve.outputs.sha }}
   collect:
     needs: [resolve, windows, macos]
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.resolve.outputs.sha }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: iris-*
-          merge-multiple: true
-          path: .cache/release
-      - name: Verify complete release set
-        env:
-          RELEASE_SHA: ${{ needs.resolve.outputs.sha }}
-        run: node scripts/release-artifacts.mjs verify .cache/release
-      - uses: actions/upload-artifact@v4
-        with:
-          name: verified-release
-          path: .cache/release/
-          include-hidden-files: true
-          if-no-files-found: error
+    uses: ./.github/workflows/collect-release.yml
+    with:
+      ref: ${{ needs.resolve.outputs.sha }}
   publish:
     if: inputs.publish
     needs: [resolve, collect]

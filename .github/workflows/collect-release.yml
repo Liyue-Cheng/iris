@@ -1,0 +1,38 @@
+name: Validate release artifacts
+on:
+  workflow_call:
+    inputs:
+      ref:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  collect:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: iris-*
+          merge-multiple: true
+          path: .cache/release
+      - name: Verify complete release set
+        env:
+          RELEASE_SHA: ${{ inputs.ref }}
+        run: node scripts/release-artifacts.mjs verify .cache/release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-release
+          path: .cache/release/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14

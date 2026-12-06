@@ -15,6 +15,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
+      - name: Read package version
+        id: version
+        shell: bash
+        run: echo "version=$(node -p 'require("./package.json").version')" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -36,11 +40,11 @@ jobs:
         with:
           name: iris-windows-release
           path: |
-            dist/release/*/*-setup.exe
-            dist/release/*/*-setup.exe.blockmap
-            dist/release/*/*-portable.exe
-            dist/release/*/latest.yml
-            dist/release/*/provenance-windows.json
+            dist/release/${{ steps.version.outputs.version }}/*-setup.exe
+            dist/release/${{ steps.version.outputs.version }}/*-setup.exe.blockmap
+            dist/release/${{ steps.version.outputs.version }}/*-portable.exe
+            dist/release/${{ steps.version.outputs.version }}/latest.yml
+            dist/release/${{ steps.version.outputs.version }}/provenance-windows.json
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v4

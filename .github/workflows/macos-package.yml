@@ -25,6 +25,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
+      - name: Read package version
+        id: version
+        shell: bash
+        run: echo "version=$(node -p 'require("./package.json").version')" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -61,9 +65,9 @@ jobs:
         with:
           name: iris-macos-${{ matrix.arch }}
           path: |
-            dist/release/*/*.dmg
-            dist/release/*/*.zip
-            dist/release/*/provenance-macos-*.json
+            dist/release/${{ steps.version.outputs.version }}/*.dmg
+            dist/release/${{ steps.version.outputs.version }}/*.zip
+            dist/release/${{ steps.version.outputs.version }}/provenance-macos-*.json
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v4
