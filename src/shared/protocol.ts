@@ -14,6 +14,7 @@ export const CHANNELS = {
   APP_UPDATE_GET: 'app:update-get',
   APP_UPDATE_CHECK: 'app:update-check',
   APP_UPDATE_DOWNLOAD: 'app:update-download',
+  APP_UPDATE_CANCEL_DOWNLOAD: 'app:update-cancel-download',
   APP_UPDATE_INSTALL: 'app:update-install',
   APP_BUILD_CHECK: 'app:build-check',
   PLATFORM_CAPABILITIES: 'platform:capabilities',

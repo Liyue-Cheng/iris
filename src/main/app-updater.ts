@@ -1,9 +1,9 @@
 import { app, net } from 'electron';
-import electronUpdater from 'electron-updater';
+import electronUpdater, { CancellationToken } from 'electron-updater';
 import type { AppUpdateState } from '@shared/app-update';
 import { getBuildType } from './build-type';
 import { logger } from './logger';
-import { UpdateService, type UpdateBackend, type UpdateRelease } from './update-service';
+import { UpdateService, type UpdateBackend, type UpdateProgress, type UpdateRelease } from './update-service';
 
 export function updateMode(build: 'dev' | 'portable' | 'installed', platform: string): AppUpdateState['mode'] {
   return build === 'dev' ? 'disabled' : platform === 'win32' && build === 'installed' ? 'install' : 'manual';
@@ -41,6 +41,7 @@ export function createAppUpdater(
       }
     });
   }
+  let downloadToken: CancellationToken | null = null;
   const backend: UpdateBackend = {
     async check() {
       if (native) {
@@ -62,11 +63,14 @@ export function createAppUpdater(
     },
     async download(progress) {
       if (!native) throw new Error('Manual updates only');
-      const listener = (event: { percent: number }): void => progress(event.percent);
+      const token = new CancellationToken();
+      downloadToken = token;
+      const listener = (event: UpdateProgress): void => progress(event);
       native.on('download-progress', listener);
-      try { await native.downloadUpdate(); }
-      finally { native.off('download-progress', listener); }
+      try { await native.downloadUpdate(token); }
+      finally { native.off('download-progress', listener); downloadToken = null; }
     },
+    cancel() { downloadToken?.cancel(); },
     install() {
       if (!native) throw new Error('Manual updates only');
       native.quitAndInstall(false, false);
