@@ -3,15 +3,20 @@
 import { spawn } from 'node:child_process';
 import { readFileSync, mkdirSync, mkdtempSync, writeFileSync, appendFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { resolve, join, relative, isAbsolute } from 'node:path';
+import { resolve, join, relative, isAbsolute, basename } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
+const expectedVersion = process.argv[3] ?? version;
 const base = resolve(`dist/release/${version}`);
 const executable = process.argv[2] ? resolve(process.argv[2]) : process.platform === 'win32'
   ? join(base, 'win-unpacked', 'Iris.exe')
   : join(base, process.arch === 'arm64' ? 'mac-arm64' : 'mac', 'Iris.app/Contents/MacOS/Iris');
-const profile = mkdtempSync(join(tmpdir(), 'iris-packaged-smoke-'));
+const profile = process.argv[4] ? resolve(process.argv[4]) : mkdtempSync(join(tmpdir(), 'iris-packaged-smoke-'));
+const profileRelative = relative(resolve(tmpdir()), profile);
+if (isAbsolute(profileRelative) || profileRelative.startsWith('..') || !basename(profile).startsWith('iris-packaged-smoke-')) {
+  throw new Error('Smoke profile must be a dedicated iris-packaged-smoke-* temporary directory');
+}
 const diagnostics = resolve('.cache/packaged-smoke');
 mkdirSync(diagnostics, { recursive: true });
 const log = join(diagnostics, 'launch.log');
@@ -82,7 +87,7 @@ try {
     if (result.result.value) { info = result.result.value; break; }
     await delay(200);
   }
-  if (!info?.ok || info.value?.version !== version || info.value?.arch !== process.arch) {
+  if (!info?.ok || info.value?.version !== expectedVersion || info.value?.arch !== process.arch) {
     throw new Error(`Packaged application metadata mismatch: ${JSON.stringify(info)}`);
   }
   const userData = relative(profile, info.value.userDataPath);
@@ -90,7 +95,7 @@ try {
   await delay(5000);
   if (exited || failures.length) throw new Error(`Packaged app failed: ${JSON.stringify(failures)}`);
   writeFileSync(join(diagnostics, 'result.json'), JSON.stringify({ executable, info, status: 'PASS' }, null, 2));
-  console.log(`PASS: actual packaged application ${version} (${process.arch}), preload IPC and renderer ready`);
+  console.log(`PASS: actual packaged application ${expectedVersion} (${process.arch}), preload IPC and renderer ready`);
 } catch (error) {
   appendFileSync(log, `\n${error.stack}\n`);
   throw error;

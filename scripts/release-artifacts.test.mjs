@@ -30,7 +30,7 @@ function fixture() {
   return { root };
 }
 
-for (const scenario of ['complete', 'missing', 'tampered', 'wrong-sha', 'mixed-run', 'extra']) {
+for (const scenario of ['complete', 'missing', 'tampered', 'wrong-sha', 'mixed-run', 'extra', 'bad-update-manifest']) {
   test(`release collector: ${scenario}`, () => {
     const { root } = fixture();
     const cwd = mkdtempSync(join(tmpdir(), 'iris-release-cwd-'));
@@ -45,8 +45,22 @@ for (const scenario of ['complete', 'missing', 'tampered', 'wrong-sha', 'mixed-r
         const record = JSON.parse(readFileSync(path)); record.run = '41';
         writeFileSync(path, JSON.stringify(record));
       }
+      if (scenario === 'bad-update-manifest') {
+        const manifestPath = join(root, 'latest.yml');
+        const manifest = JSON.parse(readFileSync(manifestPath));
+        manifest.files[0].sha512 = 'incorrect';
+        const bytes = Buffer.from(JSON.stringify(manifest));
+        writeFileSync(manifestPath, bytes);
+        const path = join(root, 'provenance-windows.json');
+        const record = JSON.parse(readFileSync(path));
+        const file = record.files.find(file => file.name === 'latest.yml');
+        file.size = bytes.length;
+        file.sha256 = createHash('sha256').update(bytes).digest('hex');
+        writeFileSync(path, JSON.stringify(record));
+      }
       const result = spawnSync(process.execPath, [script, 'verify', root], { cwd, encoding: 'utf8',
         env: { ...process.env, RELEASE_SHA: scenario === 'wrong-sha' ? 'b'.repeat(40) : sha, GITHUB_RUN_ID: '42' } });
+      assert.equal(result.error, undefined);
       if (scenario === 'complete') assert.equal(result.status, 0, result.stderr);
       else assert.notEqual(result.status, 0, 'invalid release must fail closed');
     } finally {

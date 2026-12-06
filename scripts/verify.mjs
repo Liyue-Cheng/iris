@@ -1,12 +1,12 @@
 // Shared local/CI entry point. Linux callers need a display (xvfb-run -a).
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync, appendFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 
 const directory = resolve('.cache/ci');
 mkdirSync(directory, { recursive: true });
 const environment = { node: process.version, platform: process.platform, arch: process.arch,
-  sha: process.env.GITHUB_SHA ?? null, runner: process.env.RUNNER_OS ?? null };
+  sha: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), runner: process.env.RUNNER_OS ?? null };
 writeFileSync(join(directory, 'environment.json'), JSON.stringify(environment, null, 2));
 console.log(environment);
 const npm = process.env.npm_execpath;

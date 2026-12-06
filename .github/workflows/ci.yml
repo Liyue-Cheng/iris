@@ -20,7 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: cross-platform-${{ github.workflow }}-${{ github.ref }}
+  group: cross-platform-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
 
 jobs:
