@@ -10,8 +10,12 @@ export async function prepareUpdateClose<T>(options: {
 }): Promise<boolean> {
   let committed = false;
   try {
-    const votes = await Promise.all(options.windows.map(options.flush));
-    if (votes.some((vote) => !vote) || !options.unchanged() || !options.confirm()) return false;
+    // A rejected vote must not resume other windows while their flush is still
+    // running: a late successful flush would freeze its renderer after resume.
+    const votes = await Promise.allSettled(options.windows.map(async (window) => options.flush(window)));
+    for (const vote of votes) if (vote.status === 'rejected') throw vote.reason;
+    if (votes.some((vote) => vote.status === 'fulfilled' && !vote.value)
+      || !options.unchanged() || !options.confirm() || !options.unchanged()) return false;
     await options.commit();
     committed = true;
     return true;

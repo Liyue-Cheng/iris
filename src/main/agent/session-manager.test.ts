@@ -1544,9 +1544,10 @@ describe('IrisAgentSessionManager v2 timeline', () => {
     const userData = await createTempDataDir('iris-agent-manager-user-image-fork-');
     const scope: ProjectScope = { root: userData, generation: 1 };
     const worker = new FakeWorker();
+    const forkWorker = new FakeWorker();
     const png = pngFixture(32, 24);
     const manager = new IrisAgentSessionManager(userData, projectManager(), {
-      workerFactory: () => worker,
+      workerFactory: vi.fn().mockReturnValueOnce(worker).mockReturnValueOnce(forkWorker),
       modelCatalogLoader: async () => catalog,
     });
     try {
@@ -1580,7 +1581,7 @@ describe('IrisAgentSessionManager v2 timeline', () => {
       // The fork's input Intent has no Turns yet, so Continue re-sends the
       // whole request — including its picture.
       await manager.retry(scope, forked.id, { expectedRevision: branch.revision });
-      expect(worker.last('run').attachments).toEqual([
+      expect(forkWorker.last('run').attachments).toEqual([
         expect.objectContaining({ dataBase64: png.toString('base64') }),
       ]);
     } finally {

@@ -71,3 +71,33 @@ it.runIf(process.platform === 'win32')('keeps native downloads and ordinary-quit
   expect(prepare).toHaveBeenCalledOnce();
   expect(native.quitAndInstall).toHaveBeenCalledExactlyOnceWith(false, false);
 });
+
+it.runIf(process.platform === 'win32').each(['throw', 'event'] as const)(
+  'resumes the application when native installation fails via %s', async (failure) => {
+    mocks.build = 'installed';
+    let emitError!: (error: Error) => void;
+    const native = {
+      on: vi.fn((event: string, listener: (error: Error) => void) => {
+        if (event === 'error') emitError = listener;
+      }),
+      off: vi.fn(),
+      checkForUpdates: vi.fn(async () => ({
+        isUpdateAvailable: true, updateInfo: { version: '1.1.0', releaseNotes: 'notes' },
+      })),
+      downloadUpdate: vi.fn(async () => []),
+      quitAndInstall: vi.fn(() => {
+        const error = new Error('installer unavailable');
+        if (failure === 'throw') throw error;
+        emitError(error);
+      }),
+    };
+    mocks.native.mockImplementation(function () { return native; });
+    const resume = vi.fn();
+    const service = createAppUpdater(vi.fn(), async () => true, resume);
+    await service.check();
+    await service.download();
+    await service.install();
+    expect(resume).toHaveBeenCalledOnce();
+    expect(service.get()).toMatchObject({ phase: 'downloaded', error: 'install' });
+  },
+);

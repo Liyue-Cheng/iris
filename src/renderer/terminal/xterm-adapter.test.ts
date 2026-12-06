@@ -1,11 +1,39 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 import { BrowserXtermAdapter } from './xterm-adapter';
+import { TerminalMirror } from '../../main/terminal/terminal-mirror';
 
 // These tests exercise input, not canvas rendering. xterm probes canvas at import.
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
 
 describe('BrowserXtermAdapter input', () => {
+  it('retains a browser-initialized cursor on replay while respecting program cursor hiding', async () => {
+    const adapter = new BrowserXtermAdapter({
+      fontFamily: 'monospace', fontSize: 13, lineHeight: 1.2,
+      themeId: undefined, renderer: 'dom', windowsBuild: null, openLink: () => undefined,
+    });
+    const mirror = new TerminalMirror(adapter.terminal.cols, adapter.terminal.rows, 100);
+    const core = (adapter.terminal as unknown as {
+      _core: { coreService: { isCursorInitialized: boolean; isCursorHidden: boolean } };
+    })._core;
+    try {
+      // Browser focus does this without emitting any PTY data. The native
+      // Electron compatibility fixture exercises the real focus event too.
+      core.coreService.isCursorInitialized = true;
+      mirror.write('prompt');
+      const snapshot = await mirror.snapshot(100, 1000);
+      expect(snapshot.continuationState.isCursorInitialized).toBe(false);
+      adapter.restoreState(snapshot.continuationState);
+      expect(core.coreService.isCursorInitialized).toBe(true);
+      expect(core.coreService.isCursorHidden).toBe(false);
+      mirror.write('\x1b[?25l');
+      const hidden = await mirror.snapshot(100, 1000);
+      adapter.restoreState(hidden.continuationState);
+      expect(core.coreService.isCursorHidden).toBe(true);
+      expect(core.coreService.isCursorInitialized).toBe(true);
+    } finally { mirror.dispose(); adapter.dispose(); }
+  });
+
   it('suppresses parser replies while forwarding actual text, SGR mouse and focus input', async () => {
     const adapter = new BrowserXtermAdapter({
       fontFamily: 'monospace', fontSize: 13, lineHeight: 1.2,

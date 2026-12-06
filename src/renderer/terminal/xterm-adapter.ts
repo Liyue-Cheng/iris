@@ -118,7 +118,9 @@ export class BrowserXtermAdapter {
   }
 
   restoreState(state: XtermSnapshotState): void {
-    applyXtermSnapshotState(this.terminal, state);
+    // Focus/keyboard activity initializes the browser cursor independently of
+    // the headless mirror. Replaying its snapshot must not hide that cursor.
+    applyXtermSnapshotState(this.terminal, state, { preserveInitializedCursor: true });
   }
 
   /** xterm sends legacy mouse reports through onBinary, not onData. */

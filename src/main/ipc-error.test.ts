@@ -3,6 +3,17 @@ import { AppError } from '@shared/app-error';
 import { serializeIpcError } from './ipc-error';
 
 describe('serializeIpcError', () => {
+  it.each([
+    Object.create(null),
+    { toString: () => { throw new Error('formatting failed'); } },
+    Object.defineProperty(new Error('broken metadata'), 'code', { get: () => { throw new Error('getter failed'); } }),
+  ])('still reports an error when the rejection reason cannot be formatted', (reason) => {
+    expect(() => serializeIpcError('session:open', reason, { requestId: 'r' }, 'i')).not.toThrow();
+    expect(serializeIpcError('session:open', reason, { requestId: 'r' }, 'i')).toMatchObject({
+      requestId: 'r', incidentId: 'i', domain: 'session', code: 'Unexpected', retryable: false,
+      message: expect.any(String),
+    });
+  });
   it('preserves safe structured fields and request correlation', () => {
     const error = new AppError('prompt', 'PromptNotReady', 'Sync prompt entries', {
       details: { repairable: true, issues: [{ layer: 'software', state: 'drifted' }] },

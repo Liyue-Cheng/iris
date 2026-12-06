@@ -23,6 +23,7 @@ export interface AgentWorkerHostOptions {
   workerEpoch: number;
   workerFactory?: () => AgentWorkerPort;
   idleTimeoutMs?: number;
+  startupTimeoutMs?: number;
 }
 
 type AgentWorkerRequestWithoutVersion<T = AgentWorkerRequest> = T extends AgentWorkerRequest
@@ -35,6 +36,7 @@ export class AgentWorkerHost extends EventEmitter {
   private shutdownPromise: Promise<void> | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private generation = 0;
+  private cancelInitialization: (() => void) | null = null;
   private readonly expectedExits = new Set<AgentWorkerPort>();
 
   constructor(
@@ -78,7 +80,11 @@ export class AgentWorkerHost extends EventEmitter {
 
   markIdle(): void {
     this.clearIdleTimer();
-    this.idleTimer = setTimeout(() => void this.shutdown('idle-timeout'), this.options.idleTimeoutMs ?? 60_000);
+    this.idleTimer = setTimeout(() => {
+      void this.shutdown('idle-timeout').catch((error: unknown) => {
+        this.emit('workerError', error instanceof Error ? error : new Error(String(error)));
+      });
+    }, this.options.idleTimeoutMs ?? 60_000);
   }
 
   async shutdown(reason: 'idle-timeout' | 'shutdown' = 'shutdown'): Promise<void> {
@@ -97,15 +103,20 @@ export class AgentWorkerHost extends EventEmitter {
   private async shutdownNow(reason: 'idle-timeout' | 'shutdown'): Promise<void> {
     const startPromise = this.startPromise;
     const worker = this.worker;
+    this.cancelInitialization?.();
     if (worker) {
       this.worker = null;
       this.expectedExits.add(worker);
-      worker.postMessage({
-        version: IRIS_AGENT_PROTOCOL_VERSION,
-        type: 'shutdown',
-        correlation: { sessionId: this.sessionId, workerEpoch: this.workerEpoch },
-      });
       try {
+        try {
+          worker.postMessage({
+            version: IRIS_AGENT_PROTOCOL_VERSION,
+            type: 'shutdown',
+            correlation: { sessionId: this.sessionId, workerEpoch: this.workerEpoch },
+          });
+        } catch {
+          // A dead port must not skip termination of the worker that owns it.
+        }
         await worker.terminate();
       } finally {
         this.expectedExits.delete(worker);
@@ -125,54 +136,79 @@ export class AgentWorkerHost extends EventEmitter {
     }
     const worker = this.options.workerFactory?.() ?? createNodeWorker();
     this.worker = worker;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const ready = new Promise<void>((resolve, reject) => {
       let settled = false;
       const settle = (action: () => void): void => {
         if (settled) return;
         settled = true;
+        if (timer) clearTimeout(timer);
+        this.cancelInitialization = null;
         action();
       };
+      this.cancelInitialization = () => settle(() => reject(new Error('Iris Agent Worker startup was cancelled.')));
+      timer = setTimeout(() => settle(() => reject(new Error('Iris Agent Worker initialization timed out.'))),
+        this.options.startupTimeoutMs ?? 30_000);
       worker.on('message', (event) => {
-        this.emit('event', event);
-        if (event.type === 'ready') {
-          if (
-            event.correlation.sessionId !== this.sessionId ||
-            event.correlation.workerEpoch !== this.workerEpoch ||
-            event.runtime.protocolVersion !== IRIS_AGENT_PROTOCOL_VERSION ||
-            event.runtime.workerEpoch !== this.workerEpoch ||
-            event.runtime.historyRevision !== history.revision ||
-            event.runtime.historyMessageCount !== history.messages.length ||
-            event.runtime.historyDigest !== agentHistoryDigest(history) ||
-            event.runtime.commandShell.kind !== runtime.commandShell.kind ||
-            event.runtime.commandShell.executable !== runtime.commandShell.executable
-          ) {
-            settle(() => reject(new Error(
-              'Iris Agent Worker acknowledged a different runtime or history identity.',
-            )));
-          } else {
-            settle(resolve);
+        if (this.worker !== worker) return;
+        try {
+          if (!event || event.version !== IRIS_AGENT_PROTOCOL_VERSION ||
+            event.correlation?.sessionId !== this.sessionId || event.correlation.workerEpoch !== this.workerEpoch) {
+            throw new Error('Iris Agent Worker sent an invalid protocol, runtime or history identity.');
           }
+          if (event.type === 'ready') {
+            if (
+              event.correlation.sessionId !== this.sessionId ||
+              event.correlation.workerEpoch !== this.workerEpoch ||
+              event.runtime?.protocolVersion !== IRIS_AGENT_PROTOCOL_VERSION ||
+              event.runtime.workerEpoch !== this.workerEpoch ||
+              event.runtime.historyRevision !== history.revision ||
+              event.runtime.historyMessageCount !== history.messages.length ||
+              event.runtime.historyDigest !== agentHistoryDigest(history) ||
+              event.runtime.commandShell?.kind !== runtime.commandShell.kind ||
+              event.runtime.commandShell.executable !== runtime.commandShell.executable
+            ) {
+              throw new Error('Iris Agent Worker acknowledged a different runtime or history identity.');
+            } else {
+              settle(resolve);
+            }
+          }
+          if (event.type === 'failure') settle(() => reject(new Error(event.message)));
+          this.emit('event', event);
+        } catch (error) {
+          const failure = error instanceof Error ? error : new Error(String(error));
+          settle(() => reject(failure));
+          this.emit('workerError', failure);
+          // A malformed event or failed consumer invalidates this worker. Do
+          // not keep accepting its messages after reporting the local failure.
+          void this.shutdown().catch((shutdownError: unknown) => {
+            this.emit('workerError', shutdownError instanceof Error ? shutdownError : new Error(String(shutdownError)));
+          });
         }
-        if (event.type === 'failure') settle(() => reject(new Error(event.message)));
       });
       worker.on('error', (error) => {
+        if (this.worker !== worker) return;
         this.emit('workerError', error);
         settle(() => reject(error));
       });
       worker.on('exit', (code) => {
-        if (this.worker === worker) this.worker = null;
-        if (!this.expectedExits.delete(worker)) this.emit('crash', code);
+        const current = this.worker === worker;
+        if (current) this.worker = null;
+        const expected = this.expectedExits.delete(worker);
+        if (current && !expected) this.emit('crash', code);
         settle(() => reject(new Error('Iris Agent Worker exited before initialization with code ' + String(code))));
       });
     });
-    worker.postMessage({
-      version: IRIS_AGENT_PROTOCOL_VERSION,
-      type: 'initialize',
-      correlation: { sessionId: this.sessionId, workerEpoch: this.workerEpoch },
-      history,
-      runtime,
-    });
+    // Observe ready even when the initial post throws before it can be awaited.
+    void ready.catch(() => undefined);
     try {
+      worker.postMessage({
+        version: IRIS_AGENT_PROTOCOL_VERSION,
+        type: 'initialize',
+        correlation: { sessionId: this.sessionId, workerEpoch: this.workerEpoch },
+        history,
+        runtime,
+      });
       await ready;
       if (generation !== this.generation || this.worker !== worker) {
         throw new Error('Iris Agent Worker startup was cancelled.');
@@ -188,6 +224,9 @@ export class AgentWorkerHost extends EventEmitter {
         }
       }
       throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
+      this.cancelInitialization = null;
     }
   }
 

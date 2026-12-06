@@ -23,6 +23,7 @@ import { CHANNELS, EVENTS, type WindowEditAction } from '@shared/protocol';
 import type { JtpBuiltinResult } from '@shared/agent-protocol';
 import { describeDocumentSession } from '@shared/document-status';
 import { mainT } from './i18n';
+import { sendToWindow } from './window-send';
 import { grantHtmlPreview } from './html-doc-protocol';
 import type {
   AssetImportPayload,
@@ -1455,9 +1456,7 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
       allContexts().map((ctx) => ctx.agentSessionManager.reloadProviderConfiguration()),
     );
     for (const window of BrowserWindow.getAllWindows()) {
-      if (!window.isDestroyed()) {
-        window.webContents.send(EVENTS.IRIS_AGENT_PROVIDERS_CHANGED, undefined);
-      }
+      sendToWindow(window, EVENTS.IRIS_AGENT_PROVIDERS_CHANGED);
     }
   };
 
@@ -1937,9 +1936,7 @@ export function wireBroadcasts(
     error?: unknown;
   };
   const send = (channel: string, payload: unknown): void => {
-    if (!window.isDestroyed()) {
-      window.webContents.send(channel, payload);
-    }
+    sendToWindow(window, channel, payload);
   };
   const onSettings = (e: SettingsChangedEvent): void => send(EVENTS.SETTINGS_CHANGED, e);
   const onJtpSettings = (): void => send(EVENTS.IRIS_AGENT_TOOLS_CHANGED, undefined);

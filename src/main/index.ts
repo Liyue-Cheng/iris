@@ -22,8 +22,8 @@ import { app } from 'electron';
 import { logger } from './logger';
 import { registerHtmlDocScheme } from './html-doc-protocol';
 
-// smoke-launch.mjs pattern-matches this line as the bootstrap milestone.
-console.log('[main] bootstrap starting');
+// smoke-launch.mjs pattern-matches this message as the bootstrap milestone.
+logger.info('main', 'bootstrap starting');
 logger.info('boot', `bootstrap starting pid=${process.pid} argv=${JSON.stringify(process.argv)}`);
 
 // Dev/installed isolation (issue 2026-06-25-开发版与安装版实例隔离): a dev run
@@ -44,7 +44,7 @@ if (!app.requestSingleInstanceLock()) {
   // the new window). Exit synchronously, here and now, before importing the
   // native backend: nothing heavy was loaded, so there is no package.json
   // resolution left to race the portable temp-dir cleanup.
-  console.log('[main] another instance holds the lock — exiting');
+  logger.info('main', 'another instance holds the lock — exiting');
   logger.info('boot', `lost single-instance lock — forwarded argv, exiting pid=${process.pid}`);
   app.exit(0);
 } else {

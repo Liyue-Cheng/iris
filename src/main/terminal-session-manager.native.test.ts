@@ -1,6 +1,40 @@
 import { expect, it, vi } from 'vitest';
 import type { SettingsManager } from './settings-manager';
 import { TerminalSessionManager } from './terminal-session-manager';
+import { spawn, type IPty } from 'node-pty';
+import { logger } from './logger';
+
+it.runIf(process.platform === 'win32').each(['input', 'output'] as const)(
+  'contains an injected native %s pipe failure without killing another window terminal', async (pipe) => {
+    const spawned: IPty[] = [];
+    const settings = { get: () => ({
+      agents: [{ id: 'shell', label: 'Shell', command: '' }],
+      advanced: { activeIdleThresholdSeconds: 2 }, appearance: { theme: 'rose-pine' },
+    }) } as unknown as SettingsManager;
+    const spawnFn: typeof spawn = (...args) => { const pty = spawn(...args); spawned.push(pty); return pty; };
+    const first = new TerminalSessionManager(settings, { windowId: 61, spawnFn });
+    const second = new TerminalSessionManager(settings, { windowId: 62, spawnFn });
+    const errorLog = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    const input = { docPath: null, agentId: 'shell', projectRoot: process.cwd(), projectGeneration: 1, cols: 80, rows: 24 };
+    try {
+      const affected = first.createSession(input);
+      const survivor = second.createSession(input);
+      const native = spawned[0] as IPty & {
+        _isReady: boolean;
+        emit(name: string, error: Error): boolean;
+        _agent: { inSocket: { emit(name: string, error: Error): boolean } };
+      };
+      await vi.waitFor(() => expect(native._isReady).toBe(true), { timeout: 12_000 });
+      const failure = Object.assign(new Error(`injected ${pipe} failure`), { code: pipe === 'input' ? 'EPIPE' : 'EPROTO' });
+      expect(() => (pipe === 'input' ? native._agent.inSocket : native).emit('error', failure)).not.toThrow();
+      await vi.waitFor(() => expect(first.get(affected.id)?.state).toBe('exited'), { timeout: 8000 });
+      expect(errorLog).toHaveBeenCalledWith('session', expect.stringContaining(affected.id), failure);
+      expect(second.get(survivor.id)?.pid).toBe(survivor.pid);
+      expect(() => process.kill(survivor.pid, 0)).not.toThrow();
+      expect(second.sendInput(survivor.id, Buffer.from('\r').toString('base64')).accepted).toBe(true);
+    } finally { await Promise.all([first.shutdown(), second.shutdown()]); errorLog.mockRestore(); }
+  }, 25_000,
+);
 
 it.runIf(process.platform === 'win32')('closes a native ConPTY shell and its attached child without taskkill', async () => {
   const treeKill = vi.fn();

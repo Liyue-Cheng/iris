@@ -1,4 +1,5 @@
 import { AppError, type AppErrorDomain, type IpcRequestMeta, type SerializedAppError } from '@shared/app-error';
+import { describeError } from './error-description';
 
 const DOMAIN_BY_PREFIX: Record<string, AppErrorDomain> = {
   app: 'app',
@@ -39,8 +40,27 @@ export function serializeIpcError(
   meta: IpcRequestMeta,
   incidentId: string,
 ): SerializedAppError {
+  try {
+    return serializeErrorFields(channel, thrown, meta, incidentId);
+  } catch {
+    // Error subclasses can themselves throw from getters. Keep the reporting
+    // path usable, including when called from unhandledRejection.
+    return {
+      version: 1, incidentId, requestId: meta.requestId,
+      domain: DOMAIN_BY_PREFIX[channel.split(':')[0] ?? ''] ?? 'internal',
+      code: 'Unexpected', message: describeError(thrown), retryable: false,
+    };
+  }
+}
+
+function serializeErrorFields(
+  channel: string,
+  thrown: unknown,
+  meta: IpcRequestMeta,
+  incidentId: string,
+): SerializedAppError {
   const error: StructuredError =
-    thrown instanceof Error ? thrown as StructuredError : new Error(String(thrown));
+    thrown instanceof Error ? thrown as StructuredError : new Error(describeError(thrown));
   const appError = error instanceof AppError ? error : null;
   const serialized: SerializedAppError = {
     version: 1,

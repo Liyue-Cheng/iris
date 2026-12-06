@@ -58,6 +58,7 @@ import {
 import { parseSectionOrder, sectionRanks, SECTION_ORDER_FILE } from '@shared/section-order';
 import { logger } from './logger';
 import { ExternalPathManager } from './external-path-manager';
+import { readDocumentText } from './document-read';
 
 const externalPathManager = new ExternalPathManager();
 
@@ -92,6 +93,8 @@ interface ScanContext {
   issues: IrisScanIssue[];
   trustCache: boolean;
   cache: Map<string, CacheEntry>;
+  warnings: Map<string, number>;
+  read<T>(operation: () => Promise<T>): Promise<T>;
   startedAt: number;
 }
 
@@ -131,7 +134,7 @@ function recordIssue(ctx: ScanContext | undefined, abs: string, err: unknown): v
 /** A small text file's body, or '' when it cannot be read. */
 async function readText(abs: string, ctx?: ScanContext): Promise<string> {
   try {
-    return await withTransientRetry(() => fs.readFile(abs, 'utf8'));
+    return await withTransientRetry(() => readDocumentText(abs));
   } catch (err) {
     if (isAbsent(err)) return '';
     logger.warn('scanner', `read failed for ${abs}`, err);
@@ -202,11 +205,11 @@ export function parseFrontmatter(text: string): ParsedFrontmatter {
 }
 
 /** Warn once per (path, mtime) — rescans are frequent, log spam isn't useful. */
-const warnedBrokenFm = new Map<string, number>();
+const warnedBrokenFm = new Map<string, Map<string, number>>();
 
-function warnBrokenFrontmatter(relPath: string, mtimeMs: number): void {
-  if (warnedBrokenFm.get(relPath) === mtimeMs) return;
-  warnedBrokenFm.set(relPath, mtimeMs);
+function warnBrokenFrontmatter(ctx: ScanContext, absPath: string, relPath: string, mtimeMs: number): void {
+  if (ctx.warnings.get(absPath) === mtimeMs) return;
+  ctx.warnings.set(absPath, mtimeMs);
   logger.warn('scanner', `frontmatter broken in ${relPath} — degraded to no-metadata`);
 }
 
@@ -266,8 +269,13 @@ function projectCache(projectRoot: string): Map<string, CacheEntry> {
 
 /** Forget cached parses: one project's, or (no argument) every project's. */
 export function clearScanCache(projectRoot?: string): void {
-  if (projectRoot === undefined) cacheByProject.clear();
-  else cacheByProject.delete(projectRoot);
+  if (projectRoot === undefined) {
+    cacheByProject.clear();
+    warnedBrokenFm.clear();
+  } else {
+    cacheByProject.delete(projectRoot);
+    warnedBrokenFm.delete(projectRoot);
+  }
 }
 
 /**
@@ -316,6 +324,12 @@ async function readDocMeta(
   workspacePath: string,
   sectionPath: string,
 ): Promise<IrisDoc> {
+  return ctx.read(() => readDocMetaWithinSlot(ctx, absPath, type, workspacePath, sectionPath));
+}
+
+async function readDocMetaWithinSlot(
+  ctx: ScanContext, absPath: string, type: DocType, workspacePath: string, sectionPath: string,
+): Promise<IrisDoc> {
   const projectRoot = ctx.projectRoot;
   const cache = ctx.cache;
   let mtimeMs = 0;
@@ -328,7 +342,7 @@ async function readDocMeta(
     if (cached && cacheMatches(cached, stat)) {
       parsed = cached.parsed;
     } else {
-      parsed = parseDocContent(absPath, await withTransientRetry(() => fs.readFile(absPath, 'utf8')));
+      parsed = parseDocContent(absPath, await withTransientRetry(() => readDocumentText(absPath)));
       // A file touched within the racy window may still change without its
       // metadata moving: use this parse, but never let a later scan reuse it.
       if (ctx.startedAt - stat.mtimeMs >= RACY_WINDOW_MS) {
@@ -353,7 +367,8 @@ async function readDocMeta(
   }
   const { frontmatter, broken, todos } = parsed ?? parseDocContent(absPath, '');
   const relPath = toRel(projectRoot, absPath);
-  if (broken) warnBrokenFrontmatter(relPath, mtimeMs);
+  if (broken) warnBrokenFrontmatter(ctx, absPath, relPath, mtimeMs);
+  else ctx.warnings.delete(absPath);
   return {
     path: relPath,
     name: basename(absPath),
@@ -483,16 +498,35 @@ export interface ScanOptions {
  */
 let lastSnapshotSeq = 0;
 
+/** Bound file buffers and parsers across all workspaces in one scan. */
+function documentReadQueue(): ScanContext['read'] {
+  const slots = Array.from({ length: 4 }, () => Promise.resolve());
+  let nextSlot = 0;
+  return <T>(operation: () => Promise<T>): Promise<T> => {
+    const index = nextSlot++ % slots.length;
+    const result = slots[index]!.then(operation);
+    slots[index] = result.then(() => undefined, () => undefined);
+    return result;
+  };
+}
+
 export async function scanProject(projectRoot: string, options: ScanOptions = {}): Promise<IrisScanResult> {
   const snapshotSeq = ++lastSnapshotSeq;
   const projectName = basename(projectRoot);
   const irisAbs = join(projectRoot, IRIS_DIR);
+  let warnings = warnedBrokenFm.get(projectRoot);
+  if (!warnings) {
+    warnings = new Map();
+    warnedBrokenFm.set(projectRoot, warnings);
+  }
   const ctx: ScanContext = {
     projectRoot,
     seen: new Set(),
     issues: [],
     trustCache: options.trustCache === true,
     cache: projectCache(projectRoot),
+    warnings,
+    read: documentReadQueue(),
     startedAt: Date.now(),
   };
   const base = {
@@ -532,6 +566,8 @@ export async function scanProject(projectRoot: string, options: ScanOptions = {}
   const error = layoutError(state);
   if (error) return { ...base, hasIris: true, layoutError: error, completeness: completeness() };
   if (state !== 'v2' || !irisListing) {
+    ctx.cache.clear();
+    ctx.warnings.clear();
     return { ...base, hasIris: false, layoutError: null, completeness: completeness() };
   }
 
@@ -571,11 +607,17 @@ export async function scanProject(projectRoot: string, options: ScanOptions = {}
     for (const key of ctx.cache.keys()) {
       if (!ctx.seen.has(key)) ctx.cache.delete(key);
     }
+    for (const key of ctx.warnings.keys()) {
+      if (!ctx.seen.has(key)) ctx.warnings.delete(key);
+    }
   }
   return { ...base, hasIris: true, workspaces, layoutError: null, completeness: completeness() };
 }
 
 /** Raw file tree of the complete project (escape-hatch view). Dirs first, then files. */
+export const MAX_RAW_TREE_ENTRIES = 100_000;
+export const MAX_RAW_TREE_DEPTH = 128;
+
 export async function scanRawTree(projectRoot: string): Promise<RawTreeNode | null> {
   try {
     if (!(await fs.stat(projectRoot)).isDirectory()) return null;
@@ -592,11 +634,34 @@ export async function scanRawTree(projectRoot: string): Promise<RawTreeNode | nu
     }
   }
 
-  async function walk(abs: string): Promise<RawTreeNode> {
-    const { dirs, files } = await listDir(abs);
+  let entriesRead = 1;
+  const tooLarge = (): Error => Object.assign(new Error(
+    `Raw project tree exceeds the ${MAX_RAW_TREE_ENTRIES}-entry or ${MAX_RAW_TREE_DEPTH}-level limit`,
+  ), { code: 'TreeTooLarge' });
+  async function listRawDirectory(abs: string): Promise<DirListing> {
+    const listing: DirListing = { dirs: [], files: [] };
+    try {
+      // Stream directory entries so one enormous folder cannot exhaust memory
+      // in readdir before we get a chance to enforce the tree budget.
+      const directory = await fs.opendir(abs);
+      for await (const entry of directory) {
+        if (++entriesRead > MAX_RAW_TREE_ENTRIES) throw tooLarge();
+        const child = { name: entry.name, abs: join(abs, entry.name) };
+        if (entry.isDirectory()) listing.dirs.push(child);
+        else if (entry.isFile()) listing.files.push(child);
+      }
+    } catch (error) {
+      if (errorCode(error) === 'TreeTooLarge') throw error;
+      logger.warn('scanner', `readdir failed for ${abs}`, error);
+    }
+    return listing;
+  }
+  async function walk(abs: string, depth = 0): Promise<RawTreeNode> {
+    if (depth > MAX_RAW_TREE_DEPTH) throw tooLarge();
+    const { dirs, files } = await listRawDirectory(abs);
     const children: RawTreeNode[] = [];
     for (const d of dirs.sort((a, b) => a.name.localeCompare(b.name))) {
-      children.push(await walk(d.abs));
+      children.push(await walk(d.abs, depth + 1));
     }
     for (const f of files.sort((a, b) => a.name.localeCompare(b.name))) {
       children.push({ name: f.name, path: toRel(projectRoot, f.abs), absolutePath: f.abs, kind: 'file', mtimeMs: await modifiedTime(f.abs) });

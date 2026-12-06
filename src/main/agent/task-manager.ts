@@ -176,9 +176,8 @@ export class AgentTaskManager {
     const maxBytes = Number.isFinite(requestedMaxBytes)
       ? Math.min(MAX_TAIL_BYTES, Math.max(1, Math.floor(requestedMaxBytes)))
       : DEFAULT_TAIL_BYTES;
-    const bytes = await readLogFile(task);
     const paged = query.cursor !== undefined;
-    const slice = readLogSlice(bytes, paged ? decodeCursor(query.cursor) : undefined, maxBytes);
+    const slice = await readLogSlice(task, paged ? decodeCursor(query.cursor) : undefined, maxBytes);
     const output = slice.data;
     const truncated = paged ? slice.end < slice.total : slice.start > 0;
     const cursor = encodeCursor(slice.end);
@@ -220,7 +219,7 @@ export class AgentTaskManager {
     const maxBytes = Number.isFinite(requested)
       ? Math.min(MAX_RENDER_BYTES, Math.max(1, Math.floor(requested)))
       : DEFAULT_TAIL_BYTES;
-    const slice = readLogSlice(await readLogFile(task), query.cursor, maxBytes);
+    const slice = await readLogSlice(task, query.cursor, maxBytes);
     return {
       task: rendererTaskView(task),
       data: slice.data,
@@ -303,21 +302,28 @@ export class AgentTaskManager {
 
   async shutdown(): Promise<void> {
     const active = [...this.runtimes.values()];
-    for (const { task } of active) {
-      if (task.completedAt !== undefined) continue;
+    const persisted = await Promise.allSettled(active.map(async ({ task }) => {
+      if (task.completedAt !== undefined) return;
       task.status = 'lost';
       task.completedAt = Date.now();
       task.error = 'Iris stopped before the background task completed.';
       await this.persist(task.projectRoot);
       await this.notify(task);
-    }
-    await Promise.allSettled(active.map(async ({ pty }) => {
-      pty.abort();
-      await pty.result.catch(() => undefined);
-      pty.dispose();
     }));
-    await Promise.allSettled([...this.completions.values()]);
+    // A disk failure must not prevent termination of any owned process.
+    const stopped = await Promise.allSettled(active.map(async ({ pty }) => {
+      try {
+        pty.abort();
+        await pty.result.catch(() => undefined);
+      } finally {
+        pty.dispose();
+      }
+    }));
+    const completed = await Promise.allSettled([...this.completions.values()]);
     this.runtimes.clear();
+    const failures = [...persisted, ...stopped, ...completed].flatMap((result) =>
+      result.status === 'rejected' ? [result.reason as unknown] : []);
+    if (failures.length) throw new AggregateError(failures, 'Background task shutdown failed');
   }
 
   private async finish(
@@ -459,23 +465,38 @@ function displayCwd(projectRoot: string, cwd: string): string {
   return relativePath.startsWith('..') ? cwd : relativePath;
 }
 
-async function readLogFile(task: AgentTaskRecord): Promise<Buffer> {
-  if (!task.logRef) return Buffer.alloc(0);
-  return fs.readFile(task.logRef).catch(() => Buffer.alloc(0));
-}
-
-function readLogSlice(
-  bytes: Buffer,
+async function readLogSlice(
+  task: AgentTaskRecord,
   cursor: number | undefined,
   maxBytes: number,
-): { data: string; start: number; end: number; total: number } {
-  const start = cursor === undefined
-    ? alignUtf8Start(bytes, Math.max(0, bytes.length - maxBytes))
-    : alignUtf8Start(bytes, Math.min(bytes.length, Math.max(0, cursor)));
-  const end = cursor === undefined
-    ? bytes.length
-    : alignUtf8End(bytes, Math.min(bytes.length, start + maxBytes));
-  return { data: bytes.subarray(start, end).toString('utf8'), start, end, total: bytes.length };
+): Promise<{ data: string; start: number; end: number; total: number }> {
+  const empty = { data: '', start: 0, end: 0, total: 0 };
+  if (!task.logRef) return empty;
+  let file: Awaited<ReturnType<typeof fs.open>> | undefined;
+  try {
+    file = await fs.open(task.logRef, 'r');
+    const { size: total } = await file.stat();
+    const offset = cursor === undefined ? Math.max(0, total - maxBytes)
+      : Math.min(total, Math.max(0, Number.isFinite(cursor) ? Math.floor(cursor) : 0));
+    // Logs can be gigabytes long. Read only the requested page, plus enough
+    // lookahead to align both ends to a UTF-8 character boundary.
+    const buffer = Buffer.alloc(Math.min(total - offset, maxBytes + 4));
+    let read = 0;
+    while (read < buffer.length) {
+      const result = await file.read(buffer, read, buffer.length - read, offset + read);
+      if (result.bytesRead === 0) break;
+      read += result.bytesRead;
+    }
+    const bytes = buffer.subarray(0, read);
+    const start = alignUtf8Start(bytes, 0);
+    const end = cursor === undefined ? bytes.length
+      : alignUtf8End(bytes, Math.min(bytes.length, start + maxBytes));
+    return { data: bytes.subarray(start, end).toString('utf8'), start: offset + start, end: offset + end, total };
+  } catch {
+    return empty;
+  } finally {
+    await file?.close().catch(() => undefined);
+  }
 }
 
 function isTaskRecord(value: unknown): value is AgentTaskRecord {

@@ -75,6 +75,86 @@ function readyEvent(
 }
 
 describe('AgentWorkerHost', () => {
+  it('terminates a worker whose initialization post throws', async () => {
+    const worker = new FakeWorker();
+    worker.postMessage = () => { throw new Error('port is closed'); };
+    const host = new AgentWorkerHost('session-1', {
+      loadHistory: async () => testHistory, loadRuntime: async () => testRuntime,
+      workerEpoch: 1, workerFactory: () => worker,
+    });
+    await expect(host.ensureStarted()).rejects.toThrow('port is closed');
+    expect(worker.terminate).toHaveBeenCalledOnce();
+    expect(host.running).toBe(false);
+  });
+
+  it('bounds initialization when a worker never reports ready', async () => {
+    const worker = new FakeWorker();
+    const host = new AgentWorkerHost('session-1', {
+      loadHistory: async () => testHistory, loadRuntime: async () => testRuntime,
+      workerEpoch: 1, workerFactory: () => worker, startupTimeoutMs: 20,
+    });
+    await expect(host.ensureStarted()).rejects.toThrow('initialization timed out');
+    expect(worker.terminate).toHaveBeenCalledOnce();
+    expect(host.running).toBe(false);
+  });
+
+  it('contains malformed worker messages at the worker boundary', async () => {
+    const worker = new FakeWorker();
+    const host = new AgentWorkerHost('session-1', {
+      loadHistory: async () => testHistory, loadRuntime: async () => testRuntime,
+      workerEpoch: 1, workerFactory: () => worker,
+    });
+    const error = vi.fn(); host.on('workerError', error);
+    const started = host.ensureStarted();
+    const rejected = expect(started).rejects.toThrow('invalid protocol');
+    await vi.waitFor(() => expect(worker.messages).toHaveLength(1));
+    expect(() => worker.emit('message', null)).not.toThrow();
+    await rejected;
+    expect(error).toHaveBeenCalledOnce();
+    expect(worker.terminate).toHaveBeenCalledOnce();
+  });
+
+  it('still terminates when posting shutdown to a ready worker throws', async () => {
+    const worker = new FakeWorker();
+    const host = new AgentWorkerHost('session-1', {
+      loadHistory: async () => testHistory, loadRuntime: async () => testRuntime,
+      workerEpoch: 1, workerFactory: () => worker,
+    });
+    const started = host.ensureStarted();
+    await vi.waitFor(() => expect(worker.messages).toHaveLength(1));
+    worker.emitMessage(readyEvent('session-1')); await started;
+    worker.postMessage = () => { throw new Error('port is closed'); };
+    await expect(host.shutdown()).resolves.toBeUndefined();
+    expect(worker.terminate).toHaveBeenCalledOnce();
+    expect(host.running).toBe(false);
+  });
+
+  it('does not let old worker errors or exits affect a restarted worker', async () => {
+    const workers = [new FakeWorker(), new FakeWorker()];
+    const factory = vi.fn().mockReturnValueOnce(workers[0]).mockReturnValueOnce(workers[1]);
+    const host = new AgentWorkerHost('session-1', {
+      loadHistory: async () => testHistory, loadRuntime: async () => testRuntime,
+      workerEpoch: 1, workerFactory: factory,
+    });
+    const error = vi.fn(); const crash = vi.fn();
+    host.on('workerError', error); host.on('crash', crash);
+    for (const worker of workers) {
+      const started = host.ensureStarted();
+      await vi.waitFor(() => expect(worker.messages).toHaveLength(1));
+      worker.emitMessage(readyEvent('session-1')); await started;
+      if (worker === workers[0]) await host.shutdown();
+    }
+    workers[0]!.emit('error', new Error('late error'));
+    workers[0]!.emit('exit', 9);
+    expect(error).not.toHaveBeenCalled(); expect(crash).not.toHaveBeenCalled();
+    expect(host.running).toBe(true);
+    workers[1]!.emit('message', null);
+    await vi.waitFor(() => expect(host.running).toBe(false));
+    expect(error).toHaveBeenCalledOnce();
+    expect(workers[1]!.terminate).toHaveBeenCalledOnce();
+    await host.shutdown();
+  });
+
   it('resolves the Worker beside the built main-process bundle', () => {
     expect(resolveAgentWorkerUrl('file:///C:/Iris/resources/app.asar/out/main/app-main.js').href).toBe(
       'file:///C:/Iris/resources/app.asar/out/main/agent-worker.js',

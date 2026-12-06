@@ -1,19 +1,21 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import type { IPty } from 'node-pty';
-import { AgentCommandPty, type AgentCommandPtyOptions } from './command-pty';
+import { AGENT_TERMINAL_HIGH_WATER_BYTES, AgentCommandPty, type AgentCommandPtyOptions } from './command-pty';
 import xtermHeadless from '@xterm/headless';
 import { TerminalOutputBatcher } from '../terminal/output-pump';
 import { applyXtermSnapshotState } from '@shared/terminal/xterm-snapshot-state';
 
 function outputFixture(options: Partial<AgentCommandPtyOptions> = {}) {
+  const stream = new EventEmitter();
   let output!: (data: string | Buffer) => void;
   let exit!: (event: { exitCode: number }) => void;
   const pty = {
     pid: 4242, write: vi.fn(), resize: vi.fn(), pause: vi.fn(), resume: vi.fn(),
+    on: stream.on.bind(stream),
     onData: (callback: typeof output) => { output = callback; return { dispose() {} }; },
     onExit: (callback: typeof exit) => { exit = callback; return { dispose() {} }; },
-    kill: () => exit({ exitCode: 0 }),
+    kill: vi.fn(() => exit({ exitCode: 0 })),
   } as unknown as IPty;
   const stored: Buffer[] = [];
   const delivered: Array<{ seq: number; data: string }> = [];
@@ -24,8 +26,72 @@ function outputFixture(options: Partial<AgentCommandPtyOptions> = {}) {
     onEvent: (event) => { if (event.bytes) batch.enqueue(event.bytes); },
     ...options,
   });
-  return { terminal, pty, stored, delivered, batch, output: (data: string | Buffer) => output(data) };
+  return { terminal, pty, stream, stored, delivered, batch, output: (data: string | Buffer) => output(data) };
 }
+
+afterEach(() => vi.useRealTimers());
+
+describe('AgentCommandPty failure and output pressure', () => {
+  it('pauses a producer while artifact writes lag and preserves other flow blockers', async () => {
+    let release!: () => void;
+    const pending = new Promise<void>((done) => { release = done; });
+    const f = outputFixture({ outputStore: { append: () => pending } });
+    try {
+      f.output(Buffer.alloc(AGENT_TERMINAL_HIGH_WATER_BYTES, 'a'));
+      expect(f.pty.pause).toHaveBeenCalledOnce();
+      f.terminal.setOutputBlocked('renderer', true);
+      release();
+      await new Promise((done) => setImmediate(done));
+      expect(f.pty.resume).not.toHaveBeenCalled();
+      f.terminal.setOutputBlocked('renderer', false);
+      expect(f.pty.resume).toHaveBeenCalledOnce();
+    } finally { release(); f.terminal.abort(); await f.terminal.result; f.terminal.dispose(); f.batch.dispose({ flush: false }); }
+  });
+
+  it('rejects a failed artifact immediately and kills only its command', async () => {
+    const f = outputFixture({ outputStore: { append: async () => { throw new Error('disk full'); } } });
+    const rejected = expect(f.terminal.result).rejects.toThrow('disk full');
+    f.output('unsaved output');
+    await rejected;
+    expect(f.pty.kill).toHaveBeenCalledOnce();
+    f.terminal.dispose(); f.batch.dispose({ flush: false });
+  });
+
+  it('bounds a stalled artifact write so command completion cannot hang forever', async () => {
+    vi.useFakeTimers();
+    const f = outputFixture({ outputStore: { append: () => new Promise(() => {}) } });
+    const rejected = expect(f.terminal.result).rejects.toThrow('persistence timed out');
+    f.output('stalled');
+    await vi.advanceTimersByTimeAsync(10_001);
+    await rejected;
+    expect(f.pty.kill).toHaveBeenCalledOnce();
+    f.terminal.dispose(); f.batch.dispose({ flush: false });
+  });
+
+  it('contains a native stream failure and reports it through the command result', async () => {
+    const f = outputFixture();
+    const error = Object.assign(new Error('native pipe failed'), { code: 'EPIPE' });
+    const rejected = expect(f.terminal.result).rejects.toBe(error);
+    expect(() => f.stream.emit('error', error)).not.toThrow();
+    await rejected;
+    expect(f.pty.kill).toHaveBeenCalledOnce();
+    expect(() => f.stream.emit('error', error)).not.toThrow();
+    f.terminal.dispose(); f.batch.dispose({ flush: false });
+  });
+
+  it('settles cancellation even when a native kill throws or never emits exit', async () => {
+    vi.useFakeTimers();
+    for (const throws of [true, false]) {
+      const f = outputFixture();
+      vi.mocked(f.pty.kill).mockImplementation(() => { if (throws) throw new Error('native kill failed'); });
+      const rejected = expect(f.terminal.result).rejects.toThrow(throws ? 'native kill failed' : 'did not exit');
+      expect(() => f.terminal.abort()).not.toThrow();
+      await vi.advanceTimersByTimeAsync(8_001);
+      await rejected;
+      f.terminal.dispose(); f.batch.dispose({ flush: false });
+    }
+  });
+});
 
 describe('AgentCommandPty output checkpoints', () => {
   it.each(['before-exit', 'during-finish'] as const)('defers disposal %s until the final preview is complete', async (when) => {

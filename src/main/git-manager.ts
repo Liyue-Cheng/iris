@@ -355,9 +355,9 @@ class GitWatchCoordinator {
         closed: false,
       };
       this.entries.set(repository.id, entry);
-      this.startMetadataWatcher(entry);
     }
     entry.listeners.add(listener);
+    if (!entry.watcher && !entry.watcherRetryTimer && !entry.watcherClosePromise) this.startMetadataWatcher(entry);
     if (entry.watcherReady && entry.fingerprint !== null) listener.healthChanged('healthy');
     void this.runProbe(entry);
     return () => this.unsubscribe(entry!, listener);
@@ -384,11 +384,19 @@ class GitWatchCoordinator {
   private startMetadataWatcher(entry: GitWatchEntry): void {
     if (entry.closed || this.entries.get(entry.repository.id) !== entry) return;
     entry.watcherReady = false;
-    const watcher = chokidar.watch(gitMetadataWatchTargets(entry.repository), {
-      depth: 0,
-      ignoreInitial: true,
-      awaitWriteFinish: { stabilityThreshold: 100, pollInterval: 25 },
-    });
+    let watcher: FSWatcher;
+    try {
+      watcher = chokidar.watch(gitMetadataWatchTargets(entry.repository), {
+        depth: 0,
+        ignoreInitial: true,
+        awaitWriteFinish: { stabilityThreshold: 100, pollInterval: 25 },
+      });
+    } catch (error) {
+      // This also runs from a retry timer and a HEAD-change close callback.
+      // A synchronous watcher setup failure must remain local to this repo.
+      this.scheduleWatcherRetry(entry, error);
+      return;
+    }
     entry.watcher = watcher;
     watcher
       .on('all', (event, path) => {
@@ -421,11 +429,16 @@ class GitWatchCoordinator {
 
   private handleWatcherError(entry: GitWatchEntry, watcher: FSWatcher, error: unknown): void {
     if (entry.closed || entry.watcher !== watcher) return;
+    entry.watcher = null;
+    void watcher.close().catch(() => {});
+    this.scheduleWatcherRetry(entry, error);
+  }
+
+  private scheduleWatcherRetry(entry: GitWatchEntry, error: unknown): void {
+    if (entry.closed || this.entries.get(entry.repository.id) !== entry) return;
     logger.warn('git', `metadata watcher error for ${entry.repository.worktreeRoot}`, error);
     entry.watcherReady = false;
     this.notifyHealth(entry, 'degraded', error);
-    entry.watcher = null;
-    void watcher.close().catch(() => {});
     if (entry.watcherRetryTimer) return;
     const delay = Math.min(
       GIT_PROBE_RETRY_MAX_MS,

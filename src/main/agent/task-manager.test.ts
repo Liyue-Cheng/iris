@@ -47,6 +47,71 @@ function fakePty() {
 }
 
 describe('AgentTaskManager', () => {
+  it('still aborts and disposes every task when shutdown metadata cannot be written', async () => {
+    const userDataPath = await createTempDataDir('iris-agent-task-shutdown-error-');
+    const projectRoot = await createTempDataDir('iris-agent-task-shutdown-project-');
+    const ptys: ReturnType<typeof fakePty>[] = [];
+    try {
+      const manager = new AgentTaskManager({ userDataPath, commandShell, terminalFactory: () => {
+        const pty = fakePty();
+        pty.abort.mockImplementation(() => pty.complete(130, '', 'aborted'));
+        ptys.push(pty);
+        return pty as unknown as AgentCommandPty;
+      } });
+      for (const id of ['one', 'two']) await manager.start({ projectRoot, sessionId: 'session-1',
+        intentId: 'intent-1', toolCallId: id, command: 'watch', title: id, cwd: projectRoot });
+      vi.spyOn(fs, 'mkdir').mockRejectedValue(new Error('disk unavailable'));
+      await expect(manager.shutdown()).rejects.toThrow('Background task shutdown failed');
+      for (const pty of ptys) {
+        expect(pty.abort).toHaveBeenCalledOnce();
+        expect(pty.dispose).toHaveBeenCalledOnce();
+      }
+    } finally {
+      vi.restoreAllMocks();
+      await removeTempDataDir(userDataPath);
+      await removeTempDataDir(projectRoot);
+    }
+  });
+
+  it('reads only the requested tail of a multi-gigabyte task log', async () => {
+    const userDataPath = await createTempDataDir('iris-agent-large-task-log-');
+    const projectRoot = await createTempDataDir('iris-agent-large-task-project-');
+    try {
+      const manager = new AgentTaskManager({
+        userDataPath, commandShell,
+        terminalFactory: () => fakePty() as unknown as AgentCommandPty,
+      });
+      const task = await manager.start({ projectRoot, sessionId: 'session-1', intentId: 'intent-1',
+        toolCallId: 'call-1', command: 'watch', title: 'Large log', cwd: projectRoot });
+      if (task.kind !== 'task' || !task.taskId || !task.logRef) throw new Error('task did not start');
+      const total = 8 * 1024 * 1024 * 1024;
+      const tail = Buffer.from('abcdefghi尾部\n');
+      const read = vi.fn(async (buffer: Buffer, offset: number, length: number, position: number) => {
+        expect(buffer.length).toBeLessThanOrEqual(tail.length + 4);
+        expect(position).toBe(total - tail.length);
+        tail.copy(buffer, offset, 0, length);
+        return { bytesRead: tail.length, buffer };
+      });
+      const close = vi.fn(async () => {});
+      const realOpen = fs.open.bind(fs);
+      vi.spyOn(fs, 'open').mockImplementation(async (path, ...args) => path === task.logRef
+        ? { stat: async () => ({ size: total }), read, close } as unknown as Awaited<ReturnType<typeof fs.open>>
+        : realOpen(path, ...args));
+
+      const modelResult = await manager.get({ taskId: task.taskId, maxBytes: tail.length }, projectRoot);
+      if (modelResult.kind !== 'task') throw new Error('task output missing');
+      expect(JSON.parse(modelResult.outputText).output).toBe(tail.toString());
+      const rendererResult = await manager.readLog({ taskId: task.taskId, sessionId: 'session-1', maxBytes: tail.length }, projectRoot);
+      expect(rendererResult).toMatchObject({ data: tail.toString(), outputBytes: total, nextCursor: total, truncated: true });
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(close).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.restoreAllMocks();
+      await removeTempDataDir(userDataPath);
+      await removeTempDataDir(projectRoot);
+    }
+  });
+
   it('persists task lifecycle, deduplicates starts, paginates UTF-8 logs, and cancels idempotently', async () => {
     const userDataPath = await createTempDataDir('iris-agent-task-manager-');
     const projectRoot = await createTempDataDir('iris-agent-task-project-');

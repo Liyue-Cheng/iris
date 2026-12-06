@@ -22,6 +22,7 @@ import { randomUUID } from 'node:crypto';
 import { extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { HTML_DOC_SCHEME } from '@shared/html-doc';
 import { logger } from './logger';
+import { previewFileStream } from './preview-file-stream';
 
 export interface HtmlPreviewScope {
   root: string;
@@ -208,7 +209,8 @@ async function servePreviewRequest(request: Request, policy: HtmlPreviewPolicy):
     if (!isInside(realRoot, realFile)) return notFound();
     const stat = await fs.stat(realFile);
     if (!stat.isFile() || stat.size > MAX_PREVIEW_FILE_BYTES) return notFound();
-    const body = request.method === 'HEAD' ? null : await fs.readFile(realFile);
+    const body = request.method === 'HEAD' ? null
+      : await previewFileStream(realFile, MAX_PREVIEW_FILE_BYTES, request.signal);
     return new Response(body, {
       status: 200,
       headers: {

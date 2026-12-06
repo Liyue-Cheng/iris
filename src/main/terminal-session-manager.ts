@@ -66,6 +66,7 @@ import { reduceTerminalProcess } from '@shared/terminal/process-reducer';
 import { ReplayCoordinator } from './terminal/replay-coordinator';
 import type { SessionRecord } from './terminal/session-record';
 import { DEFAULT_WORKSPACE_PATH, workspaceOf } from '@shared/layout';
+import { observePtyErrors } from './terminal/pty-errors';
 
 const SPAWN_ENV_SKIP = ['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL'];
 
@@ -396,6 +397,15 @@ export class TerminalSessionManager extends EventEmitter {
       closePromise: null,
     };
     this.sessions.set(sessionId, managed);
+
+    observePtyErrors(pty, (error) => {
+      logger.error('session', `PTY stream failed sid=${sessionId} windowId=${this.windowId}`, error);
+      // A failed transport cannot continue accepting work. Close only this
+      // PTY; its normal onExit path retains the final mirror for inspection.
+      try { pty.kill(); } catch (killError) {
+        logger.warn('session', `PTY stream cleanup failed sid=${sessionId}`, killError);
+      }
+    });
 
     managed.disposables.push(
       new TerminalProtocol(

@@ -15,10 +15,12 @@ const commands = [
   ['electron', process.execPath, ['node_modules/electron/install.js']],
   ['metadata', process.execPath, [npm, 'run', 'metadata:check']],
   ['release-checks', process.execPath, ['--test', 'scripts/release-artifacts.test.mjs']],
+  ['terminal-harness', process.execPath, ['--test', 'scripts/terminal-compat/run-options.test.mjs']],
+  ['terminal-fixture-types', process.execPath, ['node_modules/typescript/bin/tsc', '--noEmit', '-p', 'scripts/terminal-compat/tsconfig.json']],
   ...(process.platform === 'win32' ? [['licenses', process.execPath, [npm, 'run', 'licenses:check']]] : []),
   ['tests', process.execPath, [npm, 'test', '--', '--reporter=default', '--reporter=junit', `--outputFile.junit=${join(directory, 'tests.xml')}`]],
   // build includes typecheck and the static boundary checks, exactly once.
-  ...['build', 'agent:worker-check', 'check:renderer-lifecycle', 'check:ipc-bridge', 'smoke']
+  ...['build', 'agent:worker-check', 'check:renderer-lifecycle', 'check:ipc-bridge', 'smoke', 'smoke:window-close', 'smoke:terminal']
     .map(name => [name, process.execPath, [npm, 'run', name]]),
 ];
 for (const [name, executable, args] of commands) {

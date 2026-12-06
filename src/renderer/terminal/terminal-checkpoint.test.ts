@@ -62,7 +62,11 @@ describe('browser replay continuation', () => {
       if (_name === 'UTF-16 decoder') term.write(suffix);
       await new Promise<void>((done) => term.write(new Uint8Array(0), done));
       const expected = await mirror.snapshot(100, 1000);
-      expect(captureXtermSnapshotState(term)).toEqual(expected.continuationState);
+      // Cursor initialization also belongs to browser focus/keyboard activity;
+      // it is intentionally retained independently of the headless mirror.
+      const { isCursorInitialized: _browserCursor, ...browserState } = captureXtermSnapshotState(term);
+      const { isCursorInitialized: _mirrorCursor, ...mirrorState } = expected.continuationState;
+      expect(browserState).toEqual(mirrorState);
       const screen = Array.from({ length: term.rows }, (_, row) => term.buffer.active.getLine(term.buffer.active.baseY + row)?.translateToString(true) ?? '').join('\n').replace(/\n+$/, '');
       expect(screen).toBe(mirror.plainText(100));
       expect(runtime.state.phase).toBe('live');
