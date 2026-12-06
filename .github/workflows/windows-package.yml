@@ -1,17 +1,20 @@
-name: Windows update package
-
+name: Windows package
 on:
-  workflow_dispatch:
-
+  workflow_call:
+    inputs:
+      ref:
+        required: true
+        type: string
 permissions:
   contents: read
-
 jobs:
   package:
-    runs-on: windows-latest
+    runs-on: windows-2022
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -23,6 +26,8 @@ jobs:
       - run: npm run licenses:check
       - run: npx electron-builder --win nsis portable --x64 --publish never
       - run: node scripts/check-update-artifacts.mjs
+      - run: node scripts/smoke-packaged.mjs
+      - run: node scripts/release-artifacts.mjs record windows
       - uses: actions/upload-artifact@v4
         with:
           name: iris-windows-release
@@ -31,5 +36,13 @@ jobs:
             dist/release/*/*-setup.exe.blockmap
             dist/release/*/*-portable.exe
             dist/release/*/latest.yml
+            dist/release/*/provenance-windows.json
           if-no-files-found: error
           retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: package-diagnostics-windows
+          path: .cache/packaged-smoke/
+          include-hidden-files: true
+          if-no-files-found: warn

@@ -45,6 +45,7 @@
     "licenses:generate": "node scripts/generate-third-party-notices.mjs",
     "licenses:check": "node scripts/generate-third-party-notices.mjs --check",
     "test": "vitest run",
+    "verify": "node scripts/verify.mjs",
     "test:watch": "vitest",
     "dist": "npm run build && npm run metadata:check && npm run licenses:check && node scripts/clean-release.mjs && electron-builder --publish never"
   },

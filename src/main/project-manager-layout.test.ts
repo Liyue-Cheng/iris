@@ -216,23 +216,39 @@ describe('section.delete', () => {
     expect(await read(doc)).toBe('old\n');
   });
 
-  it('all trashes the folder and reports the deleted documents', async () => {
-    await fs.mkdir(join(dir, base, 'auth/login'), { recursive: true });
-    await fs.writeFile(join(dir, base, 'auth/a.md'), 'a');
-    await fs.writeFile(join(dir, base, 'auth/login/b.md'), 'b');
-    const trashed: string[] = [];
-    const result = await manager.deleteSection(
-      { workspacePath: ws, type: 'issue', sectionPath: 'auth', mode: 'all' },
-      async (path) => {
-        trashed.push(path);
-        await fs.rm(path, { recursive: true });
-      },
-    );
-    expect(trashed).toEqual([join(dir, base, 'auth')]);
-    expect(result.moves).toEqual([]);
-    expect([...result.deleted].sort()).toEqual([`${base}/auth/a.md`, `${base}/auth/login/b.md`]);
-    expect(await exists(`${base}/auth`)).toBe(false);
-    expect(await exists(doc)).toBe(true);
+  it.each([false, true])('all trashes the folder and reports the deleted documents (alias=%s)', async (alias) => {
+    const aliasPath = `${dir}-alias`;
+    if (alias) {
+      await manager.close();
+      await fs.symlink(dir, aliasPath, process.platform === 'win32' ? 'junction' : 'dir');
+      await manager.open(aliasPath);
+    }
+    try {
+      await fs.mkdir(join(dir, base, 'auth/login'), { recursive: true });
+      await fs.writeFile(join(dir, base, 'auth/a.md'), 'a');
+      await fs.writeFile(join(dir, base, 'auth/login/b.md'), 'b');
+      // Capture before the callback removes it. mkdtemp may return a short path
+      // on Windows or a /var alias on macOS; ProjectManager canonicalizes roots.
+      const expectedTarget = await fs.realpath(join(dir, base, 'auth'));
+      const trashed: string[] = [];
+      const result = await manager.deleteSection(
+        { workspacePath: ws, type: 'issue', sectionPath: 'auth', mode: 'all' },
+        async (path) => {
+          trashed.push(path);
+          await fs.rm(path, { recursive: true });
+        },
+      );
+      expect(trashed).toEqual([expectedTarget]);
+      expect(result.moves).toEqual([]);
+      expect([...result.deleted].sort()).toEqual([`${base}/auth/a.md`, `${base}/auth/login/b.md`]);
+      expect(await exists(`${base}/auth`)).toBe(false);
+      expect(await exists(doc)).toBe(true);
+    } finally {
+      if (alias) {
+        await manager.close();
+        await fs.unlink(aliasPath);
+      }
+    }
   });
 
   it('rejects missing sections, the type root and unknown modes', async () => {

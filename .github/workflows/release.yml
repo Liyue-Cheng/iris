@@ -1,0 +1,109 @@
+name: Release
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag (vX.Y.Z) on main
+        required: true
+        type: string
+      publish:
+        description: Publish after all checks (false keeps Actions artifacts only)
+        default: false
+        type: boolean
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+jobs:
+  resolve:
+    runs-on: ubuntu-22.04
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Lock release source
+        id: source
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          sha="$(git rev-parse --verify "refs/tags/$TAG^{commit}")"
+          git merge-base --is-ancestor "$sha" origin/main
+          git checkout --detach "$sha"
+          test "$TAG" = "v$(node -p 'require("./package.json").version')"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Release $TAG: $sha" >> "$GITHUB_STEP_SUMMARY"
+  verify:
+    needs: resolve
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.resolve.outputs.sha }}
+  windows:
+    needs: [resolve, verify]
+    uses: ./.github/workflows/windows-package.yml
+    with:
+      ref: ${{ needs.resolve.outputs.sha }}
+  macos:
+    needs: [resolve, verify]
+    uses: ./.github/workflows/macos-package.yml
+    with:
+      ref: ${{ needs.resolve.outputs.sha }}
+  collect:
+    needs: [resolve, windows, macos]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: iris-*
+          merge-multiple: true
+          path: .cache/release
+      - name: Verify complete release set
+        env:
+          RELEASE_SHA: ${{ needs.resolve.outputs.sha }}
+        run: node scripts/release-artifacts.mjs verify .cache/release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-release
+          path: .cache/release/
+          include-hidden-files: true
+          if-no-files-found: error
+  publish:
+    if: inputs.publish
+    needs: [resolve, collect]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.resolve.outputs.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-release
+          path: release-assets
+      - name: Create and publish a complete draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          EXPECTED_SHA: ${{ needs.resolve.outputs.sha }}
+        run: |
+          test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$EXPECTED_SHA"
+          # Refuse to overwrite an existing release or its update manifest.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::Release already exists; inspect it before retrying."
+            exit 1
+          fi
+          gh release create "$TAG" release-assets/* --verify-tag --draft --title "Iris $TAG" --generate-notes
+          gh release edit "$TAG" --draft=false
