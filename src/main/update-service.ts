@@ -1,10 +1,17 @@
 import type { AppUpdateState } from '@shared/app-update';
-import { isNewerStable } from '@shared/app-update';
+import { classifyUpdateError, isDownloadFailure, isNewerStable } from '@shared/app-update';
 
 export interface UpdateRelease { version: string; notes: string }
+export interface UpdateProgress {
+  percent: number;
+  transferred?: number;
+  total?: number;
+  bytesPerSecond?: number;
+}
 export interface UpdateBackend {
   check(): Promise<UpdateRelease | null>;
-  download(onProgress: (percent: number) => void): Promise<void>;
+  download(onProgress: (progress: UpdateProgress) => void): Promise<void>;
+  cancel(): void;
   install(): void;
 }
 
@@ -13,6 +20,7 @@ export class UpdateService {
   private state: AppUpdateState;
   private busy = false;
   private downloaded = false;
+  private cancelRequested = false;
   private timer?: ReturnType<typeof setTimeout>;
   private generation = 0;
 
@@ -49,23 +57,52 @@ export class UpdateService {
       if (release && isNewerStable(release.version, this.state.currentVersion)) {
         this.set({ phase: 'available', ...release });
       } else this.set({ phase: 'current' });
-    } catch { this.set({ phase: 'error', error: 'check' }); }
-    finally { this.busy = false; }
+    } catch (failure) {
+      this.set({ phase: 'error', error: classifyUpdateError(failure, 'check') });
+    } finally {
+      this.busy = false;
+      this.set({ lastCheckedAt: Date.now() });
+    }
   }
 
   async download(): Promise<void> {
-    if (this.busy || this.state.mode !== 'install' || !this.state.version || this.downloaded ||
-        !(this.state.phase === 'available' || this.state.error === 'download')) return;
+    const retryable = this.state.phase === 'available'
+      || (this.state.phase === 'error' && isDownloadFailure(this.state.error));
+    if (this.busy || this.state.mode !== 'install' || !this.state.version || this.downloaded || !retryable) return;
     this.busy = true;
-    this.set({ phase: 'downloading', percent: 0, error: undefined });
+    this.cancelRequested = false;
+    this.set({ phase: 'downloading', percent: 0, transferred: 0, error: undefined });
     try {
-      await this.backend.download((percent) => {
-        if (Number.isFinite(percent)) this.set({ percent: Math.max(0, Math.min(100, percent)) });
+      await this.backend.download((progress) => {
+        this.set({
+          percent: Number.isFinite(progress.percent) ? Math.max(0, Math.min(100, progress.percent)) : this.state.percent,
+          transferred: progress.transferred,
+          total: progress.total,
+          bytesPerSecond: progress.bytesPerSecond,
+        });
       });
       this.downloaded = true;
       this.set({ phase: 'downloaded', percent: 100 });
-    } catch { this.set({ phase: 'error', error: 'download' }); }
-    finally { this.busy = false; }
+    } catch (failure) {
+      if (this.cancelRequested) {
+        this.set({
+          phase: 'available', percent: undefined, transferred: undefined, total: undefined,
+          bytesPerSecond: undefined, error: undefined,
+        });
+      } else {
+        this.set({ phase: 'error', error: classifyUpdateError(failure, 'download') });
+      }
+    } finally {
+      this.busy = false;
+      this.cancelRequested = false;
+    }
+  }
+
+  /** User-initiated abort; leaves the update available for a later attempt. */
+  cancelDownload(): void {
+    if (!this.busy || this.state.phase !== 'downloading') return;
+    this.cancelRequested = true;
+    this.backend.cancel();
   }
 
   async install(): Promise<void> {
@@ -78,8 +115,9 @@ export class UpdateService {
         return;
       }
       this.backend.install();
-    } catch { this.set({ phase: 'downloaded', error: 'install' }); }
-    finally { this.busy = false; }
+    } catch (failure) {
+      this.set({ phase: 'downloaded', error: classifyUpdateError(failure, 'install') });
+    } finally { this.busy = false; }
   }
 
   installFailed(): void { this.set({ phase: 'downloaded', error: 'install' }); }

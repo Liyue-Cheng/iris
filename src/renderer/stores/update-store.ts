@@ -11,15 +11,38 @@ const notified = new Set<string>();
 function receive(next: AppUpdateState): void {
   state = next;
   subscribers.forEach((subscriber) => subscriber());
-  if (next.phase === 'available' && next.version && !notified.has(next.version)) {
-    notified.add(next.version);
+  const version = next.version;
+  if (!version) return;
+  if (next.phase === 'available' && !notified.has(`available:${version}`)) {
+    notified.add(`available:${version}`);
     notify({
-      dedupeKey: `update:${next.version}`, level: 'info',
-      title: translate('updates.available', { version: next.version }),
+      dedupeKey: `update:available:${version}`,
+      level: 'info',
+      title: translate('updates.available', { version }),
       message: translate('updates.notification'),
       action: {
-        label: translate('settings.aboutReleases'),
-        run: () => { void window.api.invoke(CHANNELS.APP_OPEN_EXTERNAL_LINK, { id: 'releases' }).catch(() => undefined); },
+        label: translate('updates.viewUpdate'),
+        run: () => {
+          // Lazy import keeps the settings dialog (which renders this store)
+          // out of the store's module graph.
+          void import('@renderer/components/settings/SettingsDialog')
+            .then(({ openSettings }) => openSettings('about'))
+            .catch(() => undefined);
+        },
+      },
+    });
+  }
+  if (next.phase === 'downloaded' && !notified.has(`downloaded:${version}`)) {
+    notified.add(`downloaded:${version}`);
+    notify({
+      dedupeKey: `update:downloaded:${version}`,
+      level: 'info',
+      sticky: true,
+      title: translate('updates.downloadedNotification', { version }),
+      message: translate('updates.notificationReady'),
+      action: {
+        label: translate('updates.install'),
+        run: () => { void window.api.invoke(CHANNELS.APP_UPDATE_INSTALL).catch(() => undefined); },
       },
     });
   }

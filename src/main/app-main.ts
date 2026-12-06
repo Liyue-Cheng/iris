@@ -336,9 +336,9 @@ const appUpdater = createAppUpdater(
         const live = contexts.reduce((count, ctx) => count + countBusySessions(sessionParticipantsFor(ctx)), 0);
         if (live === 0) return true;
         return dialog.showMessageBoxSync({
-          type: 'warning', title: 'Iris',
+          type: 'warning', title: mainT('updates.installTitle'),
           buttons: [mainT('updates.install'), mainT('common.cancel')], defaultId: 1, cancelId: 1,
-          message: mainT('app.quitMessage', { count: live }), detail: mainT('updates.quitDetail'),
+          message: mainT('updates.installMessage', { count: live }), detail: mainT('updates.quitDetail'),
         }) === 0;
       },
       commit: async () => {
@@ -633,6 +633,7 @@ app.whenReady().then(async () => {
   registerIpcHandler(CHANNELS.APP_UPDATE_GET, () => appUpdater.get());
   registerIpcHandler(CHANNELS.APP_UPDATE_CHECK, () => appUpdater.check());
   registerIpcHandler(CHANNELS.APP_UPDATE_DOWNLOAD, () => appUpdater.download());
+  registerIpcHandler(CHANNELS.APP_UPDATE_CANCEL_DOWNLOAD, () => appUpdater.cancelDownload());
   registerIpcHandler(CHANNELS.APP_UPDATE_INSTALL, () => appUpdater.install());
   appUpdater.schedule(settingsManager.get().behavior.autoCheckUpdates);
   settingsManager.on('settingsChanged', ({ changedKeys }: { changedKeys: string[] }) => {

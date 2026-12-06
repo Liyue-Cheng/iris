@@ -16,7 +16,7 @@ Iris brings project documents, agents, Git state, and human attention into one d
 
 Your project state stays in ordinary Markdown under `.iris/`. External agents run in real PTYs at the project root. Git remains the collaboration and delivery layer. There is no Iris account, cloud database, or proprietary project format.
 
-> Current source version: `0.1.13`. Local release builds target Windows x64; see [GitHub Releases](https://github.com/Liyue-Cheng/iris/releases) for available downloads. The embedded Iris Agent remains experimental and disabled by default.
+> Current source version: `0.1.14`. Local release builds target Windows x64; see [GitHub Releases](https://github.com/Liyue-Cheng/iris/releases) for available downloads. The embedded Iris Agent remains experimental and disabled by default.
 
 > This is the English product overview. Active development records and maintainer discussions are currently written primarily in Simplified Chinese. English bug reports and pull requests are welcome, but contributors may need translation support when following the live `.iris/` project record.
 

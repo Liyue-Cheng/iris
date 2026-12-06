@@ -4,7 +4,10 @@ const mocks = vi.hoisted(() => ({
   build: 'dev' as 'dev' | 'portable' | 'installed', fetch: vi.fn(), native: vi.fn(),
 }));
 vi.mock('electron', () => ({ app: { getVersion: () => '1.0.0' }, net: { fetch: mocks.fetch } }));
-vi.mock('electron-updater', () => ({ default: { NsisUpdater: mocks.native } }));
+vi.mock('electron-updater', () => ({
+  default: { NsisUpdater: mocks.native },
+  CancellationToken: class { cancel(): void { /* no-op in tests */ } },
+}));
 vi.mock('./build-type', () => ({ getBuildType: () => mocks.build }));
 vi.mock('./logger', () => ({ logger: { warn: vi.fn() } }));
 import { createAppUpdater, releaseFromGithub, updateMode } from './app-updater';
@@ -41,7 +44,7 @@ it('manual network failures can be retried', async () => {
   mocks.build = 'portable';
   mocks.fetch.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ ok: false, status: 404 });
   const service = createAppUpdater(vi.fn(), vi.fn(), vi.fn());
-  await service.check(); expect(service.get().error).toBe('check');
+  await service.check(); expect(service.get().error).toBe('offline');
   await service.check(); expect(service.get().phase).toBe('current');
 });
 
