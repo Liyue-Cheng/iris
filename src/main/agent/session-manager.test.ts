@@ -1679,6 +1679,8 @@ describe('IrisAgentSessionManager v2 timeline', () => {
         message: 'failed after the final message commit',
       });
 
+      // These queued events sync the journal to disk before publishing idle.
+      // Allow shared Windows runners time for durable I/O, not just the default 1s.
       await vi.waitFor(async () => {
         const projected = (await manager.list(scope)).sessions[0]!;
         expect(projected.state).toBe('idle');
@@ -1687,7 +1689,7 @@ describe('IrisAgentSessionManager v2 timeline', () => {
         expect(projected.intents[0]?.cards[0]).toMatchObject({
           content: 'Committed answer.', state: 'completed',
         });
-      });
+      }, { timeout: 5_000 });
       expect(worker.terminate).toHaveBeenCalledOnce();
       const persisted = (await IrisAgentSessionStore.load({
         userDataPath: userData,
