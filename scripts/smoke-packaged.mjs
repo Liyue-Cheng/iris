@@ -1,7 +1,7 @@
 // Launch the actual packaged executable and inspect its renderer over CDP.
 // No launcher, patched app entry, or development Electron is used.
 import { spawn } from 'node:child_process';
-import { readFileSync, mkdirSync, mkdtempSync, writeFileSync, appendFileSync } from 'node:fs';
+import { readFileSync, mkdirSync, mkdtempSync, writeFileSync, appendFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve, join, relative, isAbsolute, basename } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -12,8 +12,8 @@ const base = resolve(`dist/release/${version}`);
 const executable = process.argv[2] ? resolve(process.argv[2]) : process.platform === 'win32'
   ? join(base, 'win-unpacked', 'Iris.exe')
   : join(base, process.arch === 'arm64' ? 'mac-arm64' : 'mac', 'Iris.app/Contents/MacOS/Iris');
-const profile = process.argv[4] ? resolve(process.argv[4]) : mkdtempSync(join(tmpdir(), 'iris-packaged-smoke-'));
-const profileRelative = relative(resolve(tmpdir()), profile);
+const profile = realpathSync(process.argv[4] ? resolve(process.argv[4]) : mkdtempSync(join(tmpdir(), 'iris-packaged-smoke-')));
+const profileRelative = relative(realpathSync(tmpdir()), profile);
 if (isAbsolute(profileRelative) || profileRelative.startsWith('..') || !basename(profile).startsWith('iris-packaged-smoke-')) {
   throw new Error('Smoke profile must be a dedicated iris-packaged-smoke-* temporary directory');
 }
@@ -90,7 +90,7 @@ try {
   if (!info?.ok || info.value?.version !== expectedVersion || info.value?.arch !== process.arch) {
     throw new Error(`Packaged application metadata mismatch: ${JSON.stringify(info)}`);
   }
-  const userData = relative(profile, info.value.userDataPath);
+  const userData = relative(profile, realpathSync(info.value.userDataPath));
   if (isAbsolute(userData) || userData.startsWith('..')) throw new Error('App profile is not isolated');
   await delay(5000);
   if (exited || failures.length) throw new Error(`Packaged app failed: ${JSON.stringify(failures)}`);

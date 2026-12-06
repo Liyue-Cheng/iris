@@ -18,6 +18,7 @@ concurrency:
 jobs:
   resolve:
     runs-on: ubuntu-22.04
+    timeout-minutes: 5
     outputs:
       sha: ${{ steps.source.outputs.sha }}
     steps:
@@ -60,6 +61,7 @@ jobs:
     if: inputs.publish
     needs: [resolve, collect]
     runs-on: ubuntu-22.04
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
