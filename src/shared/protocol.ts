@@ -11,6 +11,10 @@ export const CHANNELS = {
   APP_PING: 'app:ping',
   /** Machine-level product/runtime facts for the About panel. */
   APP_INFO: 'app:info',
+  APP_UPDATE_GET: 'app:update-get',
+  APP_UPDATE_CHECK: 'app:update-check',
+  APP_UPDATE_DOWNLOAD: 'app:update-download',
+  APP_UPDATE_INSTALL: 'app:update-install',
   APP_BUILD_CHECK: 'app:build-check',
   PLATFORM_CAPABILITIES: 'platform:capabilities',
   /** Product-scoped helpers. Payloads contain only fixed document/link ids. */
@@ -231,6 +235,8 @@ export const EVENTS = {
   SETTINGS_CHANGED: 'evt:settings:changed',
   /** Main → renderer: window is closing, flush unsaved editor work now. */
   APP_FLUSH_BEFORE_QUIT: 'evt:app:flush-before-quit',
+  APP_UPDATE_CHANGED: 'evt:app:update-changed',
+  APP_RESUME_AFTER_QUIT: 'evt:app:resume-after-quit',
   /** Maximize/restore state for the custom title bar's caption button. */
   WINDOW_MAXIMIZED_CHANGED: 'evt:window:maximized-changed',
   /** Batched .iris/ tree changes (chokidar, debounced in main). */

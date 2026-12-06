@@ -28,8 +28,6 @@ export const DARK_THEMES: readonly ThemeId[] = [
   'one-dark-pro',
   'dracula',
   'business',
-  'windows-terminal',
-  'ubuntu',
 ];
 
 export const THEME_GROUPS: ReadonlyArray<{ tone: 'light' | 'dark'; themes: readonly ThemeId[] }> = [

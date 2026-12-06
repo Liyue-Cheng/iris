@@ -1,7 +1,7 @@
 {
   "name": "iris-app",
   "productName": "Iris",
-  "version": "0.1.11",
+  "version": "0.1.13",
   "private": true,
   "description": "Iris — AI-native, document-centric, terminal-driven project management. The app is a reference implementation of the .iris/ protocol.",
   "author": {
@@ -46,7 +46,7 @@
     "licenses:check": "node scripts/generate-third-party-notices.mjs --check",
     "test": "vitest run",
     "test:watch": "vitest",
-    "dist": "npm run build && npm run metadata:check && npm run licenses:check && node scripts/clean-release.mjs && electron-builder"
+    "dist": "npm run build && npm run metadata:check && npm run licenses:check && node scripts/clean-release.mjs && electron-builder --publish never"
   },
   "dependencies": {
     "@earendil-works/pi-ai": "0.84.1",
@@ -54,6 +54,7 @@
     "@xterm/addon-serialize": "^0.15.0-beta.256",
     "@xterm/headless": "^6.1.0-beta.256",
     "chokidar": "^5.0.0",
+    "electron-updater": "6.8.11",
     "gray-matter": "^4.0.3",
     "i18next": "^26.3.6",
     "node-pty": "^1.1.0",

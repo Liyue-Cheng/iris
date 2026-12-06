@@ -23,6 +23,10 @@ const additionalDistributedRoots = ['tailwindcss-animate'];
 // Prefer a license from the same installed monorepo; otherwise preserve the
 // package attribution in a canonical license notice.
 const licenseTextOverrides = {
+  'lazy-val': {
+    license: 'MIT',
+    copyright: 'Copyright (c) Vladimir Krivosheev',
+  },
   '@electron-internal/extract-zip': {
     license: 'BSD-2-Clause',
     copyright: 'Copyright (c) Electron contributors',

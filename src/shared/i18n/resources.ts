@@ -4,6 +4,25 @@ type TranslationShape<T> = {
 
 export const enUS = {
   translation: {
+    updates: {
+      title: 'Application updates', background: 'Check for updates in the background',
+      backgroundHint: 'Check shortly after startup and every 6 hours. Downloads only start when you choose.',
+      currentVersion: 'Current version: {{version}}', newVersion: 'New version: {{version}}',
+      check: 'Check for updates', download: 'Download / retry', install: 'Quit and install', notes: 'Release notes',
+      idle: 'Updates have not been checked yet.', checking: 'Checking for updates…', current: 'You are up to date.',
+      available: 'Iris {{version}} is available', downloading: 'Downloading update…',
+      downloaded: 'Update downloaded. Install when you are ready.', installing: 'Preparing to quit and install…',
+      error: 'Update failed. You can retry or download from Releases.',
+      checkError: 'Could not check for updates. Check your connection and retry.',
+      downloadError: 'Download failed. Check your connection and retry, or use Releases.',
+      installError: 'The installer could not start. Sessions may have ended. Reopen Iris or install manually from Releases.',
+      actionError: 'The update action failed. Please retry.', loadError: 'Update status is unavailable. Reopen Iris to retry.',
+      disabled: 'Development builds do not check or install release updates.',
+      manual: 'This build requires a manual update. Download the matching package from Releases, quit Iris, then replace the portable app or run the platform installer. Keep your projects and user settings.',
+      canceled: 'Installation was canceled or a window could not save. The downloaded update is retained; resolve any save conflict and try again later.',
+      notification: 'Open Settings → About to see release notes and update options.',
+      quitDetail: 'Updating ends terminal and Agent sessions in all windows. PTY processes will not resume after upgrading. Cancel to keep working.',
+    },
     common: {
       cancel: 'Cancel',
       confirm: 'Confirm',
@@ -919,6 +938,25 @@ export const enUS = {
 
 export const zhCN = {
   translation: {
+    updates: {
+      title: '应用更新', background: '后台检查更新',
+      backgroundHint: '启动后和每 6 小时检查一次，仅在你主动点击后下载。',
+      currentVersion: '当前版本：{{version}}', newVersion: '新版本：{{version}}',
+      check: '检查更新', download: '下载／重试', install: '退出并安装', notes: '更新说明',
+      idle: '尚未检查更新。', checking: '正在检查更新…', current: '已是最新版本。',
+      available: '发现 Iris {{version}}', downloading: '正在下载更新…',
+      downloaded: '更新已下载，可在方便时安装。', installing: '正在准备退出并安装…',
+      error: '更新失败，可重试或前往发行版本页面下载。',
+      checkError: '无法检查更新，请检查网络后重试。',
+      downloadError: '下载失败，请检查网络后重试，或前往发行版本页面下载。',
+      installError: '无法启动安装器，会话可能已结束。请重新打开 Iris，或从发行版本页面手动安装。',
+      actionError: '更新操作失败，请重试。', loadError: '暂时无法获取更新状态，请重新打开 Iris 后重试。',
+      disabled: '开发版不检查或安装正式版本更新。',
+      manual: '此版本需要手动更新。请从发行版本页面下载对应安装包，退出 Iris 后替换便携版文件或运行平台安装程序，保留项目和用户设置。',
+      canceled: '已取消安装，或有窗口未能完成保存。下载的更新会保留，处理保存冲突后可稍后重试。',
+      notification: '打开「设置 → 关于」查看更新说明与更新操作。',
+      quitDetail: '更新会结束所有窗口中的终端和 Agent 会话，升级后不会恢复 PTY 进程。取消可继续工作。',
+    },
     common: {
       cancel: '取消',
       confirm: '确认',

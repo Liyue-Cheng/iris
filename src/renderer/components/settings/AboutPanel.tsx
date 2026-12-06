@@ -8,6 +8,7 @@ import { IrisMark } from '@renderer/components/layout/IrisMark';
 import { writeClipboardText } from '@renderer/lib/clipboard';
 import { APP_BUILD_TYPE_KEYS, appDiagnostics, formatAppPlatform } from '@renderer/lib/app-info';
 import { Notice, SettingGroup, SettingRow } from './primitives';
+import { UpdatePanel } from './UpdatePanel';
 
 export function AboutPanel(): JSX.Element {
   const { t } = useTranslation();
@@ -119,6 +120,7 @@ export function AboutPanel(): JSX.Element {
         </Notice>
       )}
       {actionError && <Notice tone="error">{t('settings.aboutActionError')}</Notice>}
+      <UpdatePanel />
 
       {loading && (
         <SettingGroup title={t('settings.aboutRuntime')}>

@@ -20,7 +20,7 @@ import {
   type Settings,
   type ThemeId,
 } from '@shared/types';
-import { DEFAULT_THEME } from '@shared/theme-catalog';
+import { DARK_THEMES, DEFAULT_THEME, LIGHT_THEMES } from '@shared/theme-catalog';
 import { JsonStore } from './persistence';
 export { appDataDir, irisHomeDir, settingsFilePath } from './platform/paths';
 
@@ -67,6 +67,7 @@ export const DEFAULT_SETTINGS: Settings = {
     terminalDocDrop: 'content',
     autoCheckTodosOnDone: false,
     confirmOnQuit: true,
+    autoCheckUpdates: true,
     editorBlockEdit: false,
     editorBodyAlign: 'center',
     editorMaxWidth: 58,
@@ -101,33 +102,7 @@ export const DEFAULT_SETTINGS: Settings = {
   },
 };
 
-const VALID_THEMES: ThemeId[] = [
-  'rose-pine',
-  'rose-pine-dawn',
-  'rose-pine-moon',
-  'saas-light',
-  'saas-dark',
-  'cutie',
-  'business',
-  'ubuntu',
-  'windows-terminal',
-  'one-dark-pro',
-  'dracula',
-  'tokyo-night',
-  'catppuccin-mocha',
-  'catppuccin-latte',
-  'paper',
-  'drenched-blossoms',
-];
-
-/** Themes removed after they shipped, mapped to their closest survivor. A
- *  settings file still naming one would otherwise fail validation and block
- *  startup, so initialize() rewrites it instead. */
-const RETIRED_THEMES: Record<string, ThemeId> = {
-  'tokyo-night-day': 'saas-light',
-  'light-pink': 'saas-light',
-  fairyfloss: 'rose-pine-moon',
-};
+const VALID_THEMES: readonly ThemeId[] = [...LIGHT_THEMES, ...DARK_THEMES];
 
 const VALID_LOCALES: LocalePreference[] = ['system', 'zh-CN', 'en-US'];
 
@@ -175,8 +150,9 @@ export class SettingsManager extends EventEmitter {
         return { ...agent, label: 'Antigravity', command: 'agy' };
       });
     }
-    const retiredTheme = RETIRED_THEMES[merged.appearance.theme];
-    if (retiredTheme) merged.appearance.theme = retiredTheme;
+    // Removed or unrecognized themes always fall back to the current default.
+    const unknownTheme = !VALID_THEMES.includes(merged.appearance.theme);
+    if (unknownTheme) merged.appearance.theme = DEFAULT_THEME;
     const legacyUiFont = merged.appearance.uiFontFamily.trim() === LEGACY_DEFAULT_UI_FONT;
     if (legacyUiFont) merged.appearance.uiFontFamily = '';
     if (merged.version !== 1) {
@@ -188,7 +164,7 @@ export class SettingsManager extends EventEmitter {
     }
     validateSettings(merged);
     this.settings = merged;
-    if ((hadLegacyAgentFields || migratedGemini || retiredTheme || legacyUiFont) && result.source === 'main') {
+    if ((hadLegacyAgentFields || migratedGemini || unknownTheme || legacyUiFont) && result.source === 'main') {
       this.store.set(structuredClone(merged));
     }
     return result.source;
@@ -211,6 +187,7 @@ export class SettingsManager extends EventEmitter {
       );
     }
     const next = normalizeAgentSettings(deepMerge(this.settings, partial));
+    if (!VALID_THEMES.includes(next.appearance.theme)) next.appearance.theme = DEFAULT_THEME;
     validateSettings(next);
 
     const changedKeys = diffKeys('', this.settings, next);
@@ -442,6 +419,9 @@ export function validateSettings(s: Settings): void {
   }
   if (typeof s.behavior.confirmOnQuit !== 'boolean') {
     throw new SettingsError('InvalidSettings', 'behavior.confirmOnQuit must be a boolean');
+  }
+  if (typeof s.behavior.autoCheckUpdates !== 'boolean') {
+    throw new SettingsError('InvalidSettings', 'behavior.autoCheckUpdates must be a boolean');
   }
   if (typeof s.behavior.editorBlockEdit !== 'boolean') {
     throw new SettingsError('InvalidSettings', 'behavior.editorBlockEdit must be a boolean');

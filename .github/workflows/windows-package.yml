@@ -1,0 +1,35 @@
+name: Windows update package
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: node node_modules/electron/install.js
+      - run: npm run build
+      - run: npm run metadata:check
+      - run: npm run licenses:check
+      - run: npx electron-builder --win nsis portable --x64 --publish never
+      - run: node scripts/check-update-artifacts.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iris-windows-release
+          path: |
+            dist/release/*/*-setup.exe
+            dist/release/*/*-setup.exe.blockmap
+            dist/release/*/*-portable.exe
+            dist/release/*/latest.yml
+          if-no-files-found: error
+          retention-days: 14

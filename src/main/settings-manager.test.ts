@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { AGENT_PRESETS, type DeepPartial, type Settings } from '@shared/types';
 import type { JsonStore } from './persistence';
+import { DEFAULT_THEME } from '@shared/theme-catalog';
 import {
   addRecentRoot,
   deepMerge,
@@ -15,6 +16,18 @@ import {
 } from './settings-manager';
 
 describe('title bar settings', () => {
+  it('migrates update checks and persists the opt-out across windows', () => {
+    expect(deepMerge(DEFAULT_SETTINGS, { behavior: { confirmOnQuit: false } }).behavior.autoCheckUpdates).toBe(true);
+    const store = { set: vi.fn() } as unknown as JsonStore<Settings>;
+    const manager = new SettingsManager(store);
+    const changed = vi.fn();
+    manager.on('settingsChanged', changed);
+    manager.update({ behavior: { autoCheckUpdates: false } });
+    expect(store.set).toHaveBeenCalledWith(expect.objectContaining({ behavior: expect.objectContaining({ autoCheckUpdates: false }) }));
+    expect(changed).toHaveBeenCalledWith(expect.objectContaining({ changedKeys: ['behavior.autoCheckUpdates'] }));
+    expect(() => manager.update({ behavior: { autoCheckUpdates: 'yes' } } as unknown as DeepPartial<Settings>)).toThrow();
+    expect(manager.get().behavior.autoCheckUpdates).toBe(false);
+  });
   it('migrates an older appearance and accepts each explicit style', () => {
     const merged = deepMerge(DEFAULT_SETTINGS, { appearance: { uiZoom: 1.25 } });
     expect(merged.appearance.titleBarStyle).toBe('system');
@@ -150,6 +163,52 @@ describe('agent launcher settings', () => {
     expect(set).toHaveBeenCalledWith(expect.objectContaining({
       agents: [{ id: 'codex', label: 'codex', command: 'codex' }],
     }));
+  });
+});
+
+describe('unknown theme fallback', () => {
+  it.each(['ubuntu', 'windows-terminal', 'fairyfloss', 'tokyo-night-day', 'light-pink', 'unknown-theme', '', 'constructor'])('loads %s as the default and persists the correction', async (theme) => {
+    const legacy = structuredClone(DEFAULT_SETTINGS);
+    legacy.appearance.theme = theme as Settings['appearance']['theme'];
+    legacy.appearance.terminalFontSize = 17;
+    const set = vi.fn();
+    const store = {
+      load: vi.fn(async () => ({ value: legacy, source: 'main' as const })),
+      set,
+    } as unknown as JsonStore<Settings>;
+    const manager = new SettingsManager(store);
+
+    await manager.initialize();
+
+    expect(manager.get().appearance.theme).toBe(DEFAULT_THEME);
+    expect(manager.get().appearance.terminalFontSize).toBe(17);
+    expect(set).toHaveBeenCalledWith(manager.get());
+  });
+
+  it('keeps an existing theme without rewriting the settings', async () => {
+    const saved = structuredClone(DEFAULT_SETTINGS);
+    saved.appearance.theme = 'saas-dark';
+    const set = vi.fn();
+    const store = {
+      load: vi.fn(async () => ({ value: saved, source: 'main' as const })),
+      set,
+    } as unknown as JsonStore<Settings>;
+    const manager = new SettingsManager(store);
+    await manager.initialize();
+    expect(manager.get().appearance.theme).toBe('saas-dark');
+    expect(set).not.toHaveBeenCalled();
+  });
+
+  it('also falls back and broadcasts when an update names an unknown theme', () => {
+    const set = vi.fn();
+    const manager = new SettingsManager({ set } as unknown as JsonStore<Settings>);
+    manager.update({ appearance: { theme: 'saas-dark' } });
+    const changed = vi.fn();
+    manager.on('settingsChanged', changed);
+    manager.update({ appearance: { theme: 'unknown-theme' } } as unknown as DeepPartial<Settings>);
+    expect(manager.get().appearance.theme).toBe(DEFAULT_THEME);
+    expect(set).toHaveBeenLastCalledWith(manager.get());
+    expect(changed).toHaveBeenCalledWith(expect.objectContaining({ changedKeys: ['appearance.theme'] }));
   });
 });
 

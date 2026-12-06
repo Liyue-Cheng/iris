@@ -1,7 +1,7 @@
 # electron-builder 配置（M5.5 临时打包 / M6 正式收口的基础）
 #
-# 参考 Marina 的同栈配置。图标见 build/icon.ico（由 build/icon.svg 经
-# scripts/gen-icons.mjs 光栅化；buildResources=build 时 electron-builder 也会
+# 参考 Marina 的同栈配置。图标见 build/icon.ico（由 build/rainbow-source.png 经
+# scripts/gen-icons.mjs 生成；buildResources=build 时 electron-builder 也会
 # 自动采用同名文件）。三方声明由生成脚本维护并作为 extraResources 打包。
 #
 # 依赖纪律：dependencies 只留主进程运行时真正 require 的包（node-pty /
@@ -9,6 +9,12 @@
 # renderer 侧全部被 vite 打进 out/renderer，留在 dependencies 只会增加包体积。
 
 appId: com.liyue-cheng.iris
+publish:
+  provider: github
+  owner: Liyue-Cheng
+  repo: iris
+  releaseType: release
+electronUpdaterCompatibility: '>=6.8.11'
 copyright: Copyright (c) 2026 程璃月
 
 directories:

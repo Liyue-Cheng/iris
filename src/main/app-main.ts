@@ -51,6 +51,8 @@ import { initializeMainI18n, mainT } from './i18n';
 import { serializeIpcError } from './ipc-error';
 import { wireRendererLifecycle, beginWindowShutdown } from './window-lifecycle';
 import { externalUrl } from './app-info';
+import { createAppUpdater } from './app-updater';
+import { prepareUpdateClose } from './update-close';
 import { createPlatformServices } from './platform';
 import { childEnvironment } from './platform/child-env';
 import { guardPreviewNavigation, installHtmlDocProtocol, revokeHtmlPreview } from './html-doc-protocol';
@@ -205,6 +207,8 @@ function createWindowContext(win: BrowserWindow, initialRoot: string | null): Wi
 // last window to close would clear the restore list. Single-window closes while
 // the app keeps running DO update it.
 let isQuitting = false;
+let updateClosing = false;
+let updateCloseApproved = false;
 
 const contextCleanupPromises = new Map<number, Promise<void>>();
 const pendingContextDisposals = new Set<Promise<void>>();
@@ -277,12 +281,79 @@ function disposeWindowContext(id: number): void {
 // APP_FLUSH_BEFORE_QUIT and awaits its resolver; that window's renderer invokes
 // APP_FLUSH_DONE once its editor flush settles. Keyed by window id so two
 // windows closing at once don't resolve each other's handshake.
-const flushResolvers = new Map<number, (ok: boolean) => void>();
-registerIpcHandler(CHANNELS.APP_FLUSH_DONE, (event, payload?: { ok?: boolean }) => {
+const flushResolvers = new Map<number, { requestId: string; resolve: (ok: boolean) => void }>();
+registerIpcHandler(CHANNELS.APP_FLUSH_DONE, (event, payload?: { ok?: boolean; requestId?: string }) => {
   const id = BrowserWindow.fromWebContents(event.sender)?.id;
   if (id === undefined) return;
-  flushResolvers.get(id)?.(payload?.ok !== false);
+  const pending = flushResolvers.get(id);
+  if (pending && pending.requestId === payload?.requestId) pending.resolve(payload.ok === true);
 });
+
+async function flushWindow(ctx: WindowContext, freeze = false): Promise<boolean> {
+  const win = ctx.win;
+  if (win.isDestroyed() || win.webContents.isDestroyed() || flushResolvers.has(win.id)) return false;
+  const requestId = randomUUID();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await new Promise<boolean>((resolve) => {
+      flushResolvers.set(win.id, { requestId, resolve });
+      timer = setTimeout(() => resolve(false), 11_000);
+      win.webContents.send(EVENTS.APP_FLUSH_BEFORE_QUIT, { requestId, freeze });
+    });
+  } catch {
+    return false;
+  } finally {
+    if (timer) clearTimeout(timer);
+    flushResolvers.delete(win.id);
+  }
+}
+
+function resumeUpdateClose(): void {
+  updateClosing = false;
+  updateCloseApproved = false;
+  for (const ctx of allContexts()) {
+    if (!ctx.win.isDestroyed()) ctx.win.webContents.send(EVENTS.APP_RESUME_AFTER_QUIT);
+  }
+}
+
+const appUpdater = createAppUpdater(
+  (state) => {
+    for (const ctx of allContexts()) {
+      if (!ctx.win.isDestroyed()) ctx.win.webContents.send(EVENTS.APP_UPDATE_CHANGED, state);
+    }
+  },
+  async () => {
+    if (updateClosing || isQuitting) return false;
+    updateClosing = true;
+    const contexts = allContexts();
+    const epochs = contexts.map((ctx) => ctx.rendererEpoch);
+    return prepareUpdateClose({
+      windows: contexts,
+      flush: (ctx) => flushWindow(ctx, true),
+      unchanged: () => allContexts().length === contexts.length && contexts.every((ctx, i) =>
+        !ctx.closing && !ctx.projectSwitching && !ctx.win.isDestroyed() && ctx.rendererEpoch === epochs[i]),
+      confirm: () => {
+        const live = contexts.reduce((count, ctx) => count + countBusySessions(sessionParticipantsFor(ctx)), 0);
+        if (live === 0) return true;
+        return dialog.showMessageBoxSync({
+          type: 'warning', title: 'Iris',
+          buttons: [mainT('updates.install'), mainT('common.cancel')], defaultId: 1, cancelId: 1,
+          message: mainT('app.quitMessage', { count: live }), detail: mainT('updates.quitDetail'),
+        }) === 0;
+      },
+      commit: async () => {
+        // Persist before any irreversible session shutdown.
+        persistOpenRoots(settingsManager);
+        await settingsManager.flush();
+        await Promise.all(contexts.map((ctx) => shutdownWindowContext(ctx)));
+        await Promise.all([...pendingContextDisposals]);
+        updateCloseApproved = true;
+      },
+      resume: resumeUpdateClose,
+    });
+  },
+  resumeUpdateClose,
+);
 
 /**
  * Window icon for dev / Linux. In a packaged build the taskbar & exe icon come
@@ -300,6 +371,10 @@ function windowIcon(): string | undefined {
 }
 
 function createWindow(initialRoot: string | null): BrowserWindow {
+  // An incoming second instance must not add an unapproved window while the
+  // update transaction is collecting flush acknowledgements.
+  const existing = allContexts()[0]?.win;
+  if (updateClosing && existing) return existing;
   // A coding tool carries a lot of information — open generously rather than
   // cramming three panes into a small window (round-3 验收反馈). Target a
   // large default but cap to the work area so small screens aren't overflowed.
@@ -452,19 +527,16 @@ function createWindow(initialRoot: string | null): BrowserWindow {
   let backendsReadyToClose = false;
   let backendCleanupStarted = false;
   win.on('close', (e) => {
+    if (updateCloseApproved) return;
+    if (updateClosing) { e.preventDefault(); return; }
+    if (flushResolvers.has(win.id)) { e.preventDefault(); return; }
     if (!flushed && !win.webContents.isDestroyed()) {
       e.preventDefault();
       flushed = true;
-      const done = new Promise<boolean>((resolve) => {
-        flushResolvers.set(win.id, resolve);
-      });
-      win.webContents.send(EVENTS.APP_FLUSH_BEFORE_QUIT);
       // doc.save itself has a 10s execution timeout. Give it room to settle,
       // but never interpret a silent or wedged renderer as permission to
       // discard a draft: timeout cancels this close attempt.
-      const timeout = new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 11_000));
-      void Promise.race([done, timeout]).then((ok) => {
-        flushResolvers.delete(win.id);
+      void flushWindow(ctx).then((ok) => {
         if (!ok) {
           flushed = false;
           return;
@@ -558,6 +630,14 @@ app.whenReady().then(async () => {
   }
 
   registerIpcHandlers(settingsManager);
+  registerIpcHandler(CHANNELS.APP_UPDATE_GET, () => appUpdater.get());
+  registerIpcHandler(CHANNELS.APP_UPDATE_CHECK, () => appUpdater.check());
+  registerIpcHandler(CHANNELS.APP_UPDATE_DOWNLOAD, () => appUpdater.download());
+  registerIpcHandler(CHANNELS.APP_UPDATE_INSTALL, () => appUpdater.install());
+  appUpdater.schedule(settingsManager.get().behavior.autoCheckUpdates);
+  settingsManager.on('settingsChanged', ({ changedKeys }: { changedKeys: string[] }) => {
+    if (changedKeys.includes('behavior.autoCheckUpdates')) appUpdater.schedule(settingsManager.get().behavior.autoCheckUpdates);
+  });
   installHtmlDocProtocol(() => {
     const behavior = settingsManager.get().behavior;
     return { scripts: behavior.htmlPreviewScripts, network: behavior.htmlPreviewNetwork };
@@ -613,6 +693,7 @@ app.on('window-all-closed', () => {
 let quitCleanupComplete = false;
 let quitCleanupPromise: Promise<void> | null = null;
 app.on('before-quit', (event) => {
+  if (updateClosing && !updateCloseApproved) { event.preventDefault(); return; }
   // Snapshot the open windows for restore BEFORE tearing them down, then stop
   // the per-window teardown from rewriting openRoots as windows close.
   persistOpenRoots(settingsManager);

@@ -15,8 +15,6 @@ export const THEME_BASE_COLORS: Record<ThemeId, ThemeBaseColors> = {
   'saas-dark': { foreground: '#ededed', background: '#0a0a0a' },
   cutie: { foreground: '#5c1d3e', background: '#fff8fb' },
   business: { foreground: '#d8dee9', background: '#1d2733' },
-  ubuntu: { foreground: '#eeeeec', background: '#300a24' },
-  'windows-terminal': { foreground: '#cccccc', background: '#0c0c0c' },
   'one-dark-pro': { foreground: '#abb2bf', background: '#282c34' },
   dracula: { foreground: '#f8f8f2', background: '#282a36' },
   'tokyo-night': { foreground: '#c0caf5', background: '#1a1b26' },

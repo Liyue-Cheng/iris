@@ -834,44 +834,6 @@ button:focus-visible .iris-status-badge {
   color-scheme: dark;
 }
 
-[data-theme='ubuntu'] {
-  --color-bg-primary: #300a24;
-  --color-bg-secondary: #3d1130;
-  --color-bg-elevated: #4a163b;
-  --color-bg-hover: #3a1130;
-  --color-bg-active: #5e2750;
-  --color-bg-strong: #77376b;
-  --color-text-primary: #eeeeec;
-  --color-text-secondary: #b89bb1;
-  --color-text-muted: #876783;
-  --color-danger: #ef2929;
-  --color-warning: #fce94f;
-  --color-success: #8ae234;
-  --color-info: #34e2e2;
-  --color-accent-secondary: #ad7fa8;
-  --color-accent-special: #dd4814;
-  color-scheme: dark;
-}
-
-[data-theme='windows-terminal'] {
-  --color-bg-primary: #0c0c0c;
-  --color-bg-secondary: #1e1e1e;
-  --color-bg-elevated: #2d2d2d;
-  --color-bg-hover: #1a1a1a;
-  --color-bg-active: #3a3d41;
-  --color-bg-strong: #505357;
-  --color-text-primary: #cccccc;
-  --color-text-secondary: #a0a0a0;
-  --color-text-muted: #767676;
-  --color-danger: #e74856;
-  --color-warning: #f9f1a5;
-  --color-success: #16c60c;
-  --color-info: #61d6d6;
-  --color-accent-secondary: #b4009e;
-  --color-accent-special: #3b78ff;
-  color-scheme: dark;
-}
-
 [data-theme='one-dark-pro'] {
   --color-bg-primary: #282c34;
   --color-bg-secondary: #21252b;
@@ -1018,8 +980,6 @@ button:focus-visible .iris-status-badge {
 [data-theme='saas-dark'],
 [data-theme='cutie'],
 [data-theme='business'],
-[data-theme='ubuntu'],
-[data-theme='windows-terminal'],
 [data-theme='one-dark-pro'],
 [data-theme='dracula'],
 [data-theme='tokyo-night'],
@@ -1124,8 +1084,6 @@ button:focus-visible .iris-status-badge {
 [data-theme='rose-pine-moon'],
 [data-theme='saas-dark'],
 [data-theme='business'],
-[data-theme='ubuntu'],
-[data-theme='windows-terminal'],
 [data-theme='one-dark-pro'],
 [data-theme='dracula'],
 [data-theme='tokyo-night'],
@@ -1148,8 +1106,6 @@ button:focus-visible .iris-status-badge {
 [data-theme='saas-dark'] { --shell: #000000; }
 [data-theme='cutie'] { --shell: #ffeef4; } /* cutie bg-secondary */
 [data-theme='business'] { --shell: #161e28; }
-[data-theme='ubuntu'] { --shell: #25071b; }
-[data-theme='windows-terminal'] { --shell: #000000; }
 [data-theme='one-dark-pro'] { --shell: #21252b; } /* One Dark sidebar */
 [data-theme='dracula'] { --shell: #21222c; } /* Dracula sidebar */
 [data-theme='tokyo-night'] { --shell: #16161e; } /* Tokyo Night sidebar */

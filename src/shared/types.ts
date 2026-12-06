@@ -14,8 +14,6 @@ export type ThemeId =
   | 'saas-dark'
   | 'cutie'
   | 'business'
-  | 'ubuntu'
-  | 'windows-terminal'
   | 'one-dark-pro'
   | 'dracula'
   | 'tokyo-night'
@@ -68,6 +66,7 @@ export interface Settings {
     autoCheckTodosOnDone: boolean;
     /** Confirm before closing the window while live sessions exist. */
     confirmOnQuit: boolean;
+    autoCheckUpdates: boolean;
     /** Enable Crepe's BlockEdit feature: the hover block handle (＋ / drag)
      *  plus the bundled slash menu. Off by default — the handle repositions
      *  on every hovered block and reads as flicker. */

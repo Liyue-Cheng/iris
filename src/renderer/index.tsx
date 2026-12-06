@@ -6,17 +6,18 @@ import { App } from './App';
 import { initSettingsStore } from './stores/settings-store';
 import { hydrateSessions } from './stores/session-store';
 import { hydrateIrisAgentSessions } from './stores/iris-agent-store';
-import { editorStore } from './stores/editor-store';
+import { wireQuitHandshake } from './lib/quit-handshake';
 import { wireInterrupts } from './cpu/interrupts';
 import { checkBuildConsistency } from './lib/build-check';
 import { offerPromptProjectionRepair, openProject } from './lib/project-actions';
-import { CHANNELS, EVENTS } from '@shared/protocol';
+import { CHANNELS } from '@shared/protocol';
 import type { WindowBootstrapState } from '@shared/types';
 import { projectStore } from './stores/project-store';
 import { hydrateProjectSettings } from './stores/project-settings-store';
 import { normalizeUiError } from './lib/action-runtime';
 import { notify } from './stores/notification-store';
 import { translate } from './i18n';
+import { initUpdateStore } from './stores/update-store';
 import { hydrateJtpTools, wireJtpTools, wireJtpEvents } from './stores/jtp-store';
 
 function installGlobalErrorFallbacks(): void {
@@ -105,6 +106,7 @@ async function bootstrap(): Promise<void> {
   // Settings (theme included) load before first paint — no flash of the
   // wrong theme; index.html's static data-theme covers the load gap.
   await initSettingsStore();
+  void initUpdateStore().catch(() => undefined);
   wireJtpTools();
   wireJtpEvents();
   void hydrateJtpTools().catch(() => undefined);
@@ -115,12 +117,7 @@ async function bootstrap(): Promise<void> {
 
   // A conflict or write failure rejects the close handshake and leaves the
   // document mounted for recovery.
-  window.api.on(EVENTS.APP_FLUSH_BEFORE_QUIT, () => {
-    void editorStore
-      .flushBeforeSwitch('before-quit')
-      .then((ok) => window.api.invoke(CHANNELS.APP_FLUSH_DONE, { ok }))
-      .catch(() => window.api.invoke(CHANNELS.APP_FLUSH_DONE, { ok: false }));
-  });
+  wireQuitHandshake();
   const bootstrapState = await window.api.invoke<undefined, WindowBootstrapState>(
     CHANNELS.WINDOW_BOOTSTRAP,
   );

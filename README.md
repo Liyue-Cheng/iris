@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="build/icon.png" alt="Iris" width="128" height="128">
+  <img src="build/icon.png" alt="Iris 彩虹光环星芒图标" width="128" height="128">
 </p>
 
 <h1 align="center">Iris</h1>
@@ -16,7 +16,7 @@ Iris 是一个以持久项目记忆为核心的本地优先人机协同开发工
 
 项目状态以普通 Markdown 文件保存在 `.iris/` 下。外部 Agent 在项目根目录的真实 PTY 中运行，Git 仍然是协作与交付层。Iris 不需要账户或云端数据库，也不使用专有项目格式。
 
-> 当前源码版本：`0.1.10`。本地发布构建面向 Windows x64，实际可下载版本以 [GitHub Releases](https://github.com/Liyue-Cheng/iris/releases) 为准。内置 Iris Agent 仍为实验功能，默认关闭。
+> 当前源码版本：`0.1.13`。本地发布构建面向 Windows x64，实际可下载版本以 [GitHub Releases](https://github.com/Liyue-Cheng/iris/releases) 为准。内置 Iris Agent 仍为实验功能，默认关闭。
 
 ![Iris 工作区](docs/images/readme-overview.png)
 
@@ -278,6 +278,16 @@ Iris 当前不提供 diff 编辑、fetch、pull、push、远程账户集成或 m
 Iris 当前没有代码签名。Windows SmartScreen 可能显示“未知发布者”警告。运行前请确认文件来自本仓库的 GitHub Releases 页面。
 
 安装版和 portable 版共享 `~/.iris/` 下的机器级设置。卸载应用不会删除这些设置，也不会删除任何项目中的 `.iris/` 数据。
+
+### 应用更新
+
+包含更新器的版本可在 **设置 → 关于** 检查正式版本、查看更新说明。默认在启动后和每 6 小时后台检查一次，可在同一页面关闭；发现更新只显示提示，不自动下载。
+
+- Windows 安装版：点击「下载／重试」，下载完成后选择「退出并安装」。应用先保存所有窗口的文档；保存失败、冲突或取消退出会停止安装并保留下载。运行中的终端／Agent 会话会另行确认，升级不会恢复原 PTY 进程。安装器由用户操作，不强制重启应用。
+- Windows portable：从 Releases 下载新版，退出旧版后替换便携版 EXE。
+- macOS/Linux：提供版本提醒与 Releases 入口，下载对应平台与架构的包，退出旧版后手动替换应用或安装软件包。
+
+检查或下载失败时可以重试，也可从 [Releases](https://github.com/Liyue-Cheng/iris/releases) 手动安装。保留项目目录、`~/.iris/` 和应用用户数据；无需为升级删除设置。开发版不触发发布更新，draft 和 prerelease 不作为普通升级。已经发布且不含更新器的旧版需要先手动升级到包含更新器的版本。
 
 ## 快速开始
 
