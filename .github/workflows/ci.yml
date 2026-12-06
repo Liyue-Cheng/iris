@@ -4,13 +4,24 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Also build and smoke-test release packages (never publish)
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      ref:
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: cross-platform-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: cross-platform-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
 
 jobs:
   verify:
@@ -21,36 +32,63 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2022, ubuntu-22.04, macos-15]
-
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
       - name: Install Linux display server
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y xvfb
-      - name: Install dependencies
-        run: npm ci
-      - name: Check Windows third-party notices
-        if: runner.os == 'Windows'
-        run: npm run licenses:check
-      - name: Check product metadata
-        run: npm run metadata:check
-      - name: Run tests
-        run: npm test -- --run
-      - name: Run type checks
-        run: npm run typecheck
-      - name: Build application
-        run: npm run build
-      - name: Check Agent Worker runtime
-        run: npm run agent:worker-check
-      - name: Smoke test application
+      - run: npm ci
+      - name: Verify application
         if: runner.os != 'Linux'
-        run: npm run smoke
-      - name: Smoke test application on Linux
+        run: npm run verify
+      - name: Verify application on Linux
         if: runner.os == 'Linux'
-        run: xvfb-run -a npm run smoke
+        run: xvfb-run -a npm run verify
+      - name: Record source
+        if: always()
+        shell: bash
+        run: git rev-parse HEAD >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-diagnostics-${{ matrix.os }}
+          path: .cache/ci/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
+  gate:
+    name: CI gate
+    timeout-minutes: 5
+    if: always()
+    needs: verify
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Require every platform to pass
+        env:
+          RESULT: ${{ needs.verify.result }}
+        run: test "$RESULT" = success
+  windows-package:
+    if: github.event_name == 'workflow_dispatch' && inputs.package == true
+    needs: gate
+    uses: ./.github/workflows/windows-package.yml
+    with:
+      ref: ${{ github.sha }}
+  macos-package:
+    if: github.event_name == 'workflow_dispatch' && inputs.package == true
+    needs: gate
+    uses: ./.github/workflows/macos-package.yml
+    with:
+      ref: ${{ github.sha }}
+  collect-release:
+    if: github.event_name == 'workflow_dispatch' && inputs.package == true
+    needs: [windows-package, macos-package]
+    uses: ./.github/workflows/collect-release.yml
+    with:
+      ref: ${{ github.sha }}
