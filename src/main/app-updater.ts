@@ -73,7 +73,8 @@ export function createAppUpdater(
     cancel() { downloadToken?.cancel(); },
     install() {
       if (!native) throw new Error('Manual updates only');
-      native.quitAndInstall(false, false);
+      try { native.quitAndInstall(false, false); }
+      catch (error) { onInstallError(); throw error; }
     },
   };
   service = new UpdateService(mode, app.getVersion(), backend, publish, prepareInstall);

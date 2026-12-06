@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { ProjectManager, ProjectError } from './project-manager';
 import { createTempDataDir, removeTempDataDir } from './persistence';
+import { MAX_DOCUMENT_BYTES } from './document-read';
 
 let dir: string;
 let manager: ProjectManager;
@@ -22,6 +23,25 @@ afterEach(async () => {
 });
 
 describe('ProjectManager document compare-and-swap', () => {
+  it.each(['old\n', null])('refuses oversized UTF-8 saves without changing the file (baseline %s)', async (baseline) => {
+    const path = join(dir, relativePath);
+    const before = await fs.stat(path);
+    const content = '界'.repeat(Math.floor(MAX_DOCUMENT_BYTES / 3) + 1);
+    expect(content.length).toBeLessThan(MAX_DOCUMENT_BYTES);
+    await expect(manager.writeDoc(relativePath, content, baseline)).rejects.toMatchObject({ code: 'DocumentTooLarge' });
+    expect(await fs.readFile(path, 'utf8')).toBe('old\n');
+    expect((await fs.stat(path)).mtimeMs).toBe(before.mtimeMs);
+    expect(await fs.readdir(join(dir, '.iris/default/issue'))).toEqual(['test.md']);
+  });
+
+  it('refuses an oversized generated HTML body before creating its section', async () => {
+    await expect(manager.createDoc({
+      workspacePath: '.iris/default', type: 'report', format: 'html',
+      sectionPath: 'must-not-be-created', title: '&'.repeat(Math.floor(MAX_DOCUMENT_BYTES / 5) + 1),
+    })).rejects.toMatchObject({ code: 'DocumentTooLarge' });
+    await expect(fs.access(join(dir, '.iris/default/report'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
   it('rejects document reads through a directory link outside the project', async () => {
     const outside = await createTempDataDir('iris-doc-outside-');
     try {

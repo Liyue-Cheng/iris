@@ -15,6 +15,7 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
+import { checkDocumentSize, readDocumentText } from './document-read';
 import { basename, dirname, join, normalize, resolve, sep } from 'node:path';
 import chokidar, { type FSWatcher } from 'chokidar';
 import type {
@@ -411,7 +412,7 @@ export class ProjectManager extends EventEmitter {
     try {
       const real = await fs.realpath(abs);
       this.resolveInside(root, real);
-      raw = await fs.readFile(abs, 'utf8');
+      raw = await readDocumentText(abs);
     } catch (err) {
       throw new ProjectError(
         'ReadFailed',
@@ -545,10 +546,11 @@ export class ProjectManager extends EventEmitter {
     if (typeof content !== 'string' || (expectedContent !== null && typeof expectedContent !== 'string')) {
       throw new ProjectError('InvalidPayload', mainT('error.projectWritePayload'));
     }
+    checkDocumentSize(content, relPath);
     const abs = this.resolveInside(root, relPath);
     let current: string;
     try {
-      current = await fs.readFile(abs, 'utf8');
+      current = await readDocumentText(abs);
     } catch (err) {
       throw new ProjectError(
         'WriteConflict',
@@ -611,6 +613,11 @@ export class ProjectManager extends EventEmitter {
     ) {
       throw new ProjectError('InvalidPayload', mainT('error.projectCreatePayload'));
     }
+    checkDocumentSize(title, 'document title');
+    // Validate the generated body before mkdir or any write. Escaping and HTML
+    // scaffolding can exceed the limit even when the title itself fits.
+    const content = format === 'html' ? htmlDocSkeleton(title, REPORT_STATUS.active) : docSkeleton(type, title);
+    checkDocumentSize(content, 'new document');
     await this.requireValidLayout(root);
     const extension = format === 'html' ? '.html' : '.md';
     const slug = slugify(title);
@@ -633,8 +640,6 @@ export class ProjectManager extends EventEmitter {
     // Markdown: no body H1 — the typed header owns the title (frontmatter 不进
     // 正文编辑器); a scaffolded heading would render the title twice. HTML is a
     // standalone page, so its skeleton carries its own visible heading.
-    const content = format === 'html' ? htmlDocSkeleton(title, REPORT_STATUS.active) : docSkeleton(type, title);
-
     const relPath = `${dirRel}/${fileName}`;
     const abs = this.resolveInside(root, relPath);
     try {

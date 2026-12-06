@@ -123,7 +123,7 @@ export class TerminalMirror {
     // alternate. Reset at that boundary so those attributes cannot tint the
     // alternate screen's default cells.
     const screen = this.serializer.serialize({ scrollback }).replace(
-      '\x1b[?1049h\x1b[H', '\x1b[?1049h\x1b[H\x1b[0m',
+      '\x1b[?1049h\x1b[H', '\x1b[0m\x1b[?1049h\x1b[H',
     );
     return screen + xtermSnapshotAnsiSuffix(this.terminal);
   }

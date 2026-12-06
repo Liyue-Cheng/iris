@@ -14,7 +14,7 @@
  * index.ts (that is what fires our `second-instance` event), and we open the new
  * window here in the winning main process — VS Code's one-main-process model.
  */
-import { app, BrowserWindow, dialog, screen, session as electronSession, shell } from 'electron';
+import { app, autoUpdater, BrowserWindow, dialog, screen, session as electronSession, shell } from 'electron';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -49,10 +49,13 @@ import { CHANNELS, EVENTS } from '@shared/protocol';
 import { themeBaseColors } from '@shared/theme-colors';
 import { initializeMainI18n, mainT } from './i18n';
 import { serializeIpcError } from './ipc-error';
+import { describeError } from './error-description';
 import { wireRendererLifecycle, beginWindowShutdown } from './window-lifecycle';
 import { externalUrl } from './app-info';
 import { createAppUpdater } from './app-updater';
 import { prepareUpdateClose } from './update-close';
+import { wireWindowClose } from './window-close';
+import { sendToWindow } from './window-send';
 import { createPlatformServices } from './platform';
 import { childEnvironment } from './platform/child-env';
 import { guardPreviewNavigation, installHtmlDocProtocol, revokeHtmlPreview } from './html-doc-protocol';
@@ -207,8 +210,12 @@ function createWindowContext(win: BrowserWindow, initialRoot: string | null): Wi
 // last window to close would clear the restore list. Single-window closes while
 // the app keeps running DO update it.
 let isQuitting = false;
+let quitPreparing = false;
+let quitCloseApproved = false;
 let updateClosing = false;
 let updateCloseApproved = false;
+let updateQuitRequested = false;
+autoUpdater.on('before-quit-for-update', () => { updateQuitRequested = true; });
 
 const contextCleanupPromises = new Map<number, Promise<void>>();
 const pendingContextDisposals = new Set<Promise<void>>();
@@ -238,9 +245,9 @@ function shutdownWindowContext(ctx: WindowContext): Promise<void> {
   const cleanup = ctx.projectSwitchTail.catch(() => undefined).then(async () => {
     const participants = sessionParticipantsFor(ctx);
     const results = await Promise.allSettled([
-      ...participants.map((participant) => participant.shutdown()),
-      ctx.projectManager.close(),
-      ctx.gitManager.close(),
+      ...participants.map((participant) => Promise.resolve().then(() => participant.shutdown())),
+      Promise.resolve().then(() => ctx.projectManager.close()),
+      Promise.resolve().then(() => ctx.gitManager.close()),
     ]);
     const names = [...participants.map((participant) => participant.name), 'project watcher', 'git watcher'];
     results.forEach((result, index) => {
@@ -262,6 +269,7 @@ function shutdownWindowContext(ctx: WindowContext): Promise<void> {
 function disposeWindowContext(id: number): void {
   const ctx = removeContext(id);
   if (!ctx) return;
+  logger.info('window', `window closed id=${id} remaining=${allContexts().length}`);
   revokeHtmlPreview(ctx);
   try {
     ctx.unwire();
@@ -281,6 +289,7 @@ function disposeWindowContext(id: number): void {
 // APP_FLUSH_BEFORE_QUIT and awaits its resolver; that window's renderer invokes
 // APP_FLUSH_DONE once its editor flush settles. Keyed by window id so two
 // windows closing at once don't resolve each other's handshake.
+const closingWindows = new Set<number>();
 const flushResolvers = new Map<number, { requestId: string; resolve: (ok: boolean) => void }>();
 registerIpcHandler(CHANNELS.APP_FLUSH_DONE, (event, payload?: { ok?: boolean; requestId?: string }) => {
   const id = BrowserWindow.fromWebContents(event.sender)?.id;
@@ -298,7 +307,7 @@ async function flushWindow(ctx: WindowContext, freeze = false): Promise<boolean>
     return await new Promise<boolean>((resolve) => {
       flushResolvers.set(win.id, { requestId, resolve });
       timer = setTimeout(() => resolve(false), 11_000);
-      win.webContents.send(EVENTS.APP_FLUSH_BEFORE_QUIT, { requestId, freeze });
+      if (!sendToWindow(win, EVENTS.APP_FLUSH_BEFORE_QUIT, { requestId, freeze })) resolve(false);
     });
   } catch {
     return false;
@@ -308,30 +317,36 @@ async function flushWindow(ctx: WindowContext, freeze = false): Promise<boolean>
   }
 }
 
+function resumeQuitRenderers(): void {
+  for (const ctx of allContexts()) sendToWindow(ctx.win, EVENTS.APP_RESUME_AFTER_QUIT);
+}
+
 function resumeUpdateClose(): void {
+  // Once native installation has initiated the committed application exit,
+  // backends are being stopped and cannot be resumed by clearing flags.
+  if (isQuitting) return;
   updateClosing = false;
   updateCloseApproved = false;
-  for (const ctx of allContexts()) {
-    if (!ctx.win.isDestroyed()) ctx.win.webContents.send(EVENTS.APP_RESUME_AFTER_QUIT);
-  }
+  resumeQuitRenderers();
 }
 
 const appUpdater = createAppUpdater(
   (state) => {
     for (const ctx of allContexts()) {
-      if (!ctx.win.isDestroyed()) ctx.win.webContents.send(EVENTS.APP_UPDATE_CHANGED, state);
+      sendToWindow(ctx.win, EVENTS.APP_UPDATE_CHANGED, state);
     }
   },
   async () => {
-    if (updateClosing || isQuitting) return false;
+    if (updateClosing || quitPreparing || isQuitting || closingWindows.size > 0) return false;
     updateClosing = true;
     const contexts = allContexts();
     const epochs = contexts.map((ctx) => ctx.rendererEpoch);
+    const unchanged = (): boolean => allContexts().length === contexts.length && contexts.every((ctx, i) =>
+      !ctx.closing && !ctx.projectSwitching && !ctx.win.isDestroyed() && ctx.rendererEpoch === epochs[i]);
     return prepareUpdateClose({
       windows: contexts,
       flush: (ctx) => flushWindow(ctx, true),
-      unchanged: () => allContexts().length === contexts.length && contexts.every((ctx, i) =>
-        !ctx.closing && !ctx.projectSwitching && !ctx.win.isDestroyed() && ctx.rendererEpoch === epochs[i]),
+      unchanged,
       confirm: () => {
         const live = contexts.reduce((count, ctx) => count + countBusySessions(sessionParticipantsFor(ctx)), 0);
         if (live === 0) return true;
@@ -342,11 +357,11 @@ const appUpdater = createAppUpdater(
         }) === 0;
       },
       commit: async () => {
-        // Persist before any irreversible session shutdown.
+        // The installer can still fail to launch. Preserve all backends until
+        // its successful quit reaches before-quit; only save/freeze here.
         persistOpenRoots(settingsManager);
         await settingsManager.flush();
-        await Promise.all(contexts.map((ctx) => shutdownWindowContext(ctx)));
-        await Promise.all([...pendingContextDisposals]);
+        if (!unchanged()) throw new Error('Window changed while preparing update install');
         updateCloseApproved = true;
       },
       resume: resumeUpdateClose,
@@ -370,11 +385,10 @@ function windowIcon(): string | undefined {
   }
 }
 
-function createWindow(initialRoot: string | null): BrowserWindow {
+function createWindow(initialRoot: string | null): BrowserWindow | null {
   // An incoming second instance must not add an unapproved window while the
   // update transaction is collecting flush acknowledgements.
-  const existing = allContexts()[0]?.win;
-  if (updateClosing && existing) return existing;
+  if (updateClosing || quitPreparing || isQuitting) return null;
   // A coding tool carries a lot of information — open generously rather than
   // cramming three panes into a small window (round-3 验收反馈). Target a
   // large default but cap to the work area so small screens aren't overflowed.
@@ -516,74 +530,43 @@ function createWindow(initialRoot: string | null): BrowserWindow {
   settingsManager.on('settingsChanged', onSettingsChanged);
   win.on('closed', () => settingsManager.off('settingsChanged', onSettingsChanged));
 
-  // Close flow (B3 + confirmOnQuit). Two concerns, in order:
-  //   1) flush unsaved editor work — main can't reach the editor state, so it
-  //      asks the renderer to run its normal doc.save and waits for an ack
-  //      (with a timeout so a wedged renderer never blocks quit);
-  //   2) confirmOnQuit: warn when live sessions would be killed.
-  // The flush defers the real close once; on re-entry `flushed` is true and we
-  // fall through to the confirm dialog.
-  let flushed = false;
-  let backendsReadyToClose = false;
-  let backendCleanupStarted = false;
-  win.on('close', (e) => {
-    if (updateCloseApproved) return;
-    if (updateClosing) { e.preventDefault(); return; }
-    if (flushResolvers.has(win.id)) { e.preventDefault(); return; }
-    if (!flushed && !win.webContents.isDestroyed()) {
-      e.preventDefault();
-      flushed = true;
-      // doc.save itself has a 10s execution timeout. Give it room to settle,
-      // but never interpret a silent or wedged renderer as permission to
-      // discard a draft: timeout cancels this close attempt.
-      void flushWindow(ctx).then((ok) => {
-        if (!ok) {
-          flushed = false;
-          return;
-        }
-        if (!win.isDestroyed()) win.close();
-      });
-      return;
-    }
-
-    if (backendsReadyToClose) return;
-    if (backendCleanupStarted) {
-      e.preventDefault();
-      return;
-    }
-
-    // confirmOnQuit: closing the window with live sessions kills agent work
-    // mid-flight — ask first (Marina behavior.confirmOnQuit).
-    if (settingsManager.get().behavior.confirmOnQuit) {
-      // This window's own sessions only — closing one window must not count
-      // another window's live agents.
-      const participants = sessionParticipantsFor(ctx);
-      const live = countBusySessions(participants);
-      if (live > 0) {
-        const choice = dialog.showMessageBoxSync(win, {
-          type: 'warning',
-          buttons: [mainT('app.quit'), mainT('common.cancel')],
-          defaultId: 1,
-          cancelId: 1,
-          title: 'Iris',
-          message: mainT('app.quitMessage', { count: live }),
-          detail: mainT('app.quitDetail'),
-        });
-        // Cancel: re-arm the flush so a later close attempt flushes fresh edits.
-        if (choice === 1) {
-          e.preventDefault();
-          flushed = false;
-          return;
-        }
+  const windowId = win.id;
+  let closeEpoch = ctx.rendererEpoch;
+  wireWindowClose({
+    window: win,
+    approved: () => quitCloseApproved,
+    blocked: () => updateClosing || quitPreparing,
+    flush: () => {
+      closeEpoch = ctx.rendererEpoch;
+      return flushWindow(ctx, true);
+    },
+    valid: () => !ctx.closing && !ctx.projectSwitching && ctx.rendererEpoch === closeEpoch,
+    confirm: () => {
+      if (!settingsManager.get().behavior.confirmOnQuit) return true;
+      const live = countBusySessions(sessionParticipantsFor(ctx));
+      if (live === 0) return true;
+      return dialog.showMessageBoxSync(win, {
+        type: 'warning',
+        buttons: [mainT('app.closeWindow'), mainT('common.cancel')],
+        defaultId: 1,
+        cancelId: 1,
+        title: 'Iris',
+        message: mainT('app.quitMessage', { count: live }),
+        detail: mainT('app.closeWindowDetail'),
+      }) === 0;
+    },
+    shutdown: () => shutdownWindowContext(ctx),
+    resume: () => {
+      sendToWindow(win, EVENTS.APP_RESUME_AFTER_QUIT);
+    },
+    pendingChanged: (pending) => {
+      if (pending) {
+        closingWindows.add(windowId);
+        logger.info('window', `close requested id=${windowId} total=${allContexts().length}`);
       }
-    }
-
-    e.preventDefault();
-    backendCleanupStarted = true;
-    void shutdownWindowContext(ctx).finally(() => {
-      backendsReadyToClose = true;
-      if (!win.isDestroyed()) win.close();
-    });
+      else closingWindows.delete(windowId);
+    },
+    failed: (error) => logger.warn('window', `close failed id=${windowId}`, error),
   });
 
   if (isDev && process.env.ELECTRON_RENDERER_URL) {
@@ -662,7 +645,7 @@ app.whenReady().then(async () => {
         root = r.filePaths[0] ?? null;
       }
       if (!root) return { opened: false };
-      createWindow(root);
+      if (!createWindow(root)) return { opened: false };
       persistOpenRoots(settingsManager);
       return { opened: true };
     },
@@ -691,29 +674,75 @@ app.on('browser-window-focus', () => {
 app.on('window-all-closed', () => {
   if (platformServices.windowChrome.shouldQuitWhenLastWindowCloses()) app.quit();
 });
-let quitCleanupComplete = false;
-let quitCleanupPromise: Promise<void> | null = null;
 app.on('before-quit', (event) => {
-  if (updateClosing && !updateCloseApproved) { event.preventDefault(); return; }
-  // Snapshot the open windows for restore BEFORE tearing them down, then stop
-  // the per-window teardown from rewriting openRoots as windows close.
-  persistOpenRoots(settingsManager);
-  isQuitting = true;
-  if (quitCleanupComplete) return;
-
-  event.preventDefault();
-  if (quitCleanupPromise) return;
-  quitCleanupPromise = Promise.all([
-    ...allContexts().map((ctx) => shutdownWindowContext(ctx)),
-    ...pendingContextDisposals,
-    settingsManager.flush(),
-  ])
-    .then(() => undefined)
-    .catch((err) => logger.warn('main', 'quit cleanup failed', err))
-    .finally(() => {
-      quitCleanupComplete = true;
+  if (updateQuitRequested) {
+    updateQuitRequested = false;
+    // NsisUpdater may emit an asynchronous launch error after scheduling its
+    // setImmediate(app.quit). Do not reinterpret that canceled install as a
+    // fresh user request to quit every window.
+    if (!updateCloseApproved) { event.preventDefault(); return; }
+  }
+  if (quitCloseApproved) return;
+  if (updateClosing) {
+    event.preventDefault();
+    if (!updateCloseApproved || quitPreparing) return;
+    quitPreparing = true;
+    isQuitting = true;
+    // Saving, confirmation and settings persistence completed before launching
+    // the installer. Native installation now owns the quit; finish all window
+    // cleanup before letting Electron tear down the process.
+    void Promise.all([
+      ...allContexts().map((ctx) => shutdownWindowContext(ctx)),
+      ...pendingContextDisposals,
+    ]).then(() => {
+      quitCloseApproved = true;
       app.quit();
-    });
+    }).catch((err) => logger.warn('main', 'update quit cleanup failed', err));
+    return;
+  }
+  event.preventDefault();
+  if (quitPreparing || closingWindows.size > 0) return;
+  quitPreparing = true;
+  const contexts = allContexts();
+  logger.info('main', `application quit requested windows=${contexts.length}`);
+  const epochs = contexts.map((ctx) => ctx.rendererEpoch);
+  const unchanged = (): boolean => allContexts().length === contexts.length && contexts.every((ctx, i) =>
+    !ctx.closing && !ctx.projectSwitching && !ctx.win.isDestroyed() && ctx.rendererEpoch === epochs[i]);
+  // app.quit() fires before-quit BEFORE the window close handlers. Never mark
+  // contexts closing or stop their backends until every renderer has saved and
+  // the user has accepted: closing contexts reject the very doc.save IPC needed
+  // by the flush handshake, and killing sessions cannot be undone by Cancel.
+  void prepareUpdateClose({
+    windows: contexts,
+    flush: (ctx) => flushWindow(ctx, true),
+    unchanged,
+    confirm: () => {
+      if (!settingsManager.get().behavior.confirmOnQuit) return true;
+      const live = contexts.reduce((count, ctx) => count + countBusySessions(sessionParticipantsFor(ctx)), 0);
+      if (live === 0) return true;
+      return dialog.showMessageBoxSync({
+        type: 'warning', title: 'Iris',
+        buttons: [mainT('app.quit'), mainT('common.cancel')], defaultId: 1, cancelId: 1,
+        message: mainT('app.quitMessage', { count: live }), detail: mainT('app.quitDetail'),
+      }) === 0;
+    },
+    commit: async () => {
+      persistOpenRoots(settingsManager);
+      await settingsManager.flush();
+      if (!unchanged()) throw new Error('Window changed while preparing application quit');
+      isQuitting = true;
+      await Promise.all(contexts.map((ctx) => shutdownWindowContext(ctx)));
+      await Promise.all([...pendingContextDisposals]);
+      quitCloseApproved = true;
+    },
+    resume: () => {
+      quitPreparing = false;
+      isQuitting = false;
+      resumeQuitRenderers();
+    },
+  }).then((approved) => {
+    if (approved) app.quit();
+  }).catch((err) => logger.warn('main', 'application quit canceled', err));
 });
 
 // Crash safety. node-pty children (on Windows: the ConPTY conhost + the agent
@@ -740,12 +769,12 @@ process.on('uncaughtException', (err) => {
 process.on('unhandledRejection', (reason) => {
   logger.error(
     'main',
-    `unhandledRejection: ${reason instanceof Error ? (reason.stack ?? reason.message) : String(reason)}`,
+    `unhandledRejection: ${describeError(reason, true)}`,
   );
   for (const ctx of allContexts()) {
     if (ctx.win.isDestroyed()) continue;
     const requestId = `unhandled-${randomUUID()}`;
-    ctx.win.webContents.send(EVENTS.SERVICE_HEALTH_CHANGED, {
+    sendToWindow(ctx.win, EVENTS.SERVICE_HEALTH_CHANGED, {
       domain: 'system',
       state: 'degraded',
       projectScope: ctx.projectScope,

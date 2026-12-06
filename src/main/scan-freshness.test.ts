@@ -161,7 +161,7 @@ describe('parse cache safety (gap 5)', () => {
     const file = await write('.iris/default/issue/untrusted.md', body('Done'));
     await fs.utimes(file, OLD, OLD);
     await scanProject(root);
-    const readFile = vi.spyOn(fs, 'readFile');
+    const readFile = vi.spyOn(fs, 'open');
     await scanProject(root);
     expect(readFile.mock.calls.some(([path]) => String(path) === file)).toBe(true);
   });
@@ -170,7 +170,7 @@ describe('parse cache safety (gap 5)', () => {
     const file = await write('.iris/default/issue/settled.md', body('Done'));
     await fs.utimes(file, OLD, OLD);
     await scanProject(root);
-    const readFile = vi.spyOn(fs, 'readFile');
+    const readFile = vi.spyOn(fs, 'open');
     await scanProject(root, { trustCache: true });
     expect(readFile.mock.calls.some(([path]) => String(path) === file)).toBe(false);
   });
@@ -209,7 +209,7 @@ describe('parse cache safety (gap 5)', () => {
     await manager.open(root);
     await ready;
     await manager.scan();
-    const readFile = vi.spyOn(fs, 'readFile');
+    const readFile = vi.spyOn(fs, 'open');
     await manager.scan();
     expect(readFile.mock.calls.some(([path]) => String(path) === file)).toBe(false);
     readFile.mockClear();
@@ -219,7 +219,7 @@ describe('parse cache safety (gap 5)', () => {
 });
 
 describe('scan completeness (gap 4)', () => {
-  function failOnce(method: 'readdir' | 'readFile', target: string, code: string): void {
+  function failOnce(method: 'readdir' | 'open', target: string, code: string): void {
     const original = fs[method].bind(fs) as (...args: unknown[]) => Promise<unknown>;
     let failed = false;
     vi.spyOn(fs, method).mockImplementation((async (path: unknown, ...rest: unknown[]) => {
@@ -257,7 +257,7 @@ describe('scan completeness (gap 4)', () => {
 
   it('reports an unreadable document', async () => {
     const file = await write('.iris/default/issue/locked.md');
-    failOnce('readFile', file, 'EACCES');
+    failOnce('open', file, 'EACCES');
     const scan = await scanProject(root);
     expect(scan.completeness?.issues).toEqual([{ path: '.iris/default/issue/locked.md', code: 'EACCES' }]);
   });

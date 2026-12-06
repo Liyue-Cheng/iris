@@ -1,4 +1,4 @@
-export type TerminalFlowBlocker = 'mirror' | 'renderer';
+export type TerminalFlowBlocker = 'mirror' | 'renderer' | 'artifact';
 
 export class TerminalFlowController {
   private readonly blockers = new Set<TerminalFlowBlocker>();

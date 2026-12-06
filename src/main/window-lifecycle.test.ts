@@ -97,6 +97,27 @@ afterEach(async () => {
 });
 
 describe('renderer document and terminal ownership', () => {
+  it('continues shutdown and retires both outputs when one manager throws synchronously', () => {
+    vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(active.manager, 'detachAllOutputs').mockImplementation(() => {
+      throw new Error('backend already disposed');
+    });
+    expect(() => beginWindowShutdown(active.ctx)).not.toThrow();
+    expect(active.ctx.closing).toBe(true);
+    expect(active.ctx.rendererEpoch).toBe(1);
+    expect(active.ctx.outputAttachment).toBeNull();
+    expect(active.detachAgentOutputs).toHaveBeenCalledOnce();
+  });
+
+  it('contains an agent output-detach failure in the navigation callback', () => {
+    vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const detach = vi.spyOn(active.manager, 'detachAllOutputs');
+    active.detachAgentOutputs.mockImplementation(() => { throw new Error('agent already disposed'); });
+    expect(() => active.commit()).not.toThrow();
+    expect(detach).toHaveBeenCalledOnce();
+    expect(active.ctx.rendererEpoch).toBe(1);
+  });
+
   it('never closes newly linked sessions, including after an empty confirmation', async () => {
     const request = { expectedScope: scope, documentPaths: ['issue.md'] };
     const preview = await active.invoke(CHANNELS.DOCUMENT_SESSIONS_LIST, request);

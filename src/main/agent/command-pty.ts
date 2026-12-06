@@ -9,6 +9,7 @@ import { createPlatformServices } from '../platform';
 import type { AgentCommandShell } from '@shared/agent-protocol';
 import { TerminalProtocol, type TerminalColorsChanged } from '../terminal/terminal-protocol';
 import { terminalProtocolColors, type TerminalProtocolColors } from '@shared/terminal/terminal-palette';
+import { observePtyErrors } from '../terminal/pty-errors';
 import type { XtermSnapshotState } from '@shared/terminal/xterm-snapshot-state';
 
 export type ProcessTreeKillFn = (pid: number) => Promise<void>;
@@ -78,6 +79,8 @@ export const AGENT_TERMINAL_MAX_TIMEOUT_SECONDS = 3_600;
  */
 export const AGENT_TERMINAL_HIGH_WATER_BYTES = 384 * 1024;
 export const AGENT_TERMINAL_LOW_WATER_BYTES = 96 * 1024;
+const OUTPUT_WRITE_TIMEOUT_MS = 10_000;
+const ABORT_EXIT_TIMEOUT_MS = 8_000;
 
 export class AgentCommandPty {
   private readonly pty: IPty;
@@ -98,6 +101,9 @@ export class AgentCommandPty {
   private readonly protocol: TerminalProtocol;
   private readonly outputDecoder = new StringDecoder('utf8');
   private outputChain = Promise.resolve();
+  private pendingOutputBytes = 0;
+  private failure: Error | null = null;
+  private abortTimer: ReturnType<typeof setTimeout> | null = null;
   private cursor = 0;
   private outputLineCount = 1;
   private shown = false;
@@ -169,6 +175,11 @@ export class AgentCommandPty {
       this.pty.onData((data) => this.acceptOutput(Buffer.isBuffer(data) ? data : Buffer.from(data, 'utf8'))),
       this.pty.onExit((event) => void this.finish(event.exitCode, event.signal)),
     );
+    observePtyErrors(this.pty, (error) => {
+      if (this.settled) return;
+      this.failure = error;
+      this.abort();
+    });
   }
 
   /**
@@ -196,16 +207,22 @@ export class AgentCommandPty {
     this.aborting = true;
     this.termination = reason === 'timeout' ? 'timeout' : 'aborted';
     const killTree = this.options.processTreeKillFn;
-    if (!killTree || !this.pty.pid) {
-      this.pty.kill();
-      this.cleanupPromise = Promise.resolve();
-      return;
-    }
-    this.cleanupPromise = killTree(this.pty.pid)
-      .catch(() => undefined)
-      .finally(() => {
-        if (!this.settled) this.pty.kill();
-      });
+    this.abortTimer = setTimeout(() => {
+      this.failure ??= new Error('Terminal did not exit after cancellation.');
+      void this.finish(-1, undefined, true);
+    }, ABORT_EXIT_TIMEOUT_MS);
+    const killPty = (): void => {
+      if (this.settled) return;
+      try { this.pty.kill(); } catch (error) {
+        this.failure ??= error instanceof Error ? error : new Error(String(error));
+        // finish runs after this cleanup promise settles; no timeout callback
+        // or native error event is allowed to throw into the shared main loop.
+        queueMicrotask(() => { void this.finish(-1); });
+      }
+    };
+    if (!killTree || !this.pty.pid) { killPty(); return; }
+    this.cleanupPromise = Promise.resolve().then(() => killTree(this.pty.pid))
+      .catch(() => undefined).then(killPty);
   }
 
   dispose(): void {
@@ -248,14 +265,33 @@ export class AgentCommandPty {
   }
 
   private acceptOutput(bytes: Buffer): void {
-    if (this.settled) return;
+    if (this.settled || this.failure) return;
     this.cursor += bytes.length;
     const plainChunk = this.outputDecoder.write(bytes);
     if (plainChunk) {
       this.acceptDisplay(plainChunk);
     }
     const store = this.options.outputStore ?? fileOutputStore;
-    this.outputChain = this.outputChain.then(() => store.append(this.options.outputPath, bytes));
+    this.pendingOutputBytes += bytes.length;
+    if (this.pendingOutputBytes >= AGENT_TERMINAL_HIGH_WATER_BYTES) this.flow.setBlocked('artifact', true);
+    this.outputChain = this.outputChain.then(async () => {
+      if (this.failure) return;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          store.append(this.options.outputPath, bytes),
+          new Promise<never>((_resolve, reject) => {
+            timer = setTimeout(() => reject(new Error('Terminal output persistence timed out.')), OUTPUT_WRITE_TIMEOUT_MS);
+          }),
+        ]);
+      } finally { if (timer) clearTimeout(timer); }
+    }).catch((error: unknown) => {
+      this.failure ??= error instanceof Error ? error : new Error(String(error));
+      this.abort();
+    }).finally(() => {
+      this.pendingOutputBytes -= bytes.length;
+      if (this.pendingOutputBytes <= AGENT_TERMINAL_LOW_WATER_BYTES) this.flow.setBlocked('artifact', false);
+    });
   }
 
   private acceptDisplay(text: string): void {
@@ -274,15 +310,17 @@ export class AgentCommandPty {
     this.options.onEvent?.({ type: 'shown', terminalId: this.options.terminalId });
   }
 
-  private async finish(exitCode: number, signal?: number): Promise<void> {
+  private async finish(exitCode: number, signal?: number, skipCleanup = false): Promise<void> {
     if (this.settled) return;
     this.settled = true;
     clearTimeout(this.displayTimer);
     if (this.timeoutTimer) clearTimeout(this.timeoutTimer);
+    if (this.abortTimer) clearTimeout(this.abortTimer);
     try {
       for (const disposable of this.disposables) disposable.dispose();
-      await this.cleanupPromise;
+      if (!skipCleanup) await this.cleanupPromise;
       await this.outputChain;
+      if (this.failure) throw this.failure;
       const finalChunk = this.outputDecoder.end();
       if (finalChunk) {
         this.acceptDisplay(finalChunk);

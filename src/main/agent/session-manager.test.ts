@@ -1544,9 +1544,10 @@ describe('IrisAgentSessionManager v2 timeline', () => {
     const userData = await createTempDataDir('iris-agent-manager-user-image-fork-');
     const scope: ProjectScope = { root: userData, generation: 1 };
     const worker = new FakeWorker();
+    const forkWorker = new FakeWorker();
     const png = pngFixture(32, 24);
     const manager = new IrisAgentSessionManager(userData, projectManager(), {
-      workerFactory: () => worker,
+      workerFactory: vi.fn().mockReturnValueOnce(worker).mockReturnValueOnce(forkWorker),
       modelCatalogLoader: async () => catalog,
     });
     try {
@@ -1580,7 +1581,7 @@ describe('IrisAgentSessionManager v2 timeline', () => {
       // The fork's input Intent has no Turns yet, so Continue re-sends the
       // whole request — including its picture.
       await manager.retry(scope, forked.id, { expectedRevision: branch.revision });
-      expect(worker.last('run').attachments).toEqual([
+      expect(forkWorker.last('run').attachments).toEqual([
         expect.objectContaining({ dataBase64: png.toString('base64') }),
       ]);
     } finally {
@@ -1678,6 +1679,8 @@ describe('IrisAgentSessionManager v2 timeline', () => {
         message: 'failed after the final message commit',
       });
 
+      // These queued events sync the journal to disk before publishing idle.
+      // Allow shared Windows runners time for durable I/O, not just the default 1s.
       await vi.waitFor(async () => {
         const projected = (await manager.list(scope)).sessions[0]!;
         expect(projected.state).toBe('idle');
@@ -1686,7 +1689,7 @@ describe('IrisAgentSessionManager v2 timeline', () => {
         expect(projected.intents[0]?.cards[0]).toMatchObject({
           content: 'Committed answer.', state: 'completed',
         });
-      });
+      }, { timeout: 5_000 });
       expect(worker.terminate).toHaveBeenCalledOnce();
       const persisted = (await IrisAgentSessionStore.load({
         userDataPath: userData,

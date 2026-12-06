@@ -1,6 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { createInterface } from 'node:readline';
 import type { JtpInvokeRequest, JtpResponse } from '../jtp/protocol';
 import type { JtpExecutionContext, JtpProvider } from '../jtp/provider';
 import type { JtpToolDescriptor } from '../jtp/descriptor';
@@ -25,16 +24,32 @@ export interface JtpMcpResult {
   error?: { kind: 'unavailable' | 'execution' | 'protocol'; code: string; message: string; retryable: boolean };
 }
 
+const MAX_MESSAGE_BYTES = 8 * 1024 * 1024;
+const MAX_PENDING_REQUESTS = 32;
+const REQUEST_TIMEOUT_MS = 60_000;
+
 /** Minimal MCP stdio bridge. MCP stays entirely behind this provider boundary. */
 export class JtpMcpProvider implements JtpProvider {
   private process: ChildProcessWithoutNullStreams | null = null;
   private nextId = 0;
   private pending = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void }>();
+  private connecting: Promise<void> | null = null;
 
-  constructor(private readonly config: JtpMcpServerConfig) {}
+  constructor(
+    private readonly config: JtpMcpServerConfig,
+    private readonly requestTimeoutMs = REQUEST_TIMEOUT_MS,
+  ) {}
 
   async connect(): Promise<void> {
+    if (this.connecting) return this.connecting;
     if (this.process) return;
+    const connecting = this.connectNow();
+    this.connecting = connecting;
+    try { await connecting; }
+    finally { if (this.connecting === connecting) this.connecting = null; }
+  }
+
+  private async connectNow(): Promise<void> {
     this.process = spawn(this.config.command, this.config.args ?? [], {
       cwd: this.config.cwd,
       env: { ...process.env, ...this.config.env },
@@ -42,12 +57,43 @@ export class JtpMcpProvider implements JtpProvider {
       windowsHide: true,
     });
     const child = this.process;
-    const lines = createInterface({ input: child.stdout });
-    lines.on('line', (line) => this.handleLine(line));
-    child.on('error', (error) => this.failPending(error));
-    child.on('exit', () => this.failPending(new Error('MCP server exited')));
-    await this.request('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'iris-jtp', version: '0.1' } });
-    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} }) + '\n');
+    let buffered = Buffer.alloc(0);
+    const fail = (error: Error): void => {
+      if (this.process !== child) return;
+      buffered = Buffer.alloc(0);
+      this.process = null;
+      this.failPending(error);
+      try { child.kill(); } catch { /* the process may already be gone */ }
+    };
+    child.on('error', fail);
+    child.on('exit', () => fail(new Error('MCP server exited')));
+    // Pipe errors are separate EventEmitters from ChildProcess. An unhandled
+    // EPIPE here otherwise terminates the shared Electron main process.
+    child.stdin.on('error', fail);
+    child.stdout.on('error', fail);
+    child.stderr.on('error', fail);
+    child.stderr.resume();
+    child.stdout.on('end', () => fail(new Error('MCP server closed its output')));
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (this.process !== child) return;
+      buffered = Buffer.concat([buffered, chunk]);
+      let newline: number;
+      while ((newline = buffered.indexOf(10)) !== -1) {
+        if (newline > MAX_MESSAGE_BYTES) { fail(new Error('MCP response exceeds size limit')); return; }
+        const line = buffered.subarray(0, newline).toString('utf8');
+        buffered = buffered.subarray(newline + 1);
+        this.handleLine(line);
+      }
+      if (buffered.length > MAX_MESSAGE_BYTES) fail(new Error('MCP response exceeds size limit'));
+    });
+    try {
+      await this.request('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'iris-jtp', version: '0.1' } });
+      if (this.process !== child) throw new Error('MCP connection closed during initialization');
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} }) + '\n');
+    } catch (error) {
+      fail(error instanceof Error ? error : new Error(String(error)));
+      throw error;
+    }
   }
 
   async listTools(): Promise<JtpMcpTool[]> {
@@ -77,17 +123,38 @@ export class JtpMcpProvider implements JtpProvider {
   }
 
   async close(): Promise<void> {
-    this.process?.kill();
+    const child = this.process;
     this.process = null;
     this.failPending(new Error('MCP provider closed'));
+    try { child?.kill(); } catch { /* already exited */ }
   }
 
   private request(method: string, params: unknown): Promise<any> {
     const child = this.process;
     if (!child) return Promise.reject(new Error('MCP provider is not connected'));
+    if (this.pending.size >= MAX_PENDING_REQUESTS) return Promise.reject(new Error('Too many pending MCP requests'));
+    const data = JSON.stringify({ jsonrpc: '2.0', id: this.nextId + 1, method, params }) + '\n';
+    if (Buffer.byteLength(data) + child.stdin.writableLength > MAX_MESSAGE_BYTES) {
+      return Promise.reject(new Error('MCP request exceeds buffered output limit'));
+    }
     const id = ++this.nextId;
-    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
-    return new Promise((resolve, reject) => this.pending.set(id, { resolve, reject }));
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`MCP request timed out: ${method}`));
+      }, this.requestTimeoutMs);
+      this.pending.set(id, {
+        resolve: (value) => { clearTimeout(timer); this.pending.delete(id); resolve(value); },
+        reject: (error) => { clearTimeout(timer); this.pending.delete(id); reject(error); },
+      });
+      try {
+        child.stdin.write(data, (error) => {
+          if (error) this.pending.get(id)?.reject(error);
+        });
+      } catch (error) {
+        this.pending.get(id)?.reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    });
   }
 
   private handleLine(line: string): void {
@@ -97,7 +164,8 @@ export class JtpMcpProvider implements JtpProvider {
     const pending = this.pending.get(message.id);
     if (!pending) return;
     this.pending.delete(message.id);
-    if (message.error) pending.reject(new Error(message.error.message ?? 'MCP protocol error'));
+    if (message.error) pending.reject(new Error(typeof message.error.message === 'string'
+      ? message.error.message : 'MCP protocol error'));
     else pending.resolve(message.result);
   }
 
@@ -122,7 +190,7 @@ export async function discoverMcpDescriptors(
   return tools.map((tool) => ({
     id: mcpJtpToolId(serverId, tool.name),
     title: tool.name,
-    description: tool.description ?? `MCP tool ${tool.name}`,
+    description: typeof tool.description === 'string' ? tool.description : `MCP tool ${tool.name}`,
     inputSchema: tool.inputSchema ?? { type: 'object' },
     effects: 'external' as const,
     provider: `mcp:${serverId}`,

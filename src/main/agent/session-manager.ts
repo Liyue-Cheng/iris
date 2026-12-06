@@ -1459,8 +1459,15 @@ export class IrisAgentSessionManager extends EventEmitter {
       pending.reject(new Error('Iris Agent manager shut down during terminal supervision.'));
     }
     this.pendingSupervisions.clear();
-    await this.taskManager.shutdown();
-    await Promise.allSettled([...this.hosts.values()].map((host) => host.shutdown('shutdown')));
+    let taskShutdownError: unknown;
+    try {
+      await this.taskManager.shutdown();
+    } catch (error) {
+      taskShutdownError = error;
+    }
+    const workersStopped = await Promise.allSettled(
+      [...new Set([...this.hosts.keys(), ...this.jtpRuntimes.keys()])].map((id) => this.shutdownHost(id)),
+    );
     await Promise.allSettled([...this.sessionMutationChains.values()]);
     // Archive every still-live instance before the store goes away. Without
     // this, the next start would load the sessions that were open at quit as
@@ -1479,7 +1486,10 @@ export class IrisAgentSessionManager extends EventEmitter {
     await this.loaded?.store.flush();
     this.loaded?.store.destroy();
     this.loaded = null;
-    if (archiveError) throw archiveError;
+    const failures = [taskShutdownError, archiveError,
+      ...workersStopped.flatMap((result) => result.status === 'rejected' ? [result.reason as unknown] : []),
+    ].filter((error) => error !== undefined);
+    if (failures.length) throw new AggregateError(failures, 'Iris Agent shutdown failed');
   }
 
   /**
@@ -2060,6 +2070,7 @@ export class IrisAgentSessionManager extends EventEmitter {
       const mcp = new JtpMcpProvider(config);
       try {
         const descriptors = await discoverMcpDescriptors(mcp, config.id);
+        if (descriptors.length === 0) await mcp.close();
         for (const descriptor of descriptors) registry.register(descriptor, mcp);
       } catch {
         await mcp.close();
@@ -2074,6 +2085,10 @@ export class IrisAgentSessionManager extends EventEmitter {
     }
     registry.setEnabled(enabledIds);
     const runtime = new JtpRuntime(registry);
+    if (this.shuttingDown) {
+      await runtime.close();
+      throw new Error('Iris Agent manager stopped while discovering tools.');
+    }
     runtime.subscribe((event) => this.emit('jtpEvent', event));
     this.jtpRuntimes.set(session.id, runtime);
     return runtime;
@@ -2837,11 +2852,15 @@ export class IrisAgentSessionManager extends EventEmitter {
         'Iris Agent Worker stopped during terminal supervision.',
       );
     }
-    await host?.shutdown('shutdown');
     const runtime = this.jtpRuntimes.get(sessionId);
-    runtime?.close();
     this.jtpRuntimes.delete(sessionId);
     this.jtpExecutionDetails.clear();
+    const results = await Promise.allSettled([
+      Promise.resolve().then(() => host?.shutdown('shutdown')),
+      Promise.resolve().then(() => runtime?.close()),
+    ]);
+    const failures = results.flatMap((result) => result.status === 'rejected' ? [result.reason as unknown] : []);
+    if (failures.length) throw new AggregateError(failures, 'Iris Agent session backend shutdown failed');
   }
 
   private rejectPendingSupervisions(

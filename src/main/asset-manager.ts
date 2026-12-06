@@ -17,6 +17,7 @@ import type {
 import { docFormatOf, extractHtmlReferences, isIrisDocFileName } from '@shared/html-doc';
 import { mainT } from './i18n';
 import { writeFileAtomic } from './atomic-write';
+import { readDocumentText } from './document-read';
 import { parseDocPath } from '@shared/layout';
 export const ASSOCIATED_PATHS_FILE = 'links.txt';
 
@@ -65,7 +66,7 @@ export class AssetManager {
 
     let raw: string;
     try {
-      raw = await fs.readFile(doc.abs, 'utf8');
+      raw = await readDocumentText(doc.abs);
     } catch (err) {
       throw new AssetError('ReadFailed', messageFor(mainT('error.assetRead', { path: docPath }), err));
     }

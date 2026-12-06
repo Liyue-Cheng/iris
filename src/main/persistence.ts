@@ -86,7 +86,9 @@ export class JsonStore<T> {
       clearTimeout(this.writeTimer);
       this.writeTimer = null;
     }
-    await this.flushInternal();
+    // set() can run in a microtask after a drain's last write but before its
+    // promise settles. Include that value as well before reporting durability.
+    do { await this.flushInternal(); } while (this.pendingValue !== null);
   }
 
   /** Clear timers. Does not write — flush first if data must land. */
@@ -108,20 +110,27 @@ export class JsonStore<T> {
    * (while instead of tail recursion: high-frequency set() faster than disk
    * writes must not grow the call stack — Marina CON-1.)
    */
-  private async flushInternal(): Promise<void> {
-    if (this.writeInFlight) {
-      await this.writeInFlight.catch(() => {});
-    }
-    while (this.pendingValue !== null) {
-      const valueToWrite = this.pendingValue;
-      this.pendingValue = null;
-      this.writeInFlight = this.atomicWrite(valueToWrite);
-      try {
-        await this.writeInFlight;
-      } finally {
-        this.writeInFlight = null;
+  private flushInternal(): Promise<void> {
+    // All callers join the complete drain, including values queued while an
+    // earlier write is running. Waiting only for that earlier write could let
+    // flush() claim durability while the latest settings were still on disk I/O.
+    if (this.writeInFlight) return this.writeInFlight;
+    const drain = async (): Promise<void> => {
+      while (this.pendingValue !== null) {
+        const valueToWrite = this.pendingValue;
+        this.pendingValue = null;
+        try {
+          await this.atomicWrite(valueToWrite);
+        } catch (error) {
+          // Keep the failed value retryable, unless set() has supplied a newer
+          // one. A later explicit flush must not silently succeed after ENOSPC.
+          if (this.pendingValue === null) this.pendingValue = valueToWrite;
+          throw error;
+        }
       }
-    }
+    };
+    this.writeInFlight = drain().finally(() => { this.writeInFlight = null; });
+    return this.writeInFlight;
   }
 
   private async atomicWrite(value: T): Promise<void> {

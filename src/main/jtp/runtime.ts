@@ -7,13 +7,24 @@ export class JtpRuntime {
   private readonly completed = new Set<string>();
   private readonly listeners = new Set<(event: JtpEvent) => void>();
   private closed = false;
+  private closing: Promise<void> | null = null;
   constructor(private readonly registry: JtpRegistry) {}
 
   get registrySnapshot(): JtpRegistry { return this.registry; }
 
   tools() { return this.registry.modelTools(); }
   subscribe(listener: (event: JtpEvent) => void): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener); }
-  close(): void { this.closed = true; this.listeners.clear(); }
+  close(): Promise<void> {
+    if (this.closing) return this.closing;
+    this.closed = true;
+    this.listeners.clear();
+    const providers = new Set(this.registry.descriptorsList().map((descriptor) => this.registry.provider(descriptor.id)));
+    this.closing = Promise.allSettled([...providers].map(async (provider) => provider?.close?.())).then((results) => {
+      const failures = results.flatMap((result) => result.status === 'rejected' ? [result.reason as unknown] : []);
+      if (failures.length) throw new AggregateError(failures, 'JTP provider shutdown failed');
+    });
+    return this.closing;
+  }
   private emit(event: JtpEvent): void { for (const listener of this.listeners) listener(event); }
 
   async invoke(

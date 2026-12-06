@@ -1,7 +1,7 @@
 {
   "name": "iris-app",
   "productName": "Iris",
-  "version": "0.1.14",
+  "version": "0.1.15",
   "private": true,
   "description": "Iris — AI-native, document-centric, terminal-driven project management. The app is a reference implementation of the .iris/ protocol.",
   "author": {
@@ -36,6 +36,7 @@
     "check:renderer-lifecycle": "node scripts/check-renderer-lifecycle.mjs",
     "check:ipc-bridge": "node scripts/check-ipc-bridge.mjs",
     "smoke": "node scripts/smoke-launch.mjs",
+    "smoke:window-close": "node scripts/smoke-window-close.mjs",
     "smoke:scan": "node scripts/smoke-scan-gap.mjs",
     "smoke:sidebar": "node scripts/smoke-sidebar.mjs",
     "metadata:check": "node scripts/check-product-metadata.mjs",
@@ -45,6 +46,8 @@
     "licenses:generate": "node scripts/generate-third-party-notices.mjs",
     "licenses:check": "node scripts/generate-third-party-notices.mjs --check",
     "test": "vitest run",
+    "test:terminal": "node scripts/terminal-compat/run.mjs",
+    "smoke:terminal": "node scripts/terminal-compat/run.mjs --suite electron",
     "verify": "node scripts/verify.mjs",
     "test:watch": "vitest",
     "dist": "npm run build && npm run metadata:check && npm run licenses:check && node scripts/clean-release.mjs && electron-builder --publish never"

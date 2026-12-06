@@ -25,8 +25,7 @@ import { appendFileSync, mkdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { rotateFileOnce } from './atomic-write';
-
-type Level = 'info' | 'warn' | 'error';
+import { createConsoleSink, type LogLevel } from './console-sink';
 
 /** Cap the on-disk log so it can't grow without bound across long sessions. At
  *  the cap we rotate once (…log → ….1.log, overwriting the prior rotation), bounding
@@ -75,7 +74,7 @@ function detailToString(detail: unknown): string {
   }
 }
 
-function writeFileSink(level: Level, tag: string, message: string, detail?: unknown): void {
+function writeFileSink(level: LogLevel, tag: string, message: string, detail?: unknown): void {
   const file = resolveLogFile();
   if (!file) return;
   try {
@@ -98,12 +97,17 @@ function writeFileSink(level: Level, tag: string, message: string, detail?: unkn
   }
 }
 
-function log(level: Level, tag: string, message: string, detail?: unknown): void {
+const writeConsole = createConsoleSink({
+  console,
+  stdout: process.stdout,
+  stderr: process.stderr,
+  onError: (stream, error) => writeFileSink('warn', 'logger', `${stream} unavailable; continuing with file logging`, error),
+});
+
+function log(level: LogLevel, tag: string, message: string, detail?: unknown): void {
   const line = `[${tag}] ${message}`;
   const args: unknown[] = detail === undefined ? [line] : [line, detail];
-  if (level === 'error') console.error(...args);
-  else if (level === 'warn') console.warn(...args);
-  else console.log(...args);
+  writeConsole(level, args);
   writeFileSink(level, tag, message, detail);
 }
 
