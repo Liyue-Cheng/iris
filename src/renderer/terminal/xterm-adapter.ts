@@ -31,7 +31,10 @@ const SYNCHRONIZED_REPLAY_BEGIN = [
   '\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?1016l',
   '\x1b[?7h\x1b[?25h',
   '\x1b[r\x1b[0m\x1b(B',
-  '\x1b[2J\x1b[3J\x1b[H',
+  // ED 2 preserves history when scrollOnEraseInDisplay is enabled and can
+  // leave colored blank rows behind. Home + ED 0 erases the whole viewport
+  // unconditionally; ED 3 then discards history before the snapshot replaces it.
+  '\x1b[H\x1b[J\x1b[3J',
 ].join('');
 
 const SYNCHRONIZED_REPLAY_END = '\x1b[?2026l';

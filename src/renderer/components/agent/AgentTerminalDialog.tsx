@@ -32,6 +32,7 @@ import { TerminalSearchBar } from '@renderer/components/terminal/TerminalSearchB
 import { writeClipboardText } from '@renderer/lib/clipboard';
 import { getSettings, useSettings } from '@renderer/stores/settings-store';
 import { projectScopeState } from '@renderer/stores/project-scope-state';
+import { terminalSearchOptions } from '@renderer/terminal/search-options';
 
 export function AgentTerminalDialog({
   sessionId,
@@ -52,6 +53,13 @@ export function AgentTerminalDialog({
       subtitle={<span className="truncate">{terminal.cwd}</span>}
       subtitleLabel={terminal.cwd}
       onClose={onClose}
+      onEscapeKeyDown={(event) => {
+        // Radix handles Escape during document capture, before xterm and the
+        // search input. Keep their key handling in charge of these targets.
+        if (event.target instanceof Element && event.target.closest('.xterm, [role="search"]')) {
+          event.preventDefault();
+        }
+      }}
     >
       <AgentTerminalPane sessionId={sessionId} terminal={terminal} />
     </AgentWorkbenchDialog>
@@ -94,7 +102,7 @@ function AgentTerminalPane({
   const performSearch = useCallback((direction: 'next' | 'previous') => {
     const search = adapterRef.current?.search;
     if (!search || !searchText) return;
-    const options = { caseSensitive: searchCaseSensitive };
+    const options = terminalSearchOptions(searchCaseSensitive);
     if (direction === 'next') search.findNext(searchText, options);
     else search.findPrevious(searchText, options);
   }, [searchCaseSensitive, searchText]);
@@ -239,6 +247,9 @@ function AgentTerminalPane({
       setSearchResults({ matches: 0, current: 0 });
       return;
     }
+    // The installed addon caches highlights by query and misses case-only
+    // changes. Reset that cache for a new search, but not for next/previous.
+    search.clearDecorations();
     performSearch('next');
   }, [performSearch, searchText, searchVisible]);
 

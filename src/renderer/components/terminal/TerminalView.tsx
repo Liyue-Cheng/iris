@@ -79,6 +79,7 @@ import {
 import { TerminalContextMenu } from './TerminalContextMenu';
 import { TerminalSurface } from './TerminalSurface';
 import { TerminalSearchBar } from './TerminalSearchBar';
+import { terminalSearchOptions } from '@renderer/terminal/search-options';
 
 const onWindows = navigator.platform.toLowerCase().includes('win');
 
@@ -235,15 +236,7 @@ export function TerminalView({ sessionId }: { sessionId: string }): JSX.Element 
     const search = searchRef.current;
     const text = searchTextRef.current;
     if (!search || !text) return;
-    const opts = {
-      caseSensitive: searchCaseSensitiveRef.current,
-      decorations: {
-        matchBackground: '#7d6c00',
-        matchOverviewRuler: '#f6c177',
-        activeMatchBackground: '#bd6500',
-        activeMatchColorOverviewRuler: '#eb6f92',
-      },
-    };
+    const opts = terminalSearchOptions(searchCaseSensitiveRef.current);
     if (direction === 'next') search.findNext(text, opts);
     else search.findPrevious(text, opts);
   }, []);
@@ -633,6 +626,9 @@ export function TerminalView({ sessionId }: { sessionId: string }): JSX.Element 
       setSearchResults({ matches: 0, current: 0 });
       return;
     }
+    // The installed addon caches highlights by query and misses case-only
+    // changes. Reset that cache for a new search, but not for next/previous.
+    search.clearDecorations();
     performSearch('next');
   }, [searchText, searchCaseSensitive, searchVisible, performSearch]);
 
