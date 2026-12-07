@@ -75,7 +75,7 @@ export function forgetReadingPositions(root: string, path: string): void {
 
 export interface ScrollMemoryHandle {
   override(): void;
-  present(): void;
+  present(land?: () => void): void;
   stop(): void;
   changed(): void;
   capture(): void;
@@ -103,6 +103,7 @@ export function attachScrollMemory(options: {
   userControlled?: boolean;
   navigation?: () => 'ordinary' | 'fragment';
   onUserInput?: () => void;
+  viewportReady?: () => boolean;
   onPositioned?: () => void;
   onPositionError?: (error: Error) => void;
 }): ScrollMemoryHandle {
@@ -116,15 +117,44 @@ export function attachScrollMemory(options: {
   let presented = false;
   let aligning = false;
   let protectTarget = false;
+  let contentDeadline: number | null = null;
   let frame: number | null = null;
   let sizeObserver: ResizeObserver | null = null;
   const listeners = new AbortController();
   const measurable = (): boolean => !stopped && scroller.isConnected && scroller.clientHeight > 0;
 
-  function present(): void {
-    if (stopped || presented) return;
+  function tryPresent(): boolean {
+    if (stopped || presented) return true;
+    if (options.viewportReady?.() === false) {
+      // A clipped widget or stalled optional preview must not prevent the
+      // document from opening. Keep its requested landing on that fallback.
+      contentDeadline ??= performance.now() + 2000;
+      if (performance.now() < contentDeadline) return false;
+    }
     presented = true;
+    // Tab can enter from the header without a keydown inside this scroller.
+    // Let the browser reveal the focused caret, including on the next frame.
+    scroller.addEventListener('focusin', takeControl, events);
     options.onPositioned?.();
+    return true;
+  }
+
+  // Fixed landings (including fragments) also need to be reapplied after
+  // the embedded editors replace their placeholders.
+  function present(land?: () => void): void {
+    if (stopped) return;
+    if (!presented && !measurable()) {
+      waitForSize(() => present(land));
+      return;
+    }
+    land?.();
+    if (tryPresent()) return;
+    cancelFrame();
+    frame = requestAnimationFrame(() => {
+      frame = null;
+      present(land);
+      scheduleCapture();
+    });
   }
 
   // A collapsed pane cannot provide display coordinates. Resume at its real
@@ -154,7 +184,7 @@ export function attachScrollMemory(options: {
         return;
       }
     }
-    present();
+    present(() => { scroller.scrollTop = 0; });
   }
 
   function cancelFrame(): void {
@@ -168,6 +198,7 @@ export function attachScrollMemory(options: {
     cancelFrame();
     aligning = false;
     protectTarget = false;
+    contentDeadline = null;
   }
 
   function capture(): void {
@@ -208,7 +239,7 @@ export function attachScrollMemory(options: {
       if (y === null) return;
       const delta = y - point.y;
       if (Math.abs(delta) > 0.5) scroller.scrollTop += delta;
-      if (!presented && pointIsInPlace(scroller, point.y, adapter.measure(point.pos, point.fraction))) present();
+      if (!presented && pointIsInPlace(scroller, point.y, adapter.measure(point.pos, point.fraction))) tryPresent();
     };
 
     const step = (): void => {
@@ -226,10 +257,11 @@ export function attachScrollMemory(options: {
         if (target.edge) {
           const top = target.edge === 'start' ? 0 : scroller.scrollHeight - scroller.clientHeight;
           if (Math.abs(scroller.scrollTop - top) > 0.5) scroller.scrollTop = top;
-          if (!presented && (adapter.edgeRendered?.(target.edge) ?? true)) present();
+          if (!presented && (adapter.edgeRendered?.(target.edge) ?? true)) tryPresent();
         } else placePoint(target.point);
       }
-      if (performance.now() < deadline) frame = requestAnimationFrame(step);
+      const until = presented ? deadline : Math.max(deadline, contentDeadline ?? 0);
+      if (performance.now() < until) frame = requestAnimationFrame(step);
       else {
         aligning = false;
         // Time elapsed is not evidence of a valid paint. A collapsed object

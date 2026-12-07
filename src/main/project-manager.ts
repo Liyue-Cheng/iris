@@ -4,7 +4,7 @@
  *   debounced change batching, and the read queries (scan / raw tree /
  *   doc read) scoped to the open project.
  *
- * v1 manages exactly one project at a time (software-definition.md §7).
+ * Each window has its own ProjectManager and current project.
  * Opening a new project tears down the previous watcher.
  *
  * Watching follows the contract "files are the contract": Iris never parses

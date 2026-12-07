@@ -3,7 +3,7 @@
   "productName": "Iris",
   "version": "0.1.15",
   "private": true,
-  "description": "Iris — AI-native, document-centric, terminal-driven project management. The app is a reference implementation of the .iris/ protocol.",
+  "description": "Iris is an intent-centered development environment. Documents record each intent, and terminal sessions let you act on it.",
   "author": {
     "name": "程璃月",
     "email": "liyue_cheng@163.com",

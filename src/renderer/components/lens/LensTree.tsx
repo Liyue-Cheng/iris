@@ -1,7 +1,7 @@
 /**
- * The lens tree (software-definition.md §5 左栏): workspaces as group
- * levels, docs classified by type inside each. The issue section shows
- * ACTIVE issues only; reports hide `Backlog` in every workspace.
+ * The lens tree shows workspaces as group
+ * levels, with documents grouped by type. Active issues and issues with
+ * attached sessions remain visible; reports hide `Backlog` in every workspace.
  *
  * Root and sub-workspaces are symmetric (子工作区平权): both render flat with
  * NO indentation — depth reads from the chevron + bold header, not a rail —
@@ -152,8 +152,8 @@ const TYPE_META: Record<DocType, { label: string; icon: typeof Gauge }> = {
 };
 
 /**
- * Session status dot — the left pane is the attention-scheduling panel
- * (软件定义书 §5): ● a session is working / ◐ idle, likely waiting for you /
+ * Session status dot in the left pane:
+ * ● a session is working / ◐ idle, possibly waiting for input /
  * ○ exited only / blank when the doc has no sessions.
  */
 function StatusDot({ docPath }: { docPath: string }): JSX.Element {

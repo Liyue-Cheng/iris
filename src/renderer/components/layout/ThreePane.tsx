@@ -1,8 +1,8 @@
 /**
- * The shell (software-definition.md §5 界面):
- *   left   — lens-organized document tree (M1)
- *   middle — collection views / single-doc editor (M2/M4)
- *   right  — session panel, vertical AI conversations (M3)
+ * Window layout:
+ *   left   — workspace navigation
+ *   middle — collection or document editor
+ *   right  — sessions for the selected document or workspace
  *
  * Outside a document collection browser, the LEFT pane lives in ONE stable
  * outer panel group (autoSaveId

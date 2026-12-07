@@ -7,6 +7,7 @@ import {
   type ReadingAdapter,
   type ReadingBlock,
   type ReadingModel,
+  type ReadingPoint,
 } from './reading-position';
 
 function cachedModel<Doc>(current: () => Doc, create: (doc: Doc) => ReadingModel) {
@@ -99,6 +100,7 @@ function viewportPoint(
   scroller: HTMLElement,
   content: HTMLElement,
   probe: (x: number, y: number, top: number, bottom: number) => ReturnType<ReadingAdapter['point']>,
+  isBlank?: (point: ReadingPoint) => boolean,
 ): ReturnType<ReadingAdapter['point']> {
   const box = scroller.getBoundingClientRect();
   const body = content.getBoundingClientRect();
@@ -106,11 +108,15 @@ function viewportPoint(
   const bottom = top + scroller.clientHeight;
   const padding = parseFloat(getComputedStyle(content).paddingLeft) || 0;
   const x = Math.min(box.right - 1, Math.max(box.left, body.left + padding) + 2);
+  let firstBlank: ReadingPoint | null = null;
   for (let y = Math.max(top, body.top) + 1; y < Math.min(bottom, body.bottom); y += 12) {
     const point = probe(x, y, top, bottom);
-    if (point) return point;
+    if (!point) continue;
+    if (!isBlank?.(point)) return point;
+    // A screenful of empty lines still has a position in the same version.
+    firstBlank ??= point;
   }
-  return null;
+  return firstBlank;
 }
 
 export function sourceReadingAdapter(view: CodeMirrorView): ReadingAdapter {
@@ -123,7 +129,7 @@ export function sourceReadingAdapter(view: CodeMirrorView): ReadingAdapter {
       if (pos === null) return null;
       const rect = view.coordsAtPos(pos, 1);
       return rect && rect.bottom > top && rect.top < bottom ? { pos, y: rect.top - top } : null;
-    }),
+    }, ({ pos }) => !/\S/u.test(view.state.doc.lineAt(pos).text)),
     measure(pos) {
       const rect = view.coordsAtPos(pos, 1);
       return rect ? rect.top - scroller.getBoundingClientRect().top - scroller.clientTop : null;

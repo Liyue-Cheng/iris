@@ -1,6 +1,5 @@
 /**
- * The `ipc` executor — Iris's counterpart of cutie's HTTP adapter
- * (technical-design.md 复用 front-cpu / Iris 侧的用法差异).
+ * The IPC executor forwards renderer instructions to Electron's main process.
  *
  * Instructions stay declarative: they declare `executor: 'ipc'` and
  * `config: { channel }`; the payload is forwarded to the main process over

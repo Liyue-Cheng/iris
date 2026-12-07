@@ -1,8 +1,6 @@
 /**
  * @file src/main/iris-scanner.ts
- * @purpose The protocol's read side — project `.iris/` (layout v2) into the
- *   flat workspace/type/section/doc data model. This is the deterministic
- *   rendering layer's load-bearing wall (software-definition.md §2/§3):
+ * @purpose Scan the .iris/ tree into workspaces, types, sections, and documents.
  *
  *     .iris/<workspace>/<type>/<section...>/<doc>
  *

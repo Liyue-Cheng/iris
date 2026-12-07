@@ -8,8 +8,7 @@
  * markdown on load" is never mistaken for a user edit (editor-store compares
  * against this baseline, and unchanged bodies save as original bytes).
  *
- * AI feature stays off — Iris is a dumb shell; intelligence lives in the
- * user's own agent CLIs (software-definition.md 哑壳).
+ * Crepe's inline AI feature is disabled. Agent sessions open in the session pane.
  *
  * The parent DocView owns the shared edit context menu. This component
  * exposes focus and drop operations through one editor adapter so menu
@@ -40,6 +39,7 @@ import { proseReadingAdapter } from '@renderer/lib/reading-adapters';
 import {
   attachCodeBlockCopyFeedback,
   stableCodeBlockView,
+  visibleCodeBlocksReady,
 } from '@renderer/lib/stable-code-block';
 import { safeHtmlDecorations, safeHtmlView } from '@renderer/lib/safe-html';
 import {
@@ -161,10 +161,9 @@ export function CrepeEditor({
       scrollMemory.override();
       const target = activeFragment();
       if (target) {
-        scrollToFragment(el, target.fragment);
         awaitingFragment = false;
         documentNavigationStore.consume(target);
-        scrollMemory.present();
+        scrollMemory.present(() => { scrollToFragment(el, target.fragment); });
         scrollMemory.capture();
       }
     };
@@ -289,6 +288,7 @@ export function CrepeEditor({
               scroller: el,
               adapter,
               navigation: () => hasFragment() ? 'fragment' : 'ordinary',
+              viewportReady: () => visibleCodeBlocksReady(el),
               onUserInput: cancelFragment,
               onPositioned: show,
               onPositionError: fail,

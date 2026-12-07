@@ -21,6 +21,7 @@ function mount(
     virtual?: boolean;
     clientHeight?: () => number;
     edgeRendered?: () => boolean;
+    viewportReady?: () => boolean;
   } = {},
 ) {
   const scroller = document.createElement('div');
@@ -115,6 +116,44 @@ it('leaves the initial presentation to an explicit fragment until its landing is
   fragment.scroller.scrollTop = 900;
   fragment.handle.present();
   fragment.handle.capture();
+  expect(onPositioned).toHaveBeenCalledOnce();
+});
+
+it('holds a positioned document until its embedded content can paint and remeasures the landing', () => {
+  leaveAt(600);
+  let ready = false;
+  const onPositioned = vi.fn();
+  const next = mount(2000, path, root, { onPositioned, viewportReady: () => ready });
+  vi.advanceTimersByTime(1200);
+  expect(onPositioned).not.toHaveBeenCalled();
+  next.scroller.scrollTop = 500;
+  ready = true;
+  vi.advanceTimersByTime(32);
+  expect(next.scroller.scrollTop).toBe(600);
+  expect(onPositioned).toHaveBeenCalledOnce();
+});
+
+it('reapplies the latest fragment after widget layout without reviving an earlier landing', () => {
+  let ready = false;
+  const onPositioned = vi.fn();
+  const next = mount(2000, path, root, { onPositioned, navigation: () => 'fragment', viewportReady: () => ready });
+  let headingY = 500;
+  next.handle.present(() => { next.scroller.scrollTop = 300; });
+  next.handle.override();
+  next.handle.present(() => { next.scroller.scrollTop = headingY; });
+  headingY = 540;
+  ready = true;
+  vi.advanceTimersByTime(32);
+  expect(next.scroller.scrollTop).toBe(540);
+  expect(onPositioned).toHaveBeenCalledOnce();
+});
+
+it('opens at the intended position if an optional widget stalls', () => {
+  leaveAt(600);
+  const onPositioned = vi.fn();
+  const next = mount(2000, path, root, { onPositioned, viewportReady: () => false });
+  vi.advanceTimersByTime(2500);
+  expect(next.scroller.scrollTop).toBe(600);
   expect(onPositioned).toHaveBeenCalledOnce();
 });
 

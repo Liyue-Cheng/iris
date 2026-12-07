@@ -1,9 +1,8 @@
 /**
  * @file src/main/terminal-session-manager.ts
- * @purpose PTY session pool — Marina's session layer ported with the anchor
- *   changed from path to document (technical-design.md 复用 Marina).
+ * @purpose PTY session pool — sessions are grouped by document or workspace within a window.
  *
- * Mechanisms carried over verbatim (all tuned & battle-tested in Marina):
+ * Terminal activity and replay (adapted from Marina):
  * - State machine: active(命令在产出) / idle(等输入) / exited(进程结束,
  *   scrollback 保留、无时限墓地、只能用户关闭)。Initial state is idle —
  *   "active" means THE USER'S COMMAND is running, not "bytes arrived".
@@ -20,10 +19,6 @@
  *   replay a SerializeAddon snapshot of the full terminal STATE (modes,
  *   alt-buffer, cursor) instead of raw byte rings — Claude Code/codex are
  *   alt-buffer TUIs, raw replay corrupts them.
- *
- * Cut from Marina: OSC 1337 cwd tracking & shell hooks (sessions anchor to
- * docs, cwd is always the project root), templates, SSH, LLM status
- * recheck (dumb shell), multi-window ownership (v1 single window).
  *
  * Iris-specific: session-context env injection — document sessions carry
  * FOCUS_DOC; workspace hubs carry IRIS_WORKSPACE_PATH. Dynamic context rides

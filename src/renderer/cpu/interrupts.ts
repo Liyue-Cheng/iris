@@ -1,6 +1,6 @@
 /**
  * @file cpu/interrupts.ts
- * @purpose Inbound side of the causality loop (technical-design.md 中断系统):
+ * @purpose Deliver filesystem changes to the renderer:
  *   chokidar watches in main → IPC pushes batched events → renderer raises
  *   an interrupt → the projection ISR re-scans.
  *

@@ -121,9 +121,8 @@ export interface Settings {
     mcpServers: Array<{ id: string; command: string; args?: string[]; cwd?: string; env?: Record<string, string> }>;
   };
   /**
-   * Agent CLIs offered by the "open with X" gesture. The shell is dumb:
-   * these are plain command lines run in the user's own shell — no SDKs,
-   * no keys (software-definition.md 哑壳).
+   * External CLI launchers. Each command runs in the user's shell with the
+   * authentication and configuration of the chosen CLI.
    */
   agents: AgentConfig[];
   advanced: {
@@ -400,7 +399,7 @@ export interface AppInfo {
 }
 
 // ──────────────────────────────────────────────────────────────────
-// Protocol data model (software-definition.md §3) — read side, M1
+// Workspace, section, and document types returned by the scanner
 // ──────────────────────────────────────────────────────────────────
 
 /** The four built-in typed folders. v1 has no custom types. */

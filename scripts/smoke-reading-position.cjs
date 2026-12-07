@@ -59,7 +59,7 @@ function installProbe() {
   const source = () => rendered()?.querySelector('.cm-host .cm-scroller');
   const scroller = () => source() || rendered()?.querySelector('.crepe-host');
   const lines = () => [...rendered().querySelectorAll(source()
-    ? '.cm-host .cm-line' : '.crepe-host .ProseMirror :is(p,h2)')];
+    ? '.cm-host .cm-line' : '.crepe-host .ProseMirror :is(p,h2,.cm-line)')];
   function bounds(el) {
     const range = document.createRange();
     range.selectNodeContents(el);
@@ -110,12 +110,12 @@ function installProbe() {
     const label = first.slice(0, 11);
     return { label, ...point(label) };
   }
-  async function seek(label) {
+  async function seek(label, {fromSeparator = false} = {}) {
     claim();
     const scroll = scroller();
-    if (source() && !find(label)) {
-      // CodeMirror virtualizes offscreen lines. Find the target using only
-      // scrolling and the currently rendered rows.
+    if (!find(label)) {
+      // Both source mode and long embedded CodeMirror blocks virtualize
+      // offscreen lines. Use only scrolling and the currently rendered rows.
       scroll.scrollTop = 0;
       await settle(2);
       while (!find(label) && scroll.scrollTop + scroll.clientHeight < scroll.scrollHeight - 1) {
@@ -125,7 +125,15 @@ function installProbe() {
     }
     const el = find(label);
     if (!el) throw new Error('Missing reading sample ' + label);
-    scroll.scrollTop += bounds(el).top - scroll.getBoundingClientRect().top + 3;
+    let target = bounds(el).top + 3;
+    if (fromSeparator) {
+      // Put the midpoint of the preceding empty Markdown line at the top.
+      const blank = el.previousElementSibling;
+      if (!blank?.matches('.cm-line') || blank.textContent.trim()) throw new Error('Missing empty source line');
+      const box = blank.getBoundingClientRect();
+      target = box.top + box.height / 2;
+    }
+    scroll.scrollTop += target - scroll.getBoundingClientRect().top;
     await settle();
     return point(label);
   }
@@ -152,13 +160,16 @@ function installProbe() {
     await settle(5);
   }
   let stopPaintProbe;
-  function watchPaint(mode, label) {
+  function watchPaint(mode, label, highlightedCode, richScope) {
     // Paint-only instrumentation. CSS Highlights follow document ranges
     // without inserting spans or mutating either editor's managed DOM.
-    const scope = mode === 'rich' ? '.crepe-host .ProseMirror:has(> p:nth-of-type(100))' : '.cm-host .cm-content';
-    const selector = scope + (mode === 'rich' ? ' > :is(p,h2)' : ' > .cm-line');
-    style('reading-paint', '.crepe-host .ProseMirror > p, .cm-host .cm-content > .cm-line { background: rgb(0,150,240) !important }' +
+    const scope = mode === 'rich' ? '.crepe-host .ProseMirror' + richScope : '.cm-host .cm-content';
+    const selector = scope + (mode === 'rich' ? ' :is(p,h2,.cm-line)' : ' > .cm-line');
+    style('reading-paint', '.crepe-host .ProseMirror :is(p,h2,.cm-line), .cm-host .cm-content > .cm-line { background: rgb(0,150,240) !important }' +
       selector + ' { background: rgb(240,0,240) !important }' +
+      '.crepe-host :is(.milkdown-code-block-placeholder,.preview-panel .preview:not(:has(*)))' +
+      ' { background: rgb(240,120,0) !important }' +
+      (highlightedCode ? scope + ' .cm-line:not(:has(span)) { background: rgb(160,240,160) !important }' : '') +
       ' ::highlight(reading-goal) { background-color: rgb(0,240,0); color: black }');
     function mark() {
       const ranges = [];
@@ -239,8 +250,10 @@ exports.verify = async (contents, {project}) => {
   const at = (n) => run('point', marker(n));
   const readAt = (n) => run('seek', marker(n));
   const paintResults = [];
-  async function verifyFirstPaint(name, mode, label, action, sameDocument = false) {
-    await run('watchPaint', mode, label);
+  async function verifyFirstPaint(name, mode, label, action, {
+    sameDocument = false, highlightedCode = false, richScope = ':has(> p:nth-of-type(100))',
+  } = {}) {
+    await run('watchPaint', mode, label, highlightedCode, richScope);
     const painted = [];
     let baselineArrived;
     const baseline = new Promise(resolve => { baselineArrived = resolve; });
@@ -254,6 +267,8 @@ exports.verify = async (contents, {project}) => {
       let body = false;
       let previous = false;
       let goalY = null;
+      let placeholder = false;
+      let unhighlighted = false;
       for (let y = 0; y < height; y += 2) {
         for (let x = 0; x < width; x += 8) {
           const i = y * stride + x * 4;
@@ -262,11 +277,13 @@ exports.verify = async (contents, {project}) => {
           if (data[i + 1] === 150 && ((data[i] === 0 && data[i + 2] === 240) ||
               (data[i] === 240 && data[i + 2] === 0))) previous = true;
           if (pink || green) body = true;
-          if (green) { goalY = y; break; }
+          if (green && goalY === null) goalY = y;
+          if (data[i] === 160 && data[i + 1] === 240 && data[i + 2] === 160) unhighlighted = true;
+          if (data[i + 1] === 120 && ((data[i] === 0 && data[i + 2] === 240) ||
+              (data[i] === 240 && data[i + 2] === 0))) placeholder = true;
         }
-        if (goalY !== null) break;
       }
-      painted.push({width, goalY, body, previous});
+      painted.push({width, goalY, body, previous, placeholder, unhighlighted});
       if (sameDocument ? goalY !== null : previous && !body) baselineArrived();
     });
     let info;
@@ -292,11 +309,13 @@ exports.verify = async (contents, {project}) => {
     const offsets = painted.filter(f => f.body).map(f =>
       f.goalY === null ? null : Math.round(f.goalY * info.width / f.width - wanted));
     const blank = painted.filter(f => !f.body && !f.previous).length;
-    const ok = offsets.length > 0 && info.destinationOffsets.length > 0 && intended.offset !== null && !blank &&
+    const placeholders = painted.filter(f => f.placeholder).length;
+    const unhighlighted = painted.filter(f => f.unhighlighted).length;
+    const ok = offsets.length > 0 && info.destinationOffsets.length > 0 && intended.offset !== null && !blank && !placeholders && !unhighlighted &&
       offsets.every(delta => delta !== null && Math.abs(delta) <= 3) &&
       info.destinationOffsets.every(y => y !== null && Math.abs(y - intended.offset) <= 2) &&
       info.trace.every(sample => !['interactive old frame', 'empty', 'overlap'].includes(sample.view));
-    paintResults.push({name, ok, blank, offsets, trace: info.trace});
+    paintResults.push({name, ok, blank, placeholders, unhighlighted, offsets, trace: info.trace});
   }
   const pathA = join(project, a);
   const pathB = join(project, b);
@@ -337,18 +356,18 @@ exports.verify = async (contents, {project}) => {
   assert.ok(richStart.top > 500 && Math.abs(richStart.offset) < 8, 'Rich starting point');
   // Bound one real read to 250 ms to force multiple frames while the
   // destination is unavailable. Only this isolated fixture file is delayed.
-  async function delayedOpenA() {
+  async function delayedOpen(fixturePath, openDoc) {
     const original = fs.open;
     let delayed = false;
     fs.open = async function (path, ...args) {
-      if (!delayed && typeof path === 'string' && resolve(path) === pathA && args[0] === 'r') {
+      if (!delayed && typeof path === 'string' && resolve(path) === fixturePath && args[0] === 'r') {
         delayed = true;
         await pause(250);
       }
       return original.call(this, path, ...args);
     };
     try {
-      await openA();
+      await openDoc();
       assert.ok(delayed, 'Expected to observe the fixture read');
     } finally {
       fs.open = original;
@@ -357,13 +376,29 @@ exports.verify = async (contents, {project}) => {
   for (let i = 1; i <= 10; i++) {
     await openB();
     if (i === 1) {
-      await verifyFirstPaint('rich reopen during slow read', 'rich', marker(richTarget), delayedOpenA);
+      await verifyFirstPaint('rich reopen during slow read', 'rich', marker(richTarget), () => delayedOpen(pathA, openA));
       const result = paintResults.at(-1);
       const held = result.trace.filter(sample => sample.view.startsWith('retained@'));
       result.ok &&= held.length === 1 && held[0].frames >= 2;
     } else await openA();
     checkOrdinaryVisit(await at(richTarget), richStart, 'Rich round trip ' + i);
   }
+  const thumb = await contents.executeJavaScript(`(() => {
+    const scroller = document.querySelector('[data-doc-frame="presented"] .crepe-host');
+    const box = scroller.getBoundingClientRect();
+    const scale = scroller.clientHeight / scroller.scrollHeight;
+    return { x: Math.round(box.right - 5), y: Math.round(box.top + (scroller.scrollTop + scroller.clientHeight / 2) * scale) };
+  })()`);
+  contents.sendInputEvent({type: 'mouseMove', ...thumb});
+  contents.sendInputEvent({type: 'mouseDown', ...thumb, button: 'left', clickCount: 1});
+  contents.sendInputEvent({type: 'mouseMove', x: thumb.x, y: thumb.y + 65, modifiers: ['leftButtonDown']});
+  contents.sendInputEvent({type: 'mouseUp', x: thumb.x, y: thumb.y + 65, button: 'left', clickCount: 1});
+  await run('settle', 6);
+  const dragged = await at(richTarget);
+  assert.ok(dragged.top > richStart.top + 100, 'Scrollbar drag was pulled back: ' + JSON.stringify(dragged));
+  await openB(); await openA();
+  assert.ok(Math.abs((await at(richTarget)).top - dragged.top) <= 2, 'Lost position after scrollbar drag');
+  await readAt(richTarget);
   await run('toggleMode', 'source');
   assert.ok((await at(1)).top <= 1, 'First source visit starts at top');
   const sourceStart = await readAt(sourceTarget);
@@ -377,6 +412,14 @@ exports.verify = async (contents, {project}) => {
     assert.ok(!restored.activeSourceLine?.startsWith(marker(sourceTarget)), 'Restoration moved the source caret');
   }
   unchanged();
+  const belowBlank = await run('seek', marker(sourceTarget), {fromSeparator: true});
+  assert.ok(belowBlank.offset > 0 && belowBlank.offset < 24, 'Expected a partially visible empty line');
+  await openB(); rewrite(['Temporary prefix', ...blocks]);
+  await verifyFirstPaint('source after insert above a blank line', 'source', marker(sourceTarget), () => openA('source'));
+  const reopenedBlank = await at(sourceTarget);
+  assert.ok(reopenedBlank.offset !== null && Math.abs(reopenedBlank.offset - belowBlank.offset) <= 2,
+    'Lost the first readable line below a paragraph separator: ' + JSON.stringify(reopenedBlank));
+  await readAt(sourceTarget);
   await openB();
   const prefixed = [...Array.from({length: 20}, (_, i) => 'Inserted paragraph ' + i + '.'), ...blocks];
   rewrite(prefixed);
@@ -405,7 +448,7 @@ exports.verify = async (contents, {project}) => {
       writeExpected(expected.replace(/^title: .+$/m, 'title: ' + title));
       await run('waitForTitle', title);
     };
-    if (title === 'Revised Alpha') await verifyFirstPaint('active reload', 'rich', marker(richTarget), reload, true);
+    if (title === 'Revised Alpha') await verifyFirstPaint('active reload', 'rich', marker(richTarget), reload, {sameDocument: true});
     else await reload();
     aligned(await at(richTarget), beforeMissing, 'Active frontmatter reload ' + title);
   }
@@ -489,6 +532,58 @@ exports.verify = async (contents, {project}) => {
     release();
     protocol.unhandle('https');
   }
+  const codeBody = [...blocks];
+  const codeLines = Array.from({length: 220}, (_, i) => 'const example' + i + ' = ' + i + ';');
+  codeBody.splice(richTarget, 0, ['```javascript', ...codeLines, '```'].join('\n'));
+  codeBody.splice(codeBody.indexOf('## Review target') + 1, 0, '```mermaid\nflowchart TD\nA-->B\nB-->C\n```');
+  codeBody.splice(1, 0, '```\nFirst plain text fence.\n```');
+  await openB(); rewrite(codeBody); await openA();
+  await readAt(richTarget);
+  await openB();
+  await verifyFirstPaint('paragraph above code fence', 'rich', marker(richTarget), openA, {highlightedCode: true});
+  const codeLine = codeLines[135];
+  const inCode = await run('seek', codeLine);
+  await openB();
+  await verifyFirstPaint('inside a multi-line code fence', 'rich', codeLine, openA, {highlightedCode: true});
+  const restoredCode = await run('point', codeLine);
+  checkOrdinaryVisit(restoredCode, inCode, 'Code line after reopen');
+  assert.ok(Math.abs(restoredCode.offset - inCode.offset) <= 2, 'Restored code line moved');
+  assert.ok(await contents.executeJavaScript(`!!document.querySelector(
+    '[data-doc-frame="presented"] .milkdown-code-block-placeholder')`), 'Offscreen fences should remain lazy');
+  const belowFence = await readAt(richTarget + 1);
+  await openB();
+  await verifyFirstPaint('paragraph below long code fence', 'rich', marker(richTarget + 1), openA);
+  checkOrdinaryVisit(await at(richTarget + 1), belowFence, 'Below a long fence');
+  // Enter through the last header control while the restored paragraph is
+  // still being corrected. A native Tab moves the caret into the first line.
+  await openB(); await openA();
+  // The smoke window stays offscreen and never takes OS focus. Chromium
+  // needs page focus to dispatch focusin during native keyboard navigation.
+  contents.debugger.attach();
+  await contents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', {enabled: true});
+  await contents.executeJavaScript(`(() => {
+    const frame = document.querySelector('[data-doc-frame="presented"]');
+    const body = frame.querySelector('.ProseMirror');
+    if (!document.hasFocus()) throw new Error('Missing keyboard focus');
+    const headerButtons = [...frame.querySelectorAll('button:not(:disabled)')].filter(button =>
+      button.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING);
+    headerButtons.at(-1).focus();
+  })()`);
+  contents.sendInputEvent({type: 'keyDown', keyCode: 'Tab'});
+  contents.sendInputEvent({type: 'keyUp', keyCode: 'Tab'});
+  await run('settle', 5);
+  const keyboardLanding = await at(1);
+  contents.debugger.detach();
+  assert.ok(keyboardLanding.editorFocused && keyboardLanding.offset !== null && keyboardLanding.offset >= 0 &&
+    keyboardLanding.offset < keyboardLanding.limit, 'Tab left the caret offscreen: ' + JSON.stringify(keyboardLanding));
+  await openB(); await openA();
+  checkOrdinaryVisit(await at(1), keyboardLanding, 'Reopen after Tab to the first line');
+  await run('seek', codeLine);
+  await verifyFirstPaint('leave a code fence during slow read', 'rich', 'Document B marker.',
+    () => delayedOpen(pathB, openB), {richScope: ':has(a[href$="a.md#review-target"])'});
+  await verifyFirstPaint('fragment beside Mermaid preview', 'rich', 'Review target', () => run('link', 'review-target'));
+  await openB();
+  await verifyFirstPaint('document start with plain text fence', 'rich', marker(1), () => run('link', 'absent'));
   await run('open', html, 'HTML sample', 'preview');
   await run('toggleMode', 'source');
   const htmlLine = '<p>' + marker(75);
@@ -524,7 +619,10 @@ exports.verify = async (contents, {project}) => {
   return {richRoundTrips: 10, sourceRoundTrips: 10, uniqueInsert: 'both modes', ambiguous: 'top',
     deleted: 'top', fragment: 'explicit', missingFragment: 'top', columnReflow: true,
     lateLayout: true, delayedImageAndMermaid: true, userTakesOver: true, filesUnchanged: true,
+    sourceSeparatorErrorPx: Math.abs(reopenedBlank.offset - belowBlank.offset),
+    nativeScrollbar: true, keyboardLanding: keyboardLanding.first,
     activeFrontmatter: true, endAndAppend: true, htmlSource: true, pendingInputSaved: true,
     measuredFirstPaint: paintResults.map(result => ({case: result.name, painted: result.offsets.length,
-      maxOffsetPx: Math.max(...result.offsets.map(Math.abs)), blank: result.blank}))};
+      maxOffsetPx: Math.max(...result.offsets.map(Math.abs)), blank: result.blank,
+      placeholders: result.placeholders, unhighlighted: result.unhighlighted}))};
 };

@@ -1,6 +1,5 @@
 /**
- * Theme system — two-layer design tokens, architecture ported from Marina
- * (technical-design.md 主题系统):
+ * Theme system — two layers of design tokens, adapted from Marina.
  *
  *   Layer 1  --rp-*        Rose Pine brand palette (namespaced, per variant;
  *                          hex values carried over verbatim from Marina,
@@ -12,7 +11,7 @@
  *
  * Switching: [data-theme='...'] on <html> + color-scheme per variant.
  * xterm.js does not read CSS variables — its themes live in
- * src/renderer/theme/xterm-themes.ts and must be kept aligned by hand.
+ * src/shared/terminal/xterm-themes.ts and must be kept aligned by hand.
  */
 
 @tailwind base;
