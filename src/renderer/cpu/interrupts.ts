@@ -135,13 +135,10 @@ export function wireInterrupts(): void {
         void editorStore.handleDiskChange(open.path, () => readDocFromDisk(open.path));
         return;
       }
-      for (const c of data.changes) {
-        if (c.path !== open.path) continue;
-        if (c.kind === 'unlink') {
-          editorStore.handleDiskUnlink(c.path);
-        } else if (c.kind === 'change' || c.kind === 'add') {
-          void editorStore.handleDiskChange(c.path, () => readDocFromDisk(c.path));
-        }
+      // An atomic replacement can emit unlink/add. Keep the current editor
+      // until the rescan confirms a deletion or the fresh read returns new text.
+      if (data.changes.some((change) => change.path === open.path)) {
+        void editorStore.handleDiskChange(open.path, () => readDocFromDisk(open.path));
       }
     },
   });

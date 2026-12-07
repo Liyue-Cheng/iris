@@ -1,5 +1,3 @@
-import { useSyncExternalStore } from 'react';
-
 export interface DocumentNavigationTarget {
   id: number;
   path: string;
@@ -8,6 +6,7 @@ export interface DocumentNavigationTarget {
 }
 let sequence = 0;
 let target: DocumentNavigationTarget | null = null;
+let pending: Omit<DocumentNavigationTarget, 'generation'> | null = null;
 const subscribers = new Set<() => void>();
 
 function emit(): void {
@@ -15,14 +14,34 @@ function emit(): void {
 }
 
 export const documentNavigationStore = {
+  subscribe(listener: () => void): () => void {
+    subscribers.add(listener);
+    return () => subscribers.delete(listener);
+  },
+
   get(): DocumentNavigationTarget | null {
     return target;
   },
 
-  request(path: string, generation: number, fragment: string): DocumentNavigationTarget {
-    target = { id: ++sequence, path, generation, fragment };
+  /** Reserve the destination before an asynchronous save/read can mount its editor. */
+  begin(path: string, fragment: string): number {
+    const id = ++sequence;
+    pending = { id, path, fragment };
+    target = null;
     emit();
-    return target;
+    return id;
+  },
+
+  getPending(path: string): boolean {
+    return pending?.path === path;
+  },
+
+  activate(id: number, generation: number): boolean {
+    if (pending?.id !== id) return false;
+    target = { ...pending, generation };
+    pending = null;
+    emit();
+    return true;
   },
 
   consume(expected: DocumentNavigationTarget): boolean {
@@ -33,18 +52,9 @@ export const documentNavigationStore = {
   },
 
   clear(): void {
-    if (!target) return;
+    if (!target && !pending) return;
+    pending = null;
     target = null;
     emit();
   },
 };
-
-export function useDocumentNavigationTarget(): DocumentNavigationTarget | null {
-  return useSyncExternalStore(
-    (onStoreChange) => {
-      subscribers.add(onStoreChange);
-      return () => subscribers.delete(onStoreChange);
-    },
-    () => target,
-  );
-}

@@ -15,6 +15,7 @@ import {
 } from '@shared/markdown-utils';
 import { docFormatOf, getHtmlDocField, setHtmlDocField } from '@shared/html-doc';
 import { pipeline } from '@renderer/cpu';
+import { captureReadingPosition, getSourcePreference, setSourcePreference } from '@renderer/lib/scroll-memory';
 import {
   composeEditorDocument,
   advanceBaselineAfterSave,
@@ -76,6 +77,10 @@ const DEFAULT_AUTOSAVE_DELAY_MS = 1500;
 const TASK_CHECKBOX = /^(\s*(?:[-*+]|\d+\.)\s+)\[[ xX]\]/gm;
 
 let session: EditorSession | null = null;
+// Never reuse a generation when A is reopened after B, including across projects.
+let nextGeneration = 0;
+let diskReadSequence = 0;
+let bodyReader: { path: string; generation: number; read: () => string | null } | null = null;
 let autosaveTimer: ReturnType<typeof setTimeout> | null = null;
 const subscribers = new Set<() => void>();
 const lastWritten = new Map<string, string>();
@@ -91,7 +96,15 @@ function withDerived(next: EditorSession): EditorSession {
   return { ...next, dirty: isEditorDocumentDirty(next) };
 }
 
+function captureMountedPosition(): void {
+  const root = projectScopeState.get()?.root;
+  if (session && root) captureReadingPosition(root, session.path);
+}
+
 function replace(next: EditorSession): void {
+  if (session && (session.generation !== next.generation || session.htmlPreview !== next.htmlPreview)) {
+    captureMountedPosition();
+  }
   session = withDerived(next);
   emit();
 }
@@ -141,6 +154,32 @@ function isPureCheckboxToggle(prev: string, next: string): boolean {
   if (prev === next) return false;
   const strip = (value: string): string => value.replace(TASK_CHECKBOX, '$1[ ]');
   return strip(prev) === strip(next);
+}
+
+// Milkdown debounces its update notification. Read the active ProseMirror
+// document synchronously at boundaries where the store must decide if it is clean.
+type BodyFlush = 'unchanged' | 'edit' | 'checkbox' | 'failed';
+function flushPendingBody(): BodyFlush {
+  if (!session || !bodyReader || session.path !== bodyReader.path ||
+      session.generation !== bodyReader.generation || session.bodyHydrating ||
+      session.mode !== 'wysiwyg') return 'unchanged';
+  try {
+    const body = bodyReader.read();
+    if (body === null) return 'unchanged';
+    const previous = session.bodyCurrent;
+    const next = updateWysiwygBody(session, body);
+    if (next === session) return 'unchanged';
+    replaceDocument(next);
+    return previous !== null && isPureCheckboxToggle(previous, body) ? 'checkbox' : 'edit';
+  } catch (error) {
+    patch({ saveError: error instanceof Error ? error.message : String(error) });
+    return 'failed';
+  }
+}
+
+function scheduleBodySave(change: BodyFlush): void {
+  if (change === 'checkbox') void editorStore.save('checkbox-toggle');
+  else if (change === 'edit') scheduleAutosave();
 }
 
 function isWriteConflict(error: unknown): boolean {
@@ -251,7 +290,7 @@ async function applyFmBlock(fmBlock: string): Promise<void> {
     if (next === session) return;
     // SourceEditor owns its buffer until generation changes. Replace that
     // buffer after a header edit so a later keystroke cannot restore old fields.
-    replaceDocument({ ...next, fmBlock }, { generation: session.generation + 1 });
+    replaceDocument({ ...next, fmBlock }, { generation: ++nextGeneration });
     await editorStore.save('frontmatter-commit');
     return;
   }
@@ -266,45 +305,71 @@ export const editorStore = {
     return session;
   },
 
-  openSession(content: DocContent): void {
+  registerBodyFlush(path: string, generation: number, read: () => string | null): () => void {
+    if (session?.path !== path || session.generation !== generation) return () => {};
+    const reader = { path, generation, read };
+    bodyReader = reader;
+    return () => { if (bodyReader === reader) bodyReader = null; };
+  },
+
+  openSession(content: DocContent, options: { fragment?: boolean } = {}): void {
     clearAutosave();
+    diskReadSequence++;
+    bodyReader = null;
     const samePath = session?.path === content.path;
-    const generation = samePath && session ? session.generation + 1 : 1;
+    const generation = ++nextGeneration;
+    const root = projectScopeState.get()?.root;
+    const preferSource = root !== undefined && getSourcePreference(root, content.path);
+    const html = docFormatOf(content.path) === 'html';
     const document = createEditorDocument(content);
-    session = withDerived({
+    if (!html && !options.fragment && document.mode === 'wysiwyg') {
+      const keepSource = samePath && session && !session.headerUnrecognized
+        ? session.mode === 'source' : preferSource;
+      if (keepSource) document.mode = 'source';
+    }
+    lastWritten.set(content.path, content.raw);
+    replace({
       ...document,
       saving: false,
       saveError: null,
       conflict: null,
       generation,
-      bodyHydrating: true,
+      bodyHydrating: document.mode === 'wysiwyg',
       // A reload of the same HTML doc keeps the user's current view.
-      htmlPreview: docFormatOf(content.path) === 'html' && (samePath && session ? session.htmlPreview : true),
+      htmlPreview: html && (samePath && session ? session.htmlPreview : !preferSource),
       dirty: false,
     });
-    lastWritten.set(content.path, content.raw);
-    emit();
   },
 
   closeSession(): void {
     clearAutosave();
+    diskReadSequence++;
+    bodyReader = null;
+    captureMountedPosition();
     session = null;
     emit();
   },
 
   /** Preserve the current WYSIWYG draft when the same document moves to a
    * different layout shell and its Crepe instance must mount again. */
-  prepareForRemount(): void {
-    if (!session || session.mode !== 'wysiwyg') return;
+  prepareForRemount(): boolean {
+    if (!session || session.mode !== 'wysiwyg') {
+      captureMountedPosition();
+      return true;
+    }
+    const change = flushPendingBody();
+    if (change === 'failed') return false;
     const currentBody = session.bodyCurrent ?? session.originalBody;
     replace({
       ...session,
       originalBody: currentBody,
       bodyBaseline: null,
       bodyCurrent: null,
-      generation: session.generation + 1,
+      generation: ++nextGeneration,
       bodyHydrating: true,
     });
+    scheduleBodySave(change);
+    return true;
   },
 
   /** Crepe initialization is explicitly non-user state. Stale lifecycle
@@ -334,12 +399,7 @@ export const editorStore = {
     const next = updateWysiwygBody(session, markdown);
     if (next === session) return;
     replaceDocument(next);
-    if (previous !== null && isPureCheckboxToggle(previous, markdown)) {
-      clearAutosave();
-      void editorStore.save('checkbox-toggle');
-    } else {
-      scheduleAutosave();
-    }
+    scheduleBodySave(previous !== null && isPureCheckboxToggle(previous, markdown) ? 'checkbox' : 'edit');
   },
 
   setSourceText(path: string, generation: number, text: string): void {
@@ -357,7 +417,7 @@ export const editorStore = {
       if (next === session) return;
       // Remount a visible CodeMirror buffer so it shows the head edit instead
       // of reverting it on the next keystroke.
-      replaceDocument(next, session.htmlPreview ? {} : { generation: session.generation + 1 });
+      replaceDocument(next, session.htmlPreview ? {} : { generation: ++nextGeneration });
       await editorStore.save('frontmatter-commit');
       return;
     }
@@ -374,10 +434,12 @@ export const editorStore = {
     return getFrontmatterKey(fmBlock, key);
   },
 
-  toggleMode(): void {
+  toggleMode(reason: 'user' | 'fragment' = 'user'): void {
     if (!session) return;
+    const root = projectScopeState.get()?.root;
     if (docFormatOf(session.path) === 'html') {
       if (session.htmlPreview) {
+        if (root) setSourcePreference(root, session.path, true);
         patch({ htmlPreview: false });
         return;
       }
@@ -389,20 +451,27 @@ export const editorStore = {
           (result.status === 'noop' || result.status === 'saved') &&
           session?.path === path && session.generation === generation &&
           session.revision === revision && !session.dirty
-        ) patch({ htmlPreview: true });
+        ) {
+          if (root) setSourcePreference(root, path, false);
+          patch({ htmlPreview: true });
+        }
       });
       return;
     }
+    const change = flushPendingBody();
+    if (change === 'failed') return;
     const next = toggleEditorMode(session);
     // A header the splitter cannot read stays in source mode (the pending
     // autosave stays scheduled — nothing about the buffer changed).
     if (next === session) return;
+    if (root && reason === 'user') setSourcePreference(root, session.path, next.mode === 'source');
     clearAutosave();
     replaceDocument(next, {
-      generation: session.generation + 1,
+      generation: ++nextGeneration,
       bodyHydrating: next.mode === 'wysiwyg',
     });
-    scheduleAutosave();
+    if (change === 'checkbox') scheduleBodySave(change);
+    else scheduleAutosave();
   },
 
   async save(
@@ -411,6 +480,7 @@ export const editorStore = {
   ): Promise<SaveResult> {
     clearAutosave();
     if (!session) return { status: 'noop' };
+    if (flushPendingBody() === 'failed') return { status: 'failed', error: session.saveError! };
 
     const current = session;
     const conflictPolicy = behavior().conflictPolicy;
@@ -451,14 +521,23 @@ export const editorStore = {
   },
 
   async flushBeforeSwitch(trigger: SaveTrigger = 'view-switch'): Promise<boolean> {
-    const result = await this.save(trigger);
-    return result.status === 'noop' || result.status === 'saved';
+    const generation = session?.generation;
+    const path = session?.path;
+    do {
+      const result = await this.save(trigger);
+      if (result.status === 'blocked' || result.status === 'failed') return false;
+      if (path && result.status === 'noop' && saveJobs.has(path)) await waitForSaveDrain(path);
+      if (session?.generation !== generation) return false;
+      // The mounted editor stays interactive while a disk write drains.
+      if (flushPendingBody() === 'failed') return false;
+    } while (session?.dirty);
+    return true;
   },
 
   async flushBeforeProjectSwitch(): Promise<void> {
-    const result = await this.save('project-switch');
-    if (result.status === 'blocked') throw new Error(translate('error.externalConflict'));
-    if (result.status === 'failed') throw new Error(result.error);
+    if (!(await this.flushBeforeSwitch('project-switch'))) {
+      throw new Error(session?.saveError ?? translate(session?.conflict ? 'error.externalConflict' : 'layout.projectChanged'));
+    }
   },
 
   async overwriteConflict(): Promise<SaveResult> {
@@ -471,19 +550,30 @@ export const editorStore = {
 
   async handleDiskChange(path: string, readDisk: () => Promise<DocContent>): Promise<void> {
     if (!session || session.path !== path) return;
+    const baseline = session.baselineRaw;
+    const scope = projectScopeState.get();
+    const read = ++diskReadSequence;
     let content: DocContent;
     try {
       content = await readDisk();
     } catch {
       return;
     }
+    if (
+      read !== diskReadSequence || session?.path !== path ||
+      !sameProjectScope(scope, projectScopeState.get()) || content.path !== path
+    ) return;
+    // A local save committed while reading. Recheck the actual file before
+    // deciding whether an earlier snapshot is an external edit or an echo.
+    if (session.baselineRaw !== baseline) return this.handleDiskChange(path, readDisk);
     if (lastWritten.get(path) === content.raw || content.raw === session.baselineRaw) return;
+    const change = flushPendingBody();
+    if (change === 'failed') return;
     if (!session.dirty) this.openSession(content);
-    else patch({ conflict: content });
-  },
-
-  handleDiskUnlink(path: string): void {
-    if (session?.path === path) this.closeSession();
+    else {
+      patch({ conflict: content });
+      scheduleBodySave(change);
+    }
   },
 };
 

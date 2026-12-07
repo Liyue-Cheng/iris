@@ -1,0 +1,124 @@
+/** @vitest-environment jsdom */
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import {
+  attachScrollMemory, captureReadingPosition, forgetReadingPositions, getSourcePreference,
+  moveReadingPositions, setSourcePreference,
+} from './scroll-memory';
+import type { ReadingModel } from './reading-position';
+
+const model: ReadingModel = {
+  version: () => 'one', blockAt: () => null, blocks: () => [],
+};
+const root = '/project';
+const path = 'section/doc.md';
+
+function mount(maxTop = 2000, docPath = path, project = root) {
+  const scroller = document.createElement('div');
+  document.body.append(scroller);
+  let top = 0;
+  Object.defineProperties(scroller, {
+    clientHeight: { get: () => 100 },
+    scrollHeight: { get: () => maxTop + 100 },
+    scrollTop: {
+      get: () => scroller.isConnected ? top : 0,
+      set: (n: number) => { top = Math.min(maxTop, Math.max(0, n)); },
+    },
+  });
+  const handle = attachScrollMemory({
+    root: project, path: docPath, mode: 'wysiwyg', scroller,
+    adapter: {
+      model: () => model, point: () => ({ pos: top, y: 0 }),
+      measure: pos => pos - top, reveal: () => {},
+    },
+  });
+  return { handle, scroller, grow: () => { maxTop = 2000; } };
+}
+
+beforeEach(() => { vi.useFakeTimers(); });
+afterEach(() => {
+  forgetReadingPositions(root, 'section');
+  forgetReadingPositions('/other', 'section');
+  document.body.replaceChildren();
+  vi.useRealTimers();
+});
+function leaveAt(top: number): void {
+  const { handle, scroller } = mount();
+  scroller.scrollTop = top;
+  scroller.dispatchEvent(new Event('scroll'));
+  vi.advanceTimersByTime(32);
+  scroller.remove();
+  handle.stop();
+}
+
+it('keeps the last live position through detach, temporary clamping and another immediate detach', () => {
+  leaveAt(600);
+  const short = mount(100);
+  expect(short.scroller.scrollTop).toBe(100);
+  short.scroller.remove();
+  short.handle.stop();
+  const next = mount(100);
+  vi.advanceTimersByTime(100);
+  next.grow();
+  vi.advanceTimersByTime(32);
+  expect(next.scroller.scrollTop).toBe(600);
+});
+
+it('cancels correction on user input and records the new position', () => {
+  leaveAt(600);
+  const { scroller, handle } = mount();
+  scroller.dispatchEvent(new Event('wheel'));
+  scroller.scrollTop = 815;
+  scroller.dispatchEvent(new Event('scroll'));
+  vi.advanceTimersByTime(1200);
+  expect(scroller.scrollTop).toBe(815);
+  scroller.remove();
+  handle.stop();
+  expect(mount().scroller.scrollTop).toBe(815);
+});
+
+it('retains the intended position if layout stays clamped until after the deadline', () => {
+  leaveAt(600);
+  const small = mount(100);
+  vi.advanceTimersByTime(1100);
+  small.scroller.dispatchEvent(new Event('scroll'));
+  small.handle.stop();
+  expect(mount().scroller.scrollTop).toBe(600);
+});
+
+it('samples immediately before programmatic navigation, even before a scroll event is delivered', () => {
+  const old = mount();
+  old.scroller.scrollTop = 530;
+  captureReadingPosition(root, path);
+  old.scroller.remove();
+  old.handle.stop();
+  expect(mount().scroller.scrollTop).toBe(530);
+});
+
+it('bounds session memory and follows simultaneous moves without losing either preference', () => {
+  for (let i = 0; i < 129; i++) setSourcePreference(root, 'section/' + i, true);
+  expect(getSourcePreference(root, 'section/0')).toBe(false);
+  expect(getSourcePreference(root, 'section/1')).toBe(true);
+  setSourcePreference(root, 'section/2', false);
+  moveReadingPositions(root, [
+    { from: 'section/1', to: 'section/2' }, { from: 'section/2', to: 'section/1' },
+  ]);
+  expect(getSourcePreference(root, 'section/1')).toBe(false);
+  expect(getSourcePreference(root, 'section/2')).toBe(true);
+});
+
+it('isolates project roots and retires live writers during document moves and section deletion', () => {
+  leaveAt(600);
+  setSourcePreference(root, path, true);
+  const old = mount();
+  expect(mount(2000, path, '/other').scroller.scrollTop).toBe(0);
+  const newPath = 'section/moved.md';
+  moveReadingPositions(root, [{ from: path, to: newPath }]);
+  old.handle.stop();
+  expect(mount().scroller.scrollTop).toBe(0);
+  expect(getSourcePreference(root, path)).toBe(false);
+  expect(getSourcePreference(root, newPath)).toBe(true);
+  expect(mount(2000, newPath).scroller.scrollTop).toBe(600);
+  forgetReadingPositions(root, 'section');
+  expect(mount(2000, newPath).scroller.scrollTop).toBe(0);
+  expect(getSourcePreference(root, newPath)).toBe(false);
+});

@@ -18,7 +18,7 @@ import type {
   ScanReason,
   TerminalSessionInfo,
 } from '@shared/types';
-import { isIncompleteScan, mergeIncompleteScan } from '@shared/scan-merge';
+import { isIncompleteScan, mergeIncompleteScan, scanDocPaths } from '@shared/scan-merge';
 import {
   applyOverlays,
   duplicateDocPaths,
@@ -28,6 +28,7 @@ import {
   type ScanOverlay,
 } from '@shared/scan-overlay';
 import { CHANNELS } from '@shared/protocol';
+import { docFormatOf } from '@shared/html-doc';
 import { editorStore } from './editor-store';
 import { sessionAnchorKey, sessionStore, workspaceAnchorKey } from './session-store';
 import { projectScopeState, sameProjectScope } from './project-scope-state';
@@ -35,6 +36,7 @@ import { sessionViewStore } from './session-view-store';
 import { terminalSessionKey } from '@renderer/lib/session-projection';
 import { healthStore } from './health-store';
 import { createProjectRequestTracker } from '@renderer/lib/project-request';
+import { forgetReadingPositions, moveReadingPositions } from '@renderer/lib/scroll-memory';
 import { findDocByPath, workspaceExists } from '@renderer/lib/doc-utils';
 import {
   DEFAULT_WORKSPACE_PATH,
@@ -363,6 +365,19 @@ function commitScan(scope: ProjectScope, next: IrisScanResult): boolean {
   // An incomplete scan lists unreadable folders as empty: keep what the
   // last trusted snapshot showed there instead of "deleting" those documents.
   const scan = mergeIncompleteScan(same ? baseScan : null, next);
+  if (same && baseScan) {
+    // Use disk snapshots, including recovered watcher scans. The overlay may
+    // hide a source before its move succeeds, and an unlink may be an atomic save.
+    const present = scanDocPaths(scan);
+    for (const ws of baseScan.workspaces) {
+      for (const doc of ws.docs) {
+        if (!present.has(doc.path) && !isBeingMoved(scope, doc.path)) {
+          retireDocumentView((path) => path === doc.path);
+          forgetReadingPositions(scope.root, doc.path);
+        }
+      }
+    }
+  }
   baseScan = scan;
   baseScope = scope;
   if (typeof next.snapshotSeq === 'number') committedSeq = next.snapshotSeq;
@@ -742,6 +757,13 @@ interface DocLoad {
 
 let activeDocLoad: DocLoad | null = null;
 
+/** A known move/deletion owns the old path even if its read or editor mount is still pending. */
+function retireDocumentView(matches: (path: string) => boolean): void {
+  if (activeDocLoad && matches(activeDocLoad.path)) activeDocLoad = null;
+  const editor = editorStore.get();
+  if (editor && matches(editor.path)) editorStore.closeSession();
+}
+
 /** Hand the in-flight read of `path` to `intent`; null when there is none. */
 function adoptDocLoad(kind: DocLoad['kind'], path: string, intent: number): Promise<boolean> | null {
   const load = activeDocLoad;
@@ -761,14 +783,14 @@ function adoptDocLoad(kind: DocLoad['kind'], path: string, intent: number): Prom
 async function runDocLoad(load: DocLoad, targeted: () => boolean): Promise<boolean> {
   activeDocLoad = load;
   const stillWanted = (): boolean =>
-    isCurrentIntent(load.intent) && targeted() && sameProjectScope(load.scope, state.scope);
+    activeDocLoad === load && isCurrentIntent(load.intent) && targeted() && sameProjectScope(load.scope, state.scope);
   try {
     const content = await window.api.invoke<
       { path: string; expectedScope: ProjectScope },
       DocContent
     >(CHANNELS.DOC_READ, { path: load.path, expectedScope: load.scope });
     if (!stillWanted()) return false;
-    editorStore.openSession(content);
+    editorStore.openSession(content, { fragment: documentNavigationStore.getPending(load.path) });
     setState({ docLoading: false });
     return true;
   } catch (err) {
@@ -810,6 +832,7 @@ async function commitDocNavigation(
   const scope = state.scope;
   if (!scope) return false;
   revealDocumentInLeftPane(path);
+  editorStore.closeSession();
   setState({ docLoading: true, docError: null, view: { kind: 'doc', path } });
   return startDocLoad('doc', intent, path, () => state.view.kind === 'doc' && state.view.path === path);
 }
@@ -820,7 +843,7 @@ async function navigateToDoc(
   sessionId?: string,
 ): Promise<boolean> {
   if (state.view.kind === 'doc' && state.view.path === path && state.docError === null) {
-    if (!state.docLoading) {
+    if (!state.docLoading && editorStore.get()?.path === path) {
       const selected = isCurrentIntent(intent) && selectPreparedSession(sessionId, path);
       if (selected) revealDocumentInLeftPane(path);
       return selected;
@@ -863,7 +886,7 @@ async function navigateToCollectionDoc(intent: number, path: string): Promise<bo
     state.view.selectedPath === path &&
     state.docError === null
   ) {
-    if (!state.docLoading) return isCurrentIntent(intent);
+    if (!state.docLoading && editorStore.get()?.path === path) return isCurrentIntent(intent);
     const adopted = adoptDocLoad('collection', path, intent);
     if (adopted) return adopted;
     // Loading with no read to adopt: start a fresh one below.
@@ -1164,8 +1187,9 @@ export const projectStore = {
       collectionSelectionByScope.delete(collectionScopeKey(type, workspacePath));
     }
     const reuseSession = selectedPath !== null && editorStore.get()?.path === selectedPath;
-    if (reuseSession) editorStore.prepareForRemount();
-    else editorStore.closeSession();
+    if (reuseSession) {
+      if (!editorStore.prepareForRemount()) return false;
+    } else editorStore.closeSession();
     setState({
       view: {
         kind: 'collection',
@@ -1210,7 +1234,7 @@ export const projectStore = {
     }
     beginNavigationIntent();
     const selectedPath = state.view.selectedPath;
-    editorStore.prepareForRemount();
+    if (!editorStore.prepareForRemount()) return false;
     revealDocumentInLeftPane(selectedPath);
     setState({ view: { kind: 'doc', path: selectedPath }, docLoading: false, docError: null });
     return true;
@@ -1452,6 +1476,8 @@ export const projectStore = {
   async followMovedDocs(scope: ProjectScope, moves: readonly DocMove[]): Promise<void> {
     if (!this.isActionCurrent(scope)) return;
     const byFrom = new Map(moves.map((move) => [move.from, move.to]));
+    retireDocumentView((path) => byFrom.has(path));
+    moveReadingPositions(scope.root, moves);
     for (const [key, path] of collectionSelectionByScope) {
       const next = byFrom.get(path);
       if (next) collectionSelectionByScope.set(key, next);
@@ -1464,18 +1490,24 @@ export const projectStore = {
       const next = byFrom.get(view.path);
       if (next) {
         // The draft was flushed before the move; reopen at the new path.
-        editorStore.closeSession();
         await commitDocNavigation(beginNavigationIntent(), next);
       }
     } else if (view.kind === 'collection' && view.selectedPath) {
       const next = byFrom.get(view.selectedPath);
       if (next) {
         const intent = beginNavigationIntent();
-        editorStore.closeSession();
         setState({ view: { ...view, selectedPath: next }, docLoading: true, docError: null });
         await loadCollectionDoc(intent, next);
       }
     }
+  },
+
+  /** A successful delete receipt is authoritative before the watcher updates the tree. */
+  forgetDeletedDocuments(scope: ProjectScope, path: string): void {
+    if (sameProjectScope(scope, state.scope)) {
+      retireDocumentView((candidate) => candidate === path || candidate.startsWith(path + '/'));
+    }
+    forgetReadingPositions(scope.root, path);
   },
 
   /** Rescan the project an action ran in (no-op once another one is open). */
@@ -1505,11 +1537,23 @@ export const projectStore = {
   /** Navigate to a document target without changing ordinary selection semantics. */
   async navigateDoc(target: { path: string; fragment: string }): Promise<boolean> {
     const intent = beginNavigationIntent();
+    const fragmentId = documentNavigationStore.begin(target.path, target.fragment);
     const navigated = await navigateToDoc(intent, target.path);
-    if (!navigated || !isCurrentIntent(intent)) return false;
-    const session = editorStore.get();
-    if (!session || session.path !== target.path) return false;
-    documentNavigationStore.request(target.path, session.generation, target.fragment);
+    if (!isCurrentIntent(intent)) return false;
+    let session = editorStore.get();
+    if (!navigated || !session || session.path !== target.path) {
+      documentNavigationStore.clear();
+      return false;
+    }
+    if (
+      session.mode === 'source' && docFormatOf(session.path) === 'markdown' &&
+      documentNavigationStore.getPending(session.path)
+    ) {
+      editorStore.toggleMode('fragment');
+      session = editorStore.get();
+    }
+    if (session && !session.htmlPreview) documentNavigationStore.activate(fragmentId, session.generation);
+    else documentNavigationStore.clear();
     return true;
   },
 

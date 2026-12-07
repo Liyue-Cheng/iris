@@ -20,7 +20,8 @@ import { useTranslation } from 'react-i18next';
 import { Crepe } from '@milkdown/crepe';
 import { editorViewCtx } from '@milkdown/kit/core';
 import { linkPreviewTooltip } from '@milkdown/kit/component/link-tooltip';
-import { Selection, TextSelection } from '@milkdown/kit/prose/state';
+import { Plugin, Selection, TextSelection } from '@milkdown/kit/prose/state';
+import { $prose } from '@milkdown/kit/utils';
 import { languages } from '@codemirror/language-data';
 import { rosePineCodeMirror } from '@renderer/styles/codemirror-theme';
 import { editorStore } from '@renderer/stores/editor-store';
@@ -30,13 +31,12 @@ import { markImageLoadFailure, resolveMarkdownImage } from '@renderer/lib/markdo
 import { renderMermaidPreview } from '@renderer/lib/mermaid-preview';
 import { importAsset } from '@renderer/lib/asset-actions';
 import { resolveMarkdownLink, scrollToFragment } from '@renderer/lib/markdown-navigation';
-import {
-  documentNavigationStore,
-  useDocumentNavigationTarget,
-} from '@renderer/stores/document-navigation-store';
+import { documentNavigationStore } from '@renderer/stores/document-navigation-store';
 import { projectStore } from '@renderer/stores/project-store';
+import { projectScopeState, sameProjectScope } from '@renderer/stores/project-scope-state';
 import { openExternalUrl } from '@renderer/lib/shell-actions';
 import { attachScrollMemory, type ScrollMemoryHandle } from '@renderer/lib/scroll-memory';
+import { proseReadingAdapter } from '@renderer/lib/reading-adapters';
 import {
   attachCodeBlockCopyFeedback,
   stableCodeBlockView,
@@ -104,9 +104,7 @@ export function CrepeEditor({
 }): JSX.Element {
   const { t, i18n } = useTranslation();
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const scrollMemoryRef = useRef<ScrollMemoryHandle | null>(null);
   const settings = useSettings();
-  const navigationTarget = useDocumentNavigationTarget();
   const blockEdit = settings?.behavior.editorBlockEdit ?? false;
   const bodyAlign = settings?.behavior.editorBodyAlign ?? 'center';
 
@@ -115,8 +113,54 @@ export function CrepeEditor({
     if (!el) return;
 
     let stopped = false;
+    let ready = false;
+    let userControlled = false;
     let hydrationFrame: number | null = null;
+    let bodyTimer: number | undefined;
+    let finishHydration: (() => void) | null = null;
+    let flushBody: (() => void) | null = null;
+    let unregisterFlush: (() => void) | undefined;
     let scrollMemory: ScrollMemoryHandle | null = null;
+    const scope = projectScopeState.get();
+    const isCurrent = (): boolean => {
+      const session = editorStore.get();
+      return session?.path === path && session.generation === generation &&
+        sameProjectScope(scope, projectScopeState.get());
+    };
+    if (!scope || !isCurrent()) return;
+    const activeFragment = () => {
+      const target = documentNavigationStore.get();
+      return target?.path === path && target.generation === generation ? target : null;
+    };
+    const hasFragment = () => documentNavigationStore.getPending(path) || activeFragment() !== null;
+    const cancelFragment = (): void => {
+      if (hasFragment()) documentNavigationStore.clear();
+    };
+    const followFragment = (): void => {
+      if (stopped || !ready || !hasFragment()) return;
+      scrollMemory?.override();
+      const target = activeFragment();
+      if (target) {
+        scrollToFragment(el, target.fragment);
+        documentNavigationStore.consume(target);
+        scrollMemory?.capture();
+      }
+    };
+    const unsubscribeNavigation = documentNavigationStore.subscribe(followFragment);
+    // If editing starts before the scheduled baseline, finish it before the
+    // input changes the document. A gesture during creation owns the viewport.
+    const takeEarlyControl = (): void => {
+      userControlled = true;
+      cancelFragment();
+      finishHydration?.();
+    };
+    const earlyInputs = ['wheel', 'pointerdown', 'touchstart', 'keydown', 'beforeinput', 'compositionstart'] as const;
+    for (const event of earlyInputs) {
+      el.addEventListener(event, takeEarlyControl, { capture: true, passive: true });
+    }
+    const removeEarlyInputs = () => {
+      for (const event of earlyInputs) el.removeEventListener(event, takeEarlyControl, true);
+    };
     const detachCopyFeedback = attachCodeBlockCopyFeedback(el);
     const handleLinkClick = (event: MouseEvent): void => {
       const origin = event.target;
@@ -177,19 +221,26 @@ export function CrepeEditor({
     });
     crepe.editor.use(stableCodeBlockView);
     crepe.editor.use(safeHtmlView).use(safeHtmlDecorations);
-
-    crepe.on((listener) => {
-      listener.markdownUpdated((_ctx, md) => {
-        if (!stopped) editorStore.setBodyFromEditor(path, generation, md);
-      });
-    });
+    // Batch serializations for ordinary typing. Save/navigation reads the
+    // same snapshot immediately. An undo within this interval can return to
+    // the last debounced model after an intermediate model was saved.
+    crepe.editor.use($prose(() => new Plugin({
+      view: () => ({
+        update(view, previous) {
+          if (stopped || !ready || previous.doc === view.state.doc) return;
+          scrollMemory?.changed();
+          window.clearTimeout(bodyTimer);
+          bodyTimer = window.setTimeout(() => flushBody?.(), 200);
+        },
+      }),
+    })));
 
     const lifecycle: CrepeLifecycle = mountCrepeSerially({
       root: el,
       crepe,
       label: `wysiwyg:${path}`,
       onCreated: () => {
-        if (stopped) return;
+        if (stopped || !isCurrent()) return;
         const view = crepe.editor.action((ctx) => ctx.get(editorViewCtx));
         onEditorAdapterChange({
           focus: () => view.focus(),
@@ -200,16 +251,40 @@ export function CrepeEditor({
             return inserted;
           },
         });
-        scrollMemory = attachScrollMemory({
-          key: `wysiwyg:${path}`,
-          scroller: el,
-          focusRoot: el,
-        });
-        scrollMemoryRef.current = scrollMemory;
         // Crepe plugins may normalize the initial document for a frame after
         // create() resolves. Keep those transactions inside hydration, then
         // establish one stable serialization baseline.
         let frames = 2;
+        finishHydration = () => {
+          if (stopped || ready || !isCurrent()) return;
+          ready = true;
+          finishHydration = null;
+          if (hydrationFrame !== null) cancelAnimationFrame(hydrationFrame);
+          hydrationFrame = null;
+          let reported = view.state.doc;
+          editorStore.finishBodyHydration(path, generation, crepe.getMarkdown());
+          const readPendingBody = (): string | null => {
+            if (stopped || reported === view.state.doc) return null;
+            const markdown = crepe.getMarkdown();
+            reported = view.state.doc;
+            return markdown;
+          };
+          flushBody = () => {
+            const markdown = readPendingBody();
+            if (markdown !== null) editorStore.setBodyFromEditor(path, generation, markdown);
+          };
+          unregisterFlush = editorStore.registerBodyFlush(path, generation, readPendingBody);
+          scrollMemory = attachScrollMemory({
+            root: scope.root, path, mode: 'wysiwyg',
+            scroller: el,
+            adapter: proseReadingAdapter(view, el),
+            navigation: () => hasFragment() ? 'fragment' : 'ordinary',
+            onUserInput: cancelFragment,
+            userControlled,
+          });
+          removeEarlyInputs();
+          followFragment();
+        };
         const settle = (): void => {
           if (stopped) return;
           if (frames > 0) {
@@ -217,8 +292,7 @@ export function CrepeEditor({
             hydrationFrame = requestAnimationFrame(settle);
             return;
           }
-          hydrationFrame = null;
-          editorStore.finishBodyHydration(path, generation, crepe.getMarkdown());
+          finishHydration?.();
         };
         hydrationFrame = requestAnimationFrame(settle);
       },
@@ -228,8 +302,12 @@ export function CrepeEditor({
       stopped = true;
       onEditorAdapterChange(null);
       if (hydrationFrame !== null) cancelAnimationFrame(hydrationFrame);
+      window.clearTimeout(bodyTimer);
+      unregisterFlush?.();
+      flushBody = null;
       scrollMemory?.stop();
-      if (scrollMemoryRef.current === scrollMemory) scrollMemoryRef.current = null;
+      unsubscribeNavigation();
+      removeEarlyInputs();
       detachCopyFeedback();
       el.removeEventListener('click', handleLinkClick);
       lifecycle.stop();
@@ -241,38 +319,6 @@ export function CrepeEditor({
     // open, so this remount never drops unsaved edits.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, generation, blockEdit, i18n.resolvedLanguage, onEditorAdapterChange]);
-
-  useEffect(() => {
-    const el = rootRef.current;
-    if (
-      !el ||
-      !navigationTarget ||
-      navigationTarget.path !== path ||
-      navigationTarget.generation !== generation
-    ) {
-      return;
-    }
-
-    let frame: number | null = null;
-    let remaining = 18;
-    const locate = (): void => {
-      if (documentNavigationStore.get()?.id !== navigationTarget.id) return;
-      if (scrollToFragment(el, navigationTarget.fragment)) {
-        scrollMemoryRef.current?.override();
-        documentNavigationStore.consume(navigationTarget);
-        return;
-      }
-      if (remaining-- > 0) {
-        frame = requestAnimationFrame(locate);
-      } else {
-        documentNavigationStore.consume(navigationTarget);
-      }
-    };
-    frame = requestAnimationFrame(locate);
-    return () => {
-      if (frame !== null) cancelAnimationFrame(frame);
-    };
-  }, [generation, navigationTarget, path]);
 
   return (
     <div

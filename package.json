@@ -39,6 +39,7 @@
     "smoke:window-close": "node scripts/smoke-window-close.mjs",
     "smoke:scan": "node scripts/smoke-scan-gap.mjs",
     "smoke:sidebar": "node scripts/smoke-sidebar.mjs",
+    "smoke:reading": "node scripts/smoke-launch.mjs . --reading-position",
     "metadata:check": "node scripts/check-product-metadata.mjs",
     "agent:worker-check": "node scripts/check-agent-worker.mjs",
     "gen:icons": "node scripts/gen-icons.mjs",

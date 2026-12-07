@@ -198,6 +198,7 @@ export async function deleteSection(
       : null;
   try {
     const result = (await pipeline.dispatch('section.delete', scoped(scope, { ...target, mode }))) as SectionDeleteResult;
+    if (mode === 'all') projectStore.forgetDeletedDocuments(scope, prefix.slice(0, -1));
     if (result.moves.length > 0) await projectStore.followMovedDocs(scope, result.moves);
     else await projectStore.rescanScope(scope);
     if (opId) projectStore.settleOp(opId, 'success');

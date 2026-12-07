@@ -16,18 +16,22 @@ if (!existsSync(appRoot.endsWith('.asar') ? appRoot : join(appRoot, 'out/main/in
 }
 const tempRoot = resolve(tmpdir());
 const profile = mkdtempSync(join(tempRoot, 'iris-smoke-'));
-// Optional third argument: a document, --html-preview, or --section-drag.
+// Optional third argument: a document or a named production UI probe.
 // Copy it and its internal assets into an isolated project; never open the source
 // workspace in the smoke instance or write to the user's document/settings.
 let documentCheck = null;
 const htmlCheck = process.argv[3] === '--html-preview';
-const htmlProbePath = join(projectRoot, 'scripts/smoke-html-preview.cjs');
 const sectionDragCheck = process.argv[3] === '--section-drag';
-const sectionDragProbePath = join(projectRoot, 'scripts/smoke-section-drag.cjs');
-if (sectionDragCheck) {
-  documentCheck = require(sectionDragProbePath).prepare(profile);
-} else if (htmlCheck) {
-  documentCheck = require(htmlProbePath).prepare(profile);
+const readingCheck = process.argv[3] === '--reading-position';
+const probeNames = {
+  '--html-preview': 'smoke-html-preview.cjs',
+  '--section-drag': 'smoke-section-drag.cjs',
+  '--reading-position': 'smoke-reading-position.cjs',
+};
+const probePath = Object.hasOwn(probeNames, process.argv[3])
+  ? join(projectRoot, 'scripts', probeNames[process.argv[3]]) : null;
+if (probePath) {
+  documentCheck = require(probePath).prepare(profile);
 } else if (process.argv[3]) {
   const { remark } = await import('remark');
   const { default: gfm } = await import('remark-gfm');
@@ -125,6 +129,15 @@ app.on('child-process-gone', (_event, details) => finish(1, JSON.stringify(detai
 BrowserWindow.prototype.show = function () {};
 app.on('browser-window-created', (_event, win) => {
   const contents = win.webContents;
+  if (${readingCheck}) {
+    // A never-presented Chromium surface can suspend animation frames on Windows.
+    // This transparent, non-activating window still performs actual layout.
+    win.setSkipTaskbar(true);
+    win.setOpacity(0);
+    win.setPosition(-15000, -15000);
+    win.showInactive();
+    contents.setBackgroundThrottling(false);
+  }
   contents.on('preload-error', (_event, _path, error) => finish(1, error.stack));
   contents.on('render-process-gone', (_event, details) => finish(1, JSON.stringify(details)));
   contents.on('did-fail-load', (_event, code, description, _url, isMainFrame) => {
@@ -145,10 +158,8 @@ app.on('browser-window-created', (_event, win) => {
         if (!ready) return finish(1, 'preload bridge or rendered UI missing');
         const documentCheck = ${JSON.stringify(documentCheck)};
         if (documentCheck) {
-          const result = ${sectionDragCheck}
-            ? await require(${JSON.stringify(sectionDragProbePath)}).verify(contents, documentCheck)
-            : ${htmlCheck}
-            ? await require(${JSON.stringify(htmlProbePath)}).verify(contents, documentCheck)
+          const result = ${Boolean(probePath)}
+            ? await require(${JSON.stringify(probePath)}).verify(contents, documentCheck)
             : await contents.executeJavaScript(
             '(' + ${JSON.stringify(verifyDocument.toString())} + ')(' + JSON.stringify(documentCheck) + ')'
           );
@@ -159,7 +170,7 @@ app.on('browser-window-created', (_event, win) => {
     }, 5000);
   });
 });
-setTimeout(() => finish(1, 'startup/rendering exceeded its deadline'), ${documentCheck ? 60000 : 30000});
+setTimeout(() => finish(1, 'startup/rendering exceeded its deadline'), ${readingCheck ? 150000 : documentCheck ? 60000 : 30000});
 import(pathToFileURL(join(appRoot, 'out/main/index.js')).href).catch(error => finish(1, error.stack));
 `);
 
@@ -187,7 +198,7 @@ try {
     if (process.platform === 'win32') {
       spawn('taskkill', ['/pid', String(child.pid), '/f', '/t'], { stdio: 'ignore', windowsHide: true });
     } else child.kill('SIGKILL');
-  }, documentCheck ? 70000 : 40000);
+  }, readingCheck ? 160000 : documentCheck ? 70000 : 40000);
   try {
     const code = await new Promise((resolveExit, reject) => {
       child.once('error', reject);
