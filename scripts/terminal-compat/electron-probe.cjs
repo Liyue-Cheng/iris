@@ -225,7 +225,10 @@ async function runDialogUi() {
     await dialogClick('Match case');
     await dialogUntil(value => /^\d\/2$/.test(value.counter), 'Case-sensitive search did not exclude uppercase match');
     await call('agentDialogFocus', 'search');
-    key('A', accelerator); typeText('absent');
+    // Synthetic Cmd+A does not reliably invoke the native Edit menu on macOS.
+    win.webContents.selectAll();
+    await dialogUntil(value => value.querySelected, 'Search query was not selected for replacement');
+    typeText('absent');
     state = await dialogUntil(value => value.query === 'absent' && value.counter === 'No matches', 'No-match search did not update UI');
     assert.equal(state.nextDisabled, true); assert.equal(state.previousDisabled, true);
     key('ESC');

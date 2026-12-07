@@ -98,6 +98,7 @@ export const agentDialogApi = {
       terminalReady: !!textarea && textarea.closest('.xterm')?.parentElement?.style.opacity !== '0',
       terminalFocused: !!textarea && document.activeElement === textarea,
       search: !!bar, searchFocused: !!searchInput && document.activeElement === searchInput,
+      querySelected: !!searchInput?.value && searchInput.selectionStart === 0 && searchInput.selectionEnd === searchInput.value.length,
       query: searchInput?.value ?? '', counter: bar?.querySelector('span')?.textContent ?? '',
       matchCase: bar ? button('Match case').getAttribute('aria-pressed') === 'true' : false,
       previousDisabled: bar ? button('Previous match').disabled : null,
