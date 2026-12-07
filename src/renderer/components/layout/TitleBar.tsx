@@ -41,7 +41,7 @@ const THEME_LABELS: Record<ThemeId, { label: string; icon: typeof Moon }> = {
   'saas-light': { label: 'SaaS Light', icon: Sun },
   'saas-dark': { label: 'SaaS Dark', icon: Moon },
   cutie: { label: 'Cutie', icon: Sun },
-  business: { label: 'Business', icon: Moon },
+  business: { label: 'Nord', icon: Moon },
   'one-dark-pro': { label: 'One Dark Pro', icon: Moon },
   dracula: { label: 'Dracula', icon: Moon },
   'tokyo-night': { label: 'Tokyo Night', icon: Moon },

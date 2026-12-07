@@ -102,7 +102,9 @@ it('a missing manifest leads with manual download and keeps a retry as secondary
 it('shows download progress with a cancel action', async () => {
   mocks.state = { mode: 'install', phase: 'downloading', currentVersion: '1.0.0', version: '1.1.0', percent: 42, transferred: 42_000_000, total: 100_000_000, bytesPerSecond: 2_000_000 };
   await render();
-  expect(host.querySelector('progress')).not.toBeNull();
+  const bar = host.querySelector('[role="progressbar"]');
+  expect(bar).not.toBeNull();
+  expect(bar!.getAttribute('aria-valuenow')).toBe('42');
   expect(host.textContent).toContain('42%');
   await act(async () => button('updates.cancelDownload')!.click());
   expect(mocks.invoke).toHaveBeenCalledWith(CHANNELS.APP_UPDATE_CANCEL_DOWNLOAD);
@@ -133,7 +135,7 @@ it.each(['zh-CN', 'en-US'])('renders actual version text and accessible progress
     expect(host.textContent).toContain('1.2.0');
     expect(host.innerHTML).not.toContain('{{');
     if (phase === 'downloading') {
-      expect(host.querySelector('progress')!.getAttribute('aria-label')).toContain('1.2.0');
+      expect(host.querySelector('[role="progressbar"]')!.getAttribute('aria-label')).toContain('1.2.0');
     }
   }
 });

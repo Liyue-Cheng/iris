@@ -31,7 +31,7 @@ const THEME_META: Record<ThemeId, { label: string; icon: typeof Moon; toneKey: T
   'saas-light': { label: 'SaaS Light', icon: Sun, toneKey: 'settings.light' },
   'saas-dark': { label: 'SaaS Dark', icon: Moon, toneKey: 'settings.dark' },
   'cutie': { label: 'Cutie', icon: Sun, toneKey: 'settings.lightKawaii' },
-  'business': { label: 'Business', icon: Moon, toneKey: 'settings.dark' },
+  'business': { label: 'Nord', icon: Moon, toneKey: 'settings.dark' },
   'one-dark-pro': { label: 'One Dark Pro', icon: Moon, toneKey: 'settings.dark' },
   'dracula': { label: 'Dracula', icon: Moon, toneKey: 'settings.dark' },
   'tokyo-night': { label: 'Tokyo Night', icon: Moon, toneKey: 'settings.dark' },
