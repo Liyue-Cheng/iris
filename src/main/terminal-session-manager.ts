@@ -47,6 +47,7 @@ import type {
 import type { SettingsManager } from './settings-manager';
 import { createPlatformServices, type PlatformServices } from './platform';
 import { buildSpawnEnv, injectTerminalHintEnv, validateDimensions } from './pty-utils';
+import { isUsableTerminalViewport } from '@shared/terminal/viewport-size';
 import { childEnvironment } from './platform/child-env';
 import { logger } from './logger';
 import { mainT } from './i18n';
@@ -126,6 +127,7 @@ export class TerminalSessionError extends Error {
   constructor(
     public readonly code:
       | 'SessionNotFound'
+      | 'ReplayAttachmentExpired'
       | 'AgentNotFound'
       | 'CwdNotAccessible'
       | 'PtySpawnFailed'
@@ -711,6 +713,7 @@ export class TerminalSessionManager extends EventEmitter {
     cols: number,
     rows: number,
     attachmentId?: string,
+    preserveSize = false,
   ): Promise<SessionReplaySnapshot> {
     const record = this.sessions.get(sessionId);
     const requestedAt = performance.now();
@@ -720,14 +723,15 @@ export class TerminalSessionManager extends EventEmitter {
     const assertCurrent = (): void => {
       // Unattached internal checkpoints (diagnostics/tests) keep their existing
       // semantics. Renderer requests belong to exactly one mounted view.
-      if (!isCurrent()) throw new Error('Terminal replay attachment is no longer current');
+      if (!isCurrent()) throw new TerminalSessionError('ReplayAttachmentExpired', 'Terminal replay attachment is no longer current');
     };
     record?.recorder.record('replay-requested', { cols, rows, attachmentId: attachmentId ?? null });
     return this.replayCoordinator.run(sessionId, async () => {
       try {
         assertCurrent();
         record?.recorder.record('replay-started', { cols, rows, queueMs: performance.now() - requestedAt });
-        const replay = await this.prepareReplayNow(sessionId, cols, rows, assertCurrent);
+        const keepGrid = preserveSize || (attachmentId !== undefined && !isUsableTerminalViewport(cols, rows));
+        const replay = await this.prepareReplayNow(sessionId, cols, rows, assertCurrent, keepGrid);
         assertCurrent();
         record?.recorder.record('replay-completed', {
           lastSeq: replay.lastSeq,
@@ -749,6 +753,7 @@ export class TerminalSessionManager extends EventEmitter {
     cols: number,
     rows: number,
     assertCurrent: () => void,
+    preserveSize: boolean,
   ): Promise<SessionReplaySnapshot> {
     const managed = this.sessions.get(sessionId);
     if (!managed) {
@@ -756,10 +761,16 @@ export class TerminalSessionManager extends EventEmitter {
       return { data: '', lastSeq: -1, ...dims };
     }
     const mirror = managed.mirror;
-    const dims = validateDimensions(cols, rows);
 
     managed.activity.noteResize();
+    // An unparsed DECSET/DECRST 1049 can change whether ConPTY needs a nudge.
+    if (managed.pty && mirror.diagnostics.pendingBytes > 0) {
+      const drained = await mirror.fence(REPLAY_FENCE_CAP_MS);
+      assertCurrent();
+      if (!drained) throw new Error('Terminal mirror timed out before replay resize');
+    }
     const altBufferActive = mirror.activeBufferType === 'alternate';
+    const dims = preserveSize ? { cols: managed.info.cols, rows: managed.info.rows } : validateDimensions(cols, rows);
     if (managed.pty && altBufferActive) {
       const redrawDeadline = Date.now() + REPLAY_REDRAW_CAP_MS;
       managed.activity.suppressResizeOutputUntil(redrawDeadline + RESIZE_QUIET_MS);
@@ -795,7 +806,7 @@ export class TerminalSessionManager extends EventEmitter {
             `output=${targetResult.sawOutput} elapsed=${targetResult.elapsedMs}ms`,
         );
       }
-    } else {
+    } else if (!preserveSize) {
       // Normal buffers can be reflowed authoritatively by xterm itself. Exited
       // sessions also have no process left to redraw, so only resize the mirror.
       this.applyDimensions(managed, dims.cols, dims.rows, true);

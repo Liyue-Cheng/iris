@@ -2350,6 +2350,17 @@ describe('Iris Agent terminal replay boundaries', () => {
     } finally { release(); await test.dispose(); }
   });
 
+  it('keeps the Agent mirror size until a mounted dialog has a usable viewport', async () => {
+    const test = fixture();
+    try {
+      for (const [cols, preserveSize] of [[2, false], [120, true]] as const) {
+        const replay = await test.manager.replayTerminal(test.scope, 'session-replay', 'terminal-replay', cols, 30, preserveSize);
+        expect(replay.continuationState).toMatchObject({ cols: 80, rows: 24 });
+      }
+      expect(test.terminal.resize).not.toHaveBeenCalled();
+    } finally { await test.dispose(); }
+  });
+
   it('rechecks the terminal owner after a queued replay waits for a failed predecessor', async () => {
     const test = fixture();
     let reject!: (error: Error) => void;

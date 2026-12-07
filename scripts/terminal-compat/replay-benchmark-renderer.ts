@@ -63,7 +63,7 @@ async function run(serialized: string, count: number) {
           if (renderer === 'webgl' && (!gl || gl.isContextLost())) throw new Error('Requested WebGL is unavailable');
           const runtime = new TerminalSessionRuntime('benchmark', { root: 'benchmark', generation: 1 });
           runtime.transition({ type: 'ATTACH' });
-          const viewport = new TerminalViewportController({ fit() {} }, 150);
+          const viewport = new TerminalViewportController({ fit: () => true }, 150);
           let resolveReveal!: () => void;
           const revealed = new Promise<void>(resolve => { resolveReveal = resolve; });
           const warnings: string[] = [];
@@ -76,6 +76,7 @@ async function run(serialized: string, count: number) {
             requestReplay: async () => snapshot, acknowledge: async () => undefined,
           } as unknown as TerminalTransport, {
             get cols() { return term.cols; }, get rows() { return term.rows; },
+            resize: (cols: number, rows: number) => term.resize(cols, rows),
             write: (data, callback) => term.write(data, callback), scrollToBottom: () => term.scrollToBottom(),
             beginSynchronizedReplay: () => adapter.beginSynchronizedReplay(),
             endSynchronizedReplay: callback => adapter.endSynchronizedReplay(callback),

@@ -11,7 +11,7 @@ import { TerminalMirror } from './terminal/terminal-mirror';
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
-function fixture() {
+function fixture(cols = 20, rows = 5) {
   let output!: (data: string) => void;
   const exits = new Set<(event: { exitCode: number }) => void>();
   const pty = {
@@ -24,7 +24,7 @@ function fixture() {
     agents: [{ id: 'shell', label: 'Shell', command: '' }],
     appearance: { theme: 'rose-pine' }, advanced: { activeIdleThresholdSeconds: 2 },
   }) } as unknown as SettingsManager, { spawnFn: () => pty, processTreeKillFn: null, ptyExitWaitMs: 100 });
-  const session = manager.createSession({ docPath: null, agentId: 'shell', projectRoot: process.cwd(), projectGeneration: 1, cols: 20, rows: 5 });
+  const session = manager.createSession({ docPath: null, agentId: 'shell', projectRoot: process.cwd(), projectGeneration: 1, cols, rows });
   const delivered: SessionOutputPayload[] = [];
   manager.on('sessionOutput', (payload) => delivered.push(payload));
   return { manager, session, pty, delivered, output: (data: string) => output(data) };
@@ -40,6 +40,32 @@ async function restore(term: InstanceType<typeof xtermHeadless.Terminal>, replay
 }
 
 describe('project terminal checkpoints', () => {
+  it('retains every history line across a transient two-column mount and the settled fit', async () => {
+    const f = fixture(56, 52);
+    const lines = Array.from({ length: 1400 }, (_, i) => String(i + 1).padStart(4, '0') + 'x'.repeat(105));
+    try {
+      f.output(lines.join('\r\n'));
+      f.manager.attachOutput(f.session.id, 'mounted');
+      for (const cols of [2, 57]) {
+        const replay = await f.manager.prepareReplay(f.session.id, cols, 52, 'mounted');
+        expect(replay.cols).toBe(cols === 2 ? 56 : 57);
+        const ansi = Buffer.from(replay.data, 'base64').toString();
+        expect(ansi.match(/\d{4}x{3}/g)).toEqual(lines.map(line => line.slice(0, 7)));
+      }
+      expect(f.pty.resize).not.toHaveBeenCalledWith(2, 52);
+    } finally { await f.manager.shutdown(); }
+  });
+
+  it('sees an unparsed alternate-screen transition before choosing the same-size resize', async () => {
+    const f = fixture();
+    try {
+      f.output('\x1b[?1049hTUI');
+      const replay = await f.manager.prepareReplay(f.session.id, 20, 5);
+      expect(replay.continuationState?.activeBuffer).toBe('alternate');
+      expect(vi.mocked(f.pty.resize).mock.calls).toEqual([[20, 6], [20, 5]]);
+    } finally { await f.manager.shutdown(); }
+  });
+
   it.each([1, 8])('skips %i queued stale attachments without resizing and still serves the latest view', async count => {
     const f = fixture();
     const snapshot = TerminalMirror.prototype.snapshot;
@@ -117,10 +143,13 @@ describe('project terminal checkpoints', () => {
     try {
       f.manager.attachOutput(f.session.id, 'view');
       f.output('A');
-      const pending = f.manager.prepareReplay(f.session.id, 20, 5);
-      await Promise.resolve();
-      f.output('B');
-      const replay = await pending;
+      const snapshot = TerminalMirror.prototype.snapshot;
+      vi.spyOn(TerminalMirror.prototype, 'snapshot').mockImplementationOnce(function (this: TerminalMirror, ...args) {
+        const pending = snapshot.apply(this, args);
+        f.output('B');
+        return pending;
+      });
+      const replay = await f.manager.prepareReplay(f.session.id, 20, 5);
       expect(replay.lastSeq).toBe(0);
       await vi.waitFor(() => expect(f.delivered.some((item) => item.seq === 1)).toBe(true));
       await restore(restored, replay);

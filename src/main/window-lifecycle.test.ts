@@ -297,6 +297,20 @@ describe('renderer document and terminal ownership', () => {
     expect(errorLog).toHaveBeenCalledOnce();
   });
 
+  it('rejects an expired replay quietly while keeping malformed replay requests visible', async () => {
+    const terminal = active.session();
+    const errorLog = vi.spyOn(logger, 'error').mockImplementation(() => {});
+    const payload = { sessionId: terminal.id, expectedScope: scope, cols: 80, rows: 24 };
+    await active.invoke(CHANNELS.SESSION_OUTPUT_ATTACH, { ...payload, attachmentId: 'latest' });
+    expect(await active.invoke(CHANNELS.SESSION_SCROLLBACK, { ...payload, attachmentId: 'old' }))
+      .toMatchObject({ ok: false, error: { code: 'ReplayAttachmentExpired' } });
+    expect(await active.invoke(CHANNELS.SESSION_SCROLLBACK, { ...payload, attachmentId: 'latest' }))
+      .toMatchObject({ ok: true });
+    expect(errorLog).not.toHaveBeenCalled();
+    expect(await active.invoke(CHANNELS.SESSION_SCROLLBACK, payload)).toMatchObject({ ok: false });
+    expect(errorLog).toHaveBeenCalledOnce();
+  });
+
   it.each([CHANNELS.SESSION_INPUT, CHANNELS.SESSION_RESIZE])('retires late %s quietly during and after close', async channel => {
     const terminal = active.session();
     const errorLog = vi.spyOn(logger, 'error').mockImplementation(() => {});

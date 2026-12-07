@@ -1,5 +1,6 @@
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
+import { isUsableTerminalViewport } from '@shared/terminal/viewport-size';
 import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { WebglAddon } from '@xterm/addon-webgl';
@@ -93,6 +94,13 @@ export class BrowserXtermAdapter {
     } catch {
       this.webgl = null;
     }
+  }
+
+  fitToViewport(): boolean {
+    const size = this.fit.proposeDimensions();
+    if (!size || !isUsableTerminalViewport(size.cols, size.rows)) return false;
+    this.terminal.resize(size.cols, size.rows);
+    return true;
   }
 
   updateAppearance(options: {

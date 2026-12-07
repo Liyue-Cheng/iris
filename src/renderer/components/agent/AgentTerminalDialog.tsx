@@ -23,6 +23,7 @@ import { TerminalRecoveryBanner } from '@renderer/components/terminal/TerminalRe
 import { TerminalReplayController, type TerminalRecovery } from '@renderer/terminal/replay-controller';
 import { TerminalSessionRuntime } from '@renderer/terminal/terminal-runtime';
 import { TerminalViewportController } from '@renderer/terminal/viewport-controller';
+import { isUsableTerminalViewport } from '@shared/terminal/viewport-size';
 import { createTerminalInputController } from '@renderer/terminal/input-operation';
 import type { TerminalInputController } from '@renderer/terminal/input-controller';
 import { TerminalContextMenu } from '@renderer/components/terminal/TerminalContextMenu';
@@ -72,6 +73,7 @@ function AgentTerminalPane({
   tRef.current = t;
   const settings = useSettings();
   const replayRef = useRef<TerminalReplayController | null>(null);
+  const viewportRef = useRef<TerminalViewportController | null>(null);
   const [recovery, setRecovery] = useState<TerminalRecovery | null>(null);
   const [hostRevealed, setHostRevealed] = useState(false);
   const [contextHasSelection, setContextHasSelection] = useState(false);
@@ -117,7 +119,8 @@ function AgentTerminalPane({
     const term = adapter.terminal;
     const runtime = new TerminalSessionRuntime(`${sessionId}:${terminal.id}`, scope);
     runtime.transition({ type: 'ATTACH' });
-    const viewport = new TerminalViewportController(adapter.fit, 150);
+    const viewport = new TerminalViewportController({ fit: () => adapter.fitToViewport() }, 150);
+    viewportRef.current = viewport;
     const transport = new IrisAgentTerminalTransport(sessionId, terminal.id, scope);
     const inputController = createTerminalInputController({
       runtime, transport, terminal: term, getTranslate: () => tRef.current,
@@ -135,6 +138,7 @@ function AgentTerminalPane({
     const replayController = new TerminalReplayController(runtime, transport, {
       get cols() { return term.cols; },
       get rows() { return term.rows; },
+      resize: (cols, rows) => term.resize(cols, rows),
       write: (data, callback) => term.write(data, callback),
       scrollToBottom: () => term.scrollToBottom(),
       beginSynchronizedReplay: () => adapter.beginSynchronizedReplay(),
@@ -157,7 +161,7 @@ function AgentTerminalPane({
       void transport.sendInput(data, encoding).catch(() => undefined);
     });
     const resizeDisposable = term.onResize(({ cols, rows }) => {
-      if (cols < 20 || rows < 5) return;
+      if (!isUsableTerminalViewport(cols, rows)) return;
       if (viewport.replayInProgress) return;
       void transport.resize(cols, rows).catch(() => undefined);
     });
@@ -197,6 +201,7 @@ function AgentTerminalPane({
     void replayController.start().catch(() => undefined);
     return () => {
       replayRef.current = null;
+      viewportRef.current = null;
       runtime.dispose();
       inputControllerRef.current = null;
       host.removeEventListener('paste', pasteInterceptor, true);
@@ -223,7 +228,7 @@ function AgentTerminalPane({
       fontSize: settings.appearance.terminalFontSize,
       lineHeight: settings.appearance.terminalLineHeight,
     });
-    adapter.fit.fit();
+    viewportRef.current?.requestFit();
   }, [settings]);
 
   useEffect(() => {

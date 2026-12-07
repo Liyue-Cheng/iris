@@ -71,6 +71,7 @@ import {
   getTerminalDroppedFilePath,
 } from '@renderer/terminal/terminal-transport';
 import { TerminalViewportController } from '@renderer/terminal/viewport-controller';
+import { isUsableTerminalViewport } from '@shared/terminal/viewport-size';
 import {
   BrowserXtermAdapter,
   type BrowserTerminal,
@@ -86,8 +87,6 @@ function selectionForClipboard(sel: string): string {
   return onWindows ? sel.replace(/\n/g, '\r\n') : sel;
 }
 
-const MIN_COLS = 20;
-const MIN_ROWS = 5;
 const RESIZE_DEBOUNCE_MS = 150;
 const REPLAY_CHUNK_BYTES = 16 * 1024;
 const REPLAY_FAILSAFE_MS = 5000;
@@ -394,7 +393,7 @@ export function TerminalView({ sessionId }: { sessionId: string }): JSX.Element 
     });
 
     const viewport = new TerminalViewportController(
-      { fit: () => xtermAdapter.fit.fit() },
+      { fit: () => xtermAdapter.fitToViewport() },
       RESIZE_DEBOUNCE_MS,
     );
     runtime.own(() => viewport.dispose());
@@ -455,7 +454,7 @@ export function TerminalView({ sessionId }: { sessionId: string }): JSX.Element 
     // here exactly once. XTM-8 guard: dims below 20×5 are layout-shuffle
     // noise — never told to the PTY.
     const resizeDisposable = term.onResize(({ cols, rows }) => {
-      if (cols < MIN_COLS || rows < MIN_ROWS) return;
+      if (!isUsableTerminalViewport(cols, rows)) return;
       const session = sessionStore.get().sessions.find((candidate) => candidate.id === sessionId);
       if (session) {
         setLastTerminalDims(session.projectRoot, terminalLayoutScope(session), { cols, rows });
@@ -502,6 +501,7 @@ export function TerminalView({ sessionId }: { sessionId: string }): JSX.Element 
         get rows() {
           return term.rows;
         },
+        resize: (cols, rows) => term.resize(cols, rows),
         write: (data, callback) => term.write(data, callback),
         scrollToBottom: () => term.scrollToBottom(),
         beginSynchronizedReplay: () => xtermAdapter.beginSynchronizedReplay(),

@@ -38,9 +38,10 @@ describe('browser replay continuation', () => {
         return { ...snapshot, data: Buffer.from(snapshot.data).toString('base64'), lastSeq: sequence, cols: term.cols, rows: term.rows };
       },
     } as unknown as TerminalTransport;
-    const viewport = new TerminalViewportController({ fit() {} }, 150);
+    const viewport = new TerminalViewportController({ fit: () => true }, 150);
     const controller = new TerminalReplayController(runtime, transport, {
       get cols() { return term.cols; }, get rows() { return term.rows; },
+      resize: (cols, rows) => term.resize(cols, rows),
       write: (data, done) => term.write(data, done),
       scrollToBottom: () => term.scrollToBottom(),
       beginSynchronizedReplay: () => adapter.beginSynchronizedReplay(),

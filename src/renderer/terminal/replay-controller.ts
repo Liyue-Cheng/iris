@@ -13,6 +13,7 @@ import type { XtermSnapshotState } from '@shared/terminal/xterm-snapshot-state';
 export interface ReplayTerminalPort {
   readonly cols: number;
   readonly rows: number;
+  resize(cols: number, rows: number): void;
   write(data: Uint8Array | string, callback?: () => void): void;
   scrollToBottom(): void;
   beginSynchronizedReplay(): void;
@@ -138,11 +139,11 @@ export class TerminalReplayController {
 
   async start(): Promise<void> {
     const epoch = this.runtime.capture();
-    this.viewport.requestFit(true);
+    const fitted = this.viewport.requestFit(true);
     try {
       await this.attach(epoch);
       if (!this.runtime.isCurrent(epoch)) return;
-      let replay = await this.requestReplay(epoch);
+      let replay = await this.requestReplay(epoch, !fitted);
       if (!this.runtime.isCurrent(epoch)) return;
       this.runtime.transition({ type: 'SNAPSHOT_RECEIVED' });
 
@@ -179,8 +180,17 @@ export class TerminalReplayController {
     return this.waitForReply(request, epoch, 'attachment');
   }
 
-  private async requestReplay(epoch: number): Promise<SessionReplaySnapshot> {
-    return this.waitForReply(this.transport.requestReplay(this.terminal.cols, this.terminal.rows), epoch, 'replay');
+  private async requestReplay(epoch: number, preserveSize = false): Promise<SessionReplaySnapshot> {
+    const replay = await this.waitForReply(
+      this.transport.requestReplay(this.terminal.cols, this.terminal.rows, preserveSize), epoch, 'replay',
+    );
+    if (preserveSize && this.runtime.isCurrent(epoch) &&
+      (this.terminal.cols !== replay.cols || this.terminal.rows !== replay.rows)) {
+      // Layout has not produced a usable grid. Display the authoritative
+      // session at its current size until the next real viewport measurement.
+      this.terminal.resize(replay.cols, replay.rows);
+    }
+    return replay;
   }
 
   private waitForReply<T>(request: Promise<T>, epoch: number, operation: string): Promise<T> {
@@ -213,7 +223,7 @@ export class TerminalReplayController {
     try {
       await this.attach(epoch);
       if (!this.runtime.isCurrent(epoch)) return;
-      const replay = await this.requestReplay(epoch);
+      const replay = await this.requestReplay(epoch, !this.viewport.requestFit(true));
       if (!this.runtime.isCurrent(epoch)) return;
       this.assertDimensions(replay);
       this.synchronizedReplay = true;
@@ -310,7 +320,13 @@ export class TerminalReplayController {
         if (error) reject(error);
         else resolve();
       };
-      const timer = setTimeout(() => finish(new Error('terminal snapshot parse timed out')), this.options.timeoutMs);
+      let lastProgress = performance.now();
+      const checkProgress = (): void => {
+        const remaining = this.options.timeoutMs - (performance.now() - lastProgress);
+        if (remaining <= 0) finish(new Error('terminal snapshot parse timed out'));
+        else timer = setTimeout(checkProgress, remaining);
+      };
+      let timer = setTimeout(checkProgress, this.options.timeoutMs);
       release = this.runtime.own(() => finish(new Error('terminal view disposed during replay')));
       const writeBatch = (): void => {
         if (done) return;
@@ -320,11 +336,14 @@ export class TerminalReplayController {
           while (index < end) {
             const start = index;
             index = Math.min(index + chunkBytes, end);
-            this.terminal.write(bytes.subarray(start, index), index === end ? () => {
+            const lastInBatch = index === end;
+            this.terminal.write(bytes.subarray(start, index), () => {
               if (done) return;
+              lastProgress = performance.now();
+              if (!lastInBatch) return;
               if (index === bytes.length) finish();
               else channel!.port2.postMessage(null);
-            } : undefined);
+            });
           }
         } catch (error) {
           finish(error instanceof Error ? error : new Error(String(error)));

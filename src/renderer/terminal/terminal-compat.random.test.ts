@@ -94,7 +94,7 @@ describe('seeded terminal compatibility: continuous output versus replay', () =>
       const mirror = new TerminalMirror(cols, rows, 100);
       const runtime = new TerminalSessionRuntime('random-test', { root: 'C:/random-test', generation: 1 });
       runtime.transition({ type: 'ATTACH' });
-      const viewport = new TerminalViewportController({ fit() {} }, 150);
+      const viewport = new TerminalViewportController({ fit: () => true }, 150);
       let seq = 0;
       let queuedSuffix = '';
       let lastPayload: Parameters<TerminalReplayController['onOutput']>[0] | undefined;
@@ -118,6 +118,7 @@ describe('seeded terminal compatibility: continuous output versus replay', () =>
       } as unknown as TerminalTransport;
       const controller = new TerminalReplayController(runtime, transport, {
         get cols() { return browser.cols; }, get rows() { return browser.rows; },
+        resize: (cols, rows) => browser.resize(cols, rows),
         write: (data, done) => browser.write(data, done),
         scrollToBottom: () => browser.scrollToBottom(),
         beginSynchronizedReplay: () => adapter.beginSynchronizedReplay(),

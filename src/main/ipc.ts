@@ -168,7 +168,8 @@ export function registerIpcHandler(channel: string, handler: RawIpcHandler): voi
       const retiredSessionIo = (channel === CHANNELS.SESSION_INPUT || channel === CHANNELS.SESSION_RESIZE) &&
         (serialized.code === 'SessionClosing' ||
           (serialized.code === 'SessionNotFound' && Boolean((serialized.details as { lastClosure?: unknown } | undefined)?.lastClosure)));
-      if (!retiredSessionIo) logger.error(
+      const expiredReplay = channel === CHANNELS.SESSION_SCROLLBACK && serialized.code === 'ReplayAttachmentExpired';
+      if (!retiredSessionIo && !expiredReplay) logger.error(
         'ipc',
         `${channel} failed code=${serialized.code} request=${serialized.requestId} incident=${serialized.incidentId}` +
           (serialized.correlationId ? ` correlation=${serialized.correlationId}` : '') +
@@ -1597,12 +1598,12 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
     CHANNELS.IRIS_AGENT_TERMINAL_REPLAY,
     (
       event,
-      payload: { sessionId: string; terminalId: string; cols: number; rows: number } & ProjectScopedPayload,
+      payload: { sessionId: string; terminalId: string; cols: number; rows: number; preserveSize?: boolean } & ProjectScopedPayload,
     ): Promise<IrisAgentTerminalReplay> => {
       const ctx = requireContext(event);
       const scope = requireProjectScope(ctx, payload, CHANNELS.IRIS_AGENT_TERMINAL_REPLAY);
       return ctx.agentSessionManager.replayTerminal(
-        scope, payload.sessionId, payload.terminalId, payload.cols, payload.rows,
+        scope, payload.sessionId, payload.terminalId, payload.cols, payload.rows, payload.preserveSize,
       );
     },
   );
@@ -1872,7 +1873,7 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
     CHANNELS.SESSION_SCROLLBACK,
     (
       event,
-      payload: { sessionId: string; attachmentId: string; cols: number; rows: number } & ProjectScopedPayload,
+      payload: { sessionId: string; attachmentId: string; cols: number; rows: number; preserveSize?: boolean } & ProjectScopedPayload,
     ) => {
       const ctx = requireContext(event);
       const scope = requireProjectScope(ctx, payload, CHANNELS.SESSION_SCROLLBACK);
@@ -1885,6 +1886,7 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
         payload.cols,
         payload.rows,
         payload.attachmentId,
+        payload.preserveSize,
       );
     },
   );
