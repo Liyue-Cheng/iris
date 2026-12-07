@@ -9,6 +9,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import type { DocContent, IrisScanResult, ProjectScope } from '@shared/types';
 import { CHANNELS } from '@shared/protocol';
 import { healthStore } from '@renderer/stores/health-store';
+import { documentNavigationStore } from '@renderer/stores/document-navigation-store';
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), dispatch: vi.fn() }));
 vi.mock('@renderer/cpu', () => ({ pipeline: { dispatch: mocks.dispatch } }));
@@ -143,11 +144,55 @@ describe('repeated navigation to a document that is still loading', () => {
     const first = store.selectDoc(A);
     await until(() => reads().length === 1);
     const jump = store.navigateDoc({ path: A, fragment: 'heading' });
+    expect(documentNavigationStore.getPending(A)).toBe(true);
     pending.get(A)!.resolve(content(A));
 
     await expect(jump).resolves.toBe(true);
     await first;
     expect(store.get().docLoading).toBe(false);
+    expect(editor.get()?.path).toBe(A);
+    expect(documentNavigationStore.getPending(A)).toBe(false);
+    expect(documentNavigationStore.get()).toMatchObject({ path: A, fragment: 'heading', generation: editor.get()!.generation });
+  });
+
+  it('cancels a pending fragment when another navigation supersedes it', async () => {
+    const pending = new Map<string, ReturnType<typeof deferred<DocContent>>>();
+    routeReads(pending);
+    const jump = store.navigateDoc({ path: A, fragment: 'heading' });
+    await until(() => reads().length === 1);
+    const select = store.selectDoc(B);
+    expect(documentNavigationStore.getPending(A)).toBe(false);
+    await until(() => reads().length === 2);
+    pending.get(A)!.resolve(content(A));
+    pending.get(B)!.resolve(content(B));
+    await expect(jump).resolves.toBe(false);
+    await expect(select).resolves.toBe(true);
+    expect(documentNavigationStore.get()).toBeNull();
+  });
+
+  it('keeps the existing session when a save prevents fragment navigation', async () => {
+    mocks.invoke.mockResolvedValue(content(A));
+    await store.selectDoc(A);
+    const current = editor.get();
+    vi.spyOn(editor, 'flushBeforeSwitch').mockResolvedValue(false);
+    await expect(store.navigateDoc({ path: B, fragment: 'heading' })).resolves.toBe(false);
+    expect(documentNavigationStore.getPending(B)).toBe(false);
+    expect(documentNavigationStore.get()).toBeNull();
+    expect(editor.get()).toBe(current);
+  });
+
+  it('discards a pending read when a confirmed deletion retires its path', async () => {
+    const pending = new Map<string, ReturnType<typeof deferred<DocContent>>>();
+    routeReads(pending);
+    const opening = store.selectDoc(A);
+    await until(() => reads().length === 1);
+    store.forgetDeletedDocuments(scope, A);
+    pending.get(A)!.resolve(content(A));
+    await expect(opening).resolves.toBe(false);
+    expect(editor.get()).toBeNull();
+    // Recreating the path starts its own read.
+    mocks.invoke.mockResolvedValue(content(A));
+    await expect(store.selectDoc(A)).resolves.toBe(true);
     expect(editor.get()?.path).toBe(A);
   });
 

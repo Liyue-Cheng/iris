@@ -6,6 +6,16 @@ afterEach(() => {
 });
 
 describe('TerminalViewportController', () => {
+  it('reports a deferred fit only after the host has a usable grid', () => {
+    const fit = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const viewport = new TerminalViewportController({ fit }, 150);
+    viewport.requestFit();
+    expect(viewport.applyDeferredDuringReplay()).toBe(false);
+    viewport.requestFit();
+    expect(viewport.applyDeferredDuringReplay()).toBe(true);
+    expect(viewport.applyDeferredDuringReplay()).toBe(false);
+  });
+
   it('gates normal fits during replay and applies one deferred fit on completion', () => {
     const fit = vi.fn();
     const viewport = new TerminalViewportController({ fit }, 150);

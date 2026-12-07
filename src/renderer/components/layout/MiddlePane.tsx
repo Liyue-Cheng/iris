@@ -1,6 +1,5 @@
 /**
- * Middle pane dispatcher — the two levels of 软件定义书 §5: type-level
- * collection views vs the single-doc view.
+ * Selects the collection view or the editor for the current document.
  */
 import { useProject } from '@renderer/stores/project-store';
 import { DocView } from '@renderer/components/doc/DocView';

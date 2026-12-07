@@ -1,10 +1,7 @@
 /**
  * @file stores/settings-store.ts
- * @purpose Renderer-side settings projection. CQRS boundary
- *   (technical-design.md): this store only REFLECTS the world — initial load
- *   via the bridge + evt:settings:changed broadcasts. CHANGING settings goes
- *   through the pipeline (`settings.update` instruction), never through this
- *   file.
+ * @purpose Renderer-side settings projection. Load settings through the bridge and
+ *   apply evt:settings:changed broadcasts. Writes go through settings.update.
  *
  * Applying appearance (data-theme attribute, font variable) lives here too:
  * projecting state onto the DOM is part of reflecting the world.

@@ -4,10 +4,8 @@
 `@milkdown/plugin-listener`）。这是**精确到当前安装版本**的权威清单——官网 milkdown.dev
 是前端渲染页，直接抓正文抓不到，类型定义才是真相。
 
-> 关键结论：**Crepe/Milkdown/ProseMirror 都没有"保存/恢复滚动位置"的 API。**
-> 正确姿势是：用 `editorViewCtx` 拿到 ProseMirror `EditorView` → `view.dom`（即
-> `.ProseMirror` contentEditable 元素）→ 走标准 DOM 滚动（找滚动祖先、读写
-> `scrollTop`）。滚动是 DOM 的事，编辑器只负责把 view/DOM 句柄交给你。
+> Iris 从 `editorViewCtx` 获取 ProseMirror 的 `EditorView`，使用它的文档坐标和
+> 实际滚动容器恢复阅读位置。第 6 节说明了如何处理重新排版和外部改稿。
 
 ---
 
@@ -141,19 +139,22 @@ crepe.on((listener) => {
 
 ---
 
-## 6. 滚动记忆该怎么做（结论）
+## 6. Iris 如何恢复阅读位置
 
-没有现成 API。做法：
+Crepe 创建后通过 `editorViewCtx` 取得 ProseMirror 的 `EditorView`。富文本适配器使用
+`posAtCoords` 读取靠近视口上沿的文档位置，使用 `coordsAtPos` 测量该位置换行后的高度。
+图片等独立渲染的块使用块的边界和块内可见比例。富文本的滚动容器是 `.crepe-host`，
+源码的滚动容器是 CodeMirror 的 `view.scrollDOM`。[编辑器适配器](../src/renderer/lib/reading-adapters.ts)
 
-1. `await crepe.create()` 后，`const view = crepe.editor.action(ctx => ctx.get(editorViewCtx))`。
-2. 不硬找某个固定滚动层。当前实现统一走
-   `src/renderer/lib/scroll-memory.ts` 的 `attachScrollMemory({ key, content })`：
-   保存时在 `document` 捕获 `scroll`，只接受 `e.target.contains(content)` 的祖先
-   滚动；恢复时从 `content` 往上对可滚祖先链式写入 `scrollTop`。
-3. 恢复期间必须禁止保存。程序写 `scrollTop` 也会触发 `scroll`，而异步布局未完成时
-   写入会被 clamp 成偏小值；如果这时回存，就会产生“每次切回都上漂”的棘轮。
-4. 重新挂载后跨帧恢复，直到内容高度连续稳定几帧或达到兜底上限。Crepe resolve
-   create() 后 DOM 可取，但排版仍可能继续改变 `scrollHeight`。
+视图可测时采样，组件卸载时使用最后一次有效样本。相同内容直接恢复模型位置；
+有改动时，只有原文及上下文在新旧版本均可唯一定位才恢复，其他情况回文首。
+项目、文档路径和显示模式决定缓存归属。[锚点解析](../src/renderer/lib/reading-position.ts)
 
-源码模式（CodeMirror 6）反而有现成滚动句柄：`view.scrollDOM`（即 `.cm-scroller`），
-直接读写它的 `scrollTop` 即可。
+在同一正文面板切换 Markdown 文档或源码时，Iris 保留上一幅正文并禁用交互。新编辑器在最终尺寸下排版，
+确认目标位置后才显示。CodeMirror 需要先排出远端目标行。明确的片段跳转由片段处理完成后显示，
+折叠的正文面板则等到有可用高度再开始定位。[正文切换](../src/renderer/components/doc/DocView.tsx)
+
+首轮定位后，Iris 在最多一秒的校正期内按实际距离处理迟到的排版。如目标在期限内始终无法显示，
+优先尝试独立块的起点，再尝试文首。源码连首行也无法排出时，正文面板显示读取错误。
+用户滚动、编辑或明确跳转后立即结束校正。异步排版产生的临时像素值不会覆盖已保存的目标。
+[视口生命周期](../src/renderer/lib/scroll-memory.ts)

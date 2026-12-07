@@ -5,6 +5,7 @@ import {
 } from '@milkdown/kit/component/code-block';
 import { codeBlockSchema } from '@milkdown/kit/preset/commonmark';
 import { $view } from '@milkdown/kit/utils';
+import { forceParsing, language } from '@codemirror/language';
 
 const RETAINED_CODE_BLOCK = Symbol('iris.retained-code-block');
 const COPY_FEEDBACK_ATTRIBUTE = 'data-copy-feedback';
@@ -12,6 +13,26 @@ const COPY_FEEDBACK_ATTRIBUTE = 'data-copy-feedback';
 export const CODE_BLOCK_COPY_FEEDBACK_MS = 1500;
 
 type LanguageDescription = CodeBlockConfig['languages'][number];
+
+const paintChecks = new WeakMap<Element, () => boolean>();
+
+/** Milkdown replaces a placeholder after its first intersection callback.
+ * Keep the outgoing document painted while the visible code is prepared. */
+export function visibleCodeBlocksReady(scroller: HTMLElement): boolean {
+  const blocks = scroller.getElementsByClassName('milkdown-code-block');
+  if (!blocks.length) return true;
+  const viewport = scroller.getBoundingClientRect();
+  for (const element of blocks) {
+    const box = element.getBoundingClientRect();
+    if (!box.height || box.bottom <= viewport.top || box.top >= viewport.bottom ||
+        box.right <= viewport.left || box.left >= viewport.right) continue;
+    if (paintChecks.get(element)?.() === false) return false;
+    // Measuring an embedded editor can change the height used to position
+    // the outer document. Let the caller place its reading point again.
+    if (element.getBoundingClientRect().height !== box.height) return false;
+  }
+  return true;
+}
 
 /**
  * Milkdown owns the copy button markup, so keep the transient success state
@@ -62,6 +83,7 @@ export function attachCodeBlockCopyFeedback(
  */
 class LanguageLoader {
   private readonly byAlias = new Map<string, LanguageDescription>();
+  private readonly pending = new Set<LanguageDescription>();
 
   constructor(private readonly languages: LanguageDescription[]) {
     languages.forEach((language) => {
@@ -73,11 +95,17 @@ class LanguageLoader {
     return this.languages.map(({ name, alias }) => ({ name, alias }));
   }
 
+  isLoading(name: string): boolean {
+    const language = this.byAlias.get(name.toLowerCase());
+    return !!language && this.pending.has(language);
+  }
+
   load(languageName: string) {
     const language = this.byAlias.get(languageName.toLowerCase());
     if (!language) return Promise.resolve(undefined);
     if (language.support) return Promise.resolve(language.support);
-    return language.load();
+    this.pending.add(language);
+    return language.load().finally(() => this.pending.delete(language));
   }
 }
 
@@ -156,6 +184,22 @@ export const stableCodeBlockView = $view(codeBlockSchema.node, (ctx) => {
     // though its constructor is public. This local adapter has the same API.
     const block = new CodeMirrorBlock(node, view, getPos, loader as never, config);
     retainInitializedCodeBlock(block);
+    paintChecks.set(block.dom, () => {
+      if (!block.cm || loader.isLoading(block.language.value)) return false;
+      if (block.language.value.trim().toLowerCase() === 'mermaid') {
+        return !!block.dom.querySelector('.mermaid-preview');
+      }
+      if (block.cm.dom.offsetHeight) {
+        // Flush the inner CM's estimated line heights/virtual viewport at
+        // the actual scroll position, without moving its selection or focus.
+        block.cm.requestMeasure();
+        block.cm.lineBlockAtHeight(0);
+        // Loading a grammar doesn't parse the restored viewport. A deep
+        // virtualized line can otherwise paint once in plain text.
+        if (block.cm.state.facet(language) && !forceParsing(block.cm, block.cm.viewport.to, 5)) return false;
+      }
+      return true;
+    });
     return block;
   };
 });

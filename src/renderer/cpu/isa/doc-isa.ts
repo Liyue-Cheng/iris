@@ -2,7 +2,7 @@
  * @file doc-isa.ts
  * @purpose `doc.*` instructions — the write path of documents.
  *
- * Iris deviations (technical-design.md):
+ * Document write scheduling:
  * - `doc.save` is SERIAL per `doc:{path}`: rapid saves of one doc queue,
  *   different docs run concurrently.
  * - No optimistic config (local disk has no latency to hide) and no cancel

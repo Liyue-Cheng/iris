@@ -21,6 +21,8 @@ import {
   DialogTitle,
 } from '@renderer/components/ui/dialog';
 import { listAssets } from '@renderer/lib/asset-actions';
+import { projectStore } from '@renderer/stores/project-store';
+import { projectScopeState } from '@renderer/stores/project-scope-state';
 import { DEFAULT_WORKSPACE_PATH, workspaceOf } from '@shared/layout';
 
 interface DeleteTarget {
@@ -86,22 +88,25 @@ export function DeleteDocDialog(): JSX.Element | null {
 
   /** Settle the anchored sessions per branch, then delete the file. */
   const run = async (mode: 'close-sessions' | 'reanchor-root'): Promise<void> => {
-    if (busy) return;
+    const scope = projectScopeState.get();
+    if (busy || !scope) return;
     setBusy(true);
     setError(null);
     try {
       for (const s of anchored) {
         if (mode === 'close-sessions') {
-          await pipeline.dispatch('session.close', { sessionId: s.id });
+          await pipeline.dispatch('session.close', { sessionId: s.id, expectedScope: scope });
         } else {
           await pipeline.dispatch('session.reanchor', {
             sessionId: s.id,
+            expectedScope: scope,
             docPath: null,
             workspacePath: workspaceOf(t.docPath) ?? DEFAULT_WORKSPACE_PATH,
           });
         }
       }
-      await pipeline.dispatch('doc.delete', { path: t.docPath });
+      await pipeline.dispatch('doc.delete', { path: t.docPath, expectedScope: scope });
+      projectStore.forgetDeletedDocuments(scope, t.docPath);
       close();
       // Tree/editor/selection cleanup rides the watcher's unlink event —
       // the same path external deletions already take.

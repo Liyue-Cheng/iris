@@ -17,6 +17,7 @@ vi.mock('@renderer/stores/settings-store', () => ({
 }));
 
 import { editorStore } from '@renderer/stores/editor-store';
+import { projectScopeState } from '@renderer/stores/project-scope-state';
 
 const doc = (raw: string) => ({
   path: '.iris/issue/test.md',
@@ -59,6 +60,74 @@ describe('editorStore transaction coordinator', () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     editorStore.closeSession();
+    projectScopeState.set(null);
+  });
+
+  it('ignores an external read from before a close, switch or revisit of the same path', async () => {
+    const original = doc('initial');
+    const other = { ...doc('other'), path: '.iris/issue/b.md' };
+    for (const destination of [null, other, original]) {
+      editorStore.openSession(original);
+      const generation = editorStore.get()!.generation;
+      const disk = deferred();
+      const read = editorStore.handleDiskChange(original.path, async () => {
+        await disk.promise;
+        return doc('stale disk text');
+      });
+      editorStore.closeSession();
+      if (destination) editorStore.openSession(destination);
+      disk.resolve();
+      await read;
+      expect(editorStore.get()?.baselineRaw).toBe(destination?.raw);
+      expect(editorStore.get()?.generation).not.toBe(generation);
+    }
+  });
+
+  it('keeps the most recent external read of an active document', async () => {
+    const slow = deferred();
+    const path = editorStore.get()!.path;
+    const stale = editorStore.handleDiskChange(path, async () => {
+      await slow.promise;
+      return doc('older write');
+    });
+    await editorStore.handleDiskChange(path, async () => doc('newer write'));
+    slow.resolve();
+    await stale;
+    expect(editorStore.get()?.baselineRaw).toBe('newer write');
+  });
+
+  it('re-reads after a local save overtakes a watcher snapshot', async () => {
+    const current = editorStore.get()!;
+    const slow = deferred();
+    const readDisk = vi.fn()
+      .mockImplementationOnce(async () => {
+        await slow.promise;
+        return doc('obsolete external content');
+      })
+      .mockResolvedValueOnce(doc('saved draft'));
+    const read = editorStore.handleDiskChange(current.path, readDisk);
+    editorStore.finishBodyHydration(current.path, current.generation, 'old\n');
+    editorStore.setBodyFromEditor(current.path, current.generation, 'saved draft');
+    await editorStore.save();
+    slow.resolve();
+    await read;
+    expect(readDisk).toHaveBeenCalledTimes(2);
+    expect(editorStore.get()).toMatchObject({ baselineRaw: 'saved draft', dirty: false, conflict: null });
+  });
+
+  it.each(['notes.md', 'notes.html'])('reopens %s in its preferred source mode only within its own project', (name) => {
+    const page = { ...doc('sample'), path: `.iris/default/report/${name}` };
+    projectScopeState.set({ root: `test-one/${name}`, generation: 1 });
+    editorStore.openSession(page);
+    editorStore.toggleMode();
+    editorStore.openSession(doc('another page'));
+    editorStore.openSession(page);
+    expect(editorStore.get()).toMatchObject({ mode: 'source', htmlPreview: false });
+    editorStore.closeSession();
+    projectScopeState.set({ root: 'test-two', generation: 2 });
+    editorStore.openSession(page);
+    expect(editorStore.get()).toMatchObject(name.endsWith('.html')
+      ? { htmlPreview: true } : { mode: 'wysiwyg' });
   });
 
   it('ignores Crepe updates until hydration finishes', () => {
@@ -78,6 +147,52 @@ describe('editorStore transaction coordinator', () => {
     editorStore.finishBodyHydration(current.path, current.generation, 'old\n');
 
     await expect(editorStore.save()).resolves.toEqual({ status: 'noop' });
+    expect(mocks.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('flushes the live editor before leaving, including input typed during the save', async () => {
+    const current = editorStore.get()!;
+    editorStore.finishBodyHydration(current.path, current.generation, 'old\n');
+    let latest: string | null = 'just typed\n';
+    editorStore.registerBodyFlush(current.path, current.generation, () => {
+      const body = latest;
+      latest = null;
+      return body;
+    });
+    const disk = deferred();
+    mocks.dispatch.mockReturnValueOnce(disk.promise);
+    const leave = editorStore.flushBeforeSwitch();
+    expect(mocks.dispatch).toHaveBeenCalledWith('doc.save', {
+      path: current.path, content: 'just typed\n', expectedContent: 'old\n',
+    });
+    latest = 'more input\n';
+    disk.resolve();
+    await expect(leave).resolves.toBe(true);
+    expect(mocks.dispatch).toHaveBeenLastCalledWith('doc.save', {
+      path: current.path, content: 'more input\n', expectedContent: 'just typed\n',
+    });
+    expect(editorStore.get()).toMatchObject({ dirty: false, baselineRaw: 'more input\n' });
+  });
+
+  it('detects unseen typing before accepting external content and ignores stale readers', async () => {
+    const previous = editorStore.get()!;
+    const stale = vi.fn(() => 'previous visit');
+    const unregister = editorStore.registerBodyFlush(previous.path, previous.generation, stale);
+    editorStore.openSession(doc('fresh\n'));
+    const current = editorStore.get()!;
+    editorStore.finishBodyHydration(current.path, current.generation, 'fresh\n');
+    const read = vi.fn<() => string | null>().mockReturnValueOnce('unsaved typing\n').mockReturnValue(null);
+    editorStore.registerBodyFlush(current.path, current.generation, read);
+    unregister();
+    await editorStore.handleDiskChange(current.path, async () => doc('fresh\n'));
+    expect(read).not.toHaveBeenCalled();
+    await editorStore.handleDiskChange(current.path, async () => doc('external\n'));
+    expect(stale).not.toHaveBeenCalled();
+    expect(editorStore.get()).toMatchObject({
+      dirty: true, generation: current.generation, bodyCurrent: 'unsaved typing\n',
+      conflict: { raw: 'external\n' },
+    });
+    await expect(editorStore.flushBeforeSwitch()).resolves.toBe(false);
     expect(mocks.dispatch).not.toHaveBeenCalled();
   });
 

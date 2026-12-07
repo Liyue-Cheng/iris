@@ -1,6 +1,5 @@
 /**
- * The issue panel — a Linear-style management list (软件定义书 §5 中栏:
- * issue 是重头戏). Rebuilt round-5:
+ * The issue collection view:
  *   - one shared data-grid layout keeps every row aligned while metadata uses
  *     centered inner content tracks inside responsive outer column slots.
  *   - group-by (status/workspace/none) with sticky collapsible

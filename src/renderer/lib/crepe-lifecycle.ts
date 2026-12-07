@@ -26,6 +26,7 @@ export function mountCrepeSerially(opts: {
   root: HTMLElement;
   crepe: AsyncCrepeLike;
   onCreated?: () => void;
+  onError?: (err: unknown) => void;
   label?: string;
 }): CrepeLifecycle {
   const { root, crepe, onCreated, label = 'editor' } = opts;
@@ -50,6 +51,7 @@ export function mountCrepeSerially(opts: {
         }
       } catch (err) {
         reportCrepeLifecycleError(`${label}: create failed`, err);
+        if (!stopped) opts.onError?.(err);
       } finally {
         if (created) {
           try {

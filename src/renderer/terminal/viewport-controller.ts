@@ -1,5 +1,6 @@
 export interface ViewportFitPort {
-  fit(): void;
+  /** False while the host has no usable grid. */
+  fit(): boolean;
 }
 
 export class TerminalViewportController {
@@ -18,16 +19,17 @@ export class TerminalViewportController {
     return this.replaying;
   }
 
-  requestFit(allowDuringReplay = false): void {
-    if (this.disposed) return;
+  requestFit(allowDuringReplay = false): boolean {
+    if (this.disposed) return false;
     if (this.replaying && !allowDuringReplay) {
       this.deferred = true;
-      return;
+      return false;
     }
     try {
-      this.port.fit();
+      return this.port.fit();
     } catch {
       // Layout can temporarily have zero dimensions.
+      return false;
     }
   }
 
@@ -57,8 +59,7 @@ export class TerminalViewportController {
   applyDeferredDuringReplay(): boolean {
     if (!this.deferred) return false;
     this.deferred = false;
-    this.requestFit(true);
-    return true;
+    return this.requestFit(true);
   }
 
   beginResync(): void {

@@ -174,6 +174,88 @@ async function runRenderer(renderer) {
     console.error(`[terminal-electron] ${renderer}: ${result.error}`);
   } finally { await call('dispose'); }
 }
+function key(keyCode, modifiers = []) {
+  win.webContents.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
+  win.webContents.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
+}
+async function dialogUntil(predicate, message) {
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    const state = await call('agentDialogState');
+    if (predicate(state)) return state;
+    await sleep(30);
+  }
+  throw new Error(`${message}: ${JSON.stringify(await call('agentDialogState'))}`);
+}
+async function dialogClick(label) {
+  const point = await call('agentDialogPoint', label);
+  win.webContents.sendInputEvent({ type: 'mouseDown', ...point, button: 'left', clickCount: 1 });
+  win.webContents.sendInputEvent({ type: 'mouseUp', ...point, button: 'left', clickCount: 1 });
+}
+function typeText(text) {
+  for (const char of text) {
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: char.toUpperCase() });
+    win.webContents.sendInputEvent({ type: 'char', keyCode: char });
+    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: char.toUpperCase() });
+  }
+}
+async function runDialogUi() {
+  const result = { status: 'PASS', checks: [] };
+  report.dialogUi = result;
+  const accelerator = [process.platform === 'darwin' ? 'meta' : 'control'];
+  try {
+    await call('agentDialogMount');
+    await dialogUntil(state => state.terminalReady && state.replayCalls > 0, 'Agent terminal replay did not reveal');
+    win.webContents.focus();
+    await call('agentDialogFocus', 'terminal');
+    key('ESC');
+    await dialogUntil(state => state.inputs.join('') === '\x1b', 'Escape did not reach terminal transport');
+    await sleep(50);
+    assert.equal((await call('agentDialogState')).closeCalls, 0, 'Terminal Escape dismissed Agent dialog');
+    key('F', accelerator);
+    await dialogUntil(state => state.searchFocused, 'Ctrl/Cmd+F did not focus production search input');
+    typeText('needle');
+    let state = await dialogUntil(value => /^\d\/3$/.test(value.counter), 'Search result counter did not report all matches');
+    assert.equal(state.nextDisabled, false); assert.equal(state.previousDisabled, false);
+    const first = Number(state.counter.split('/')[0]);
+    await dialogClick('Next match');
+    state = await dialogUntil(value => value.counter === `${first % 3 + 1}/3`, 'Next match did not advance result counter');
+    await dialogClick('Previous match');
+    await dialogUntil(value => value.counter === `${first}/3`, 'Previous match did not restore result counter');
+    await dialogClick('Match case');
+    await dialogUntil(value => /^\d\/2$/.test(value.counter), 'Case-sensitive search did not exclude uppercase match');
+    await call('agentDialogFocus', 'search');
+    // Synthetic Cmd+A does not reliably invoke the native Edit menu on macOS.
+    win.webContents.selectAll();
+    await dialogUntil(value => value.querySelected, 'Search query was not selected for replacement');
+    typeText('absent');
+    state = await dialogUntil(value => value.query === 'absent' && value.counter === 'No matches', 'No-match search did not update UI');
+    assert.equal(state.nextDisabled, true); assert.equal(state.previousDisabled, true);
+    key('ESC');
+    state = await dialogUntil(value => !value.search && value.terminalFocused, 'Search Escape did not close search and restore terminal focus');
+    assert.equal(state.closeCalls, 0); assert.equal(state.dialog, true);
+    assert.deepEqual(state.inputs, ['\x1b'], 'Search input or Escape leaked into the PTY');
+    result.checks.push('Real AgentTerminalDialog Escape reaches transport once without dismissal; Ctrl/Cmd+F focuses search');
+    result.checks.push('Production search counter, native next/previous and match-case buttons, no-match disabled controls');
+    result.checks.push('Search Escape only closes search, restores xterm focus and does not leak input');
+    await dialogClick('Close');
+    state = await dialogUntil(value => !value.dialog && value.detachCalls === 1, 'Close button did not unmount and detach terminal');
+    assert.equal(state.closeCalls, 1);
+    result.checks.push('Dialog close button unmounts the real terminal and detaches output exactly once');
+    await call('agentDialogDispose');
+    await call('agentDialogMount', 'task');
+    await call('agentDialogFocus', 'task');
+    key('ESC');
+    state = await dialogUntil(value => !value.dialog, 'Shared task dialog lost normal Escape dismissal');
+    assert.equal(state.closeCalls, 1);
+    result.checks.push('Shared task dialog retains normal Escape dismissal');
+    console.log(`[terminal-electron] Agent dialog UI: PASS (${result.checks.length} checks)`);
+  } catch (error) {
+    result.status = report.status = 'FAIL'; result.error = error.stack ?? String(error);
+    try { await screenshot('agent-dialog-failure'); } catch { /* Preserve assertion. */ }
+    console.error(`[terminal-electron] Agent dialog UI: ${result.error}`);
+  } finally { await call('agentDialogDispose'); }
+}
 app.whenReady().then(async () => {
   win = new BrowserWindow({ show: false, width: 1100, height: 760,
     webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false } });
@@ -182,5 +264,6 @@ app.whenReady().then(async () => {
   await win.loadFile(join(profile, 'index.html'));
   report.environment.gpuFeatures = app.getGPUFeatureStatus();
   for (const renderer of ['dom', 'webgl']) await runRenderer(renderer);
+  await runDialogUi();
   finish();
 }).catch(finish);

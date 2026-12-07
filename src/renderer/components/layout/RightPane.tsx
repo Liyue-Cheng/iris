@@ -1,10 +1,8 @@
 /**
- * Right pane — the session panel (软件定义书 §5 右栏). Sessions anchor to
- * docs; the project-root session is the unfocused fallback. Detach, not
- * dispatch: sessions stay interactive, the user walks away and comes back.
+ * The right pane hosts interactive sessions for the selected document or workspace.
  *
  * Round-3 E-1/E-2 form: the pane shows ONLY the sessions of the middle
- * pane's anchor — the selected doc's sessions, or the project-root sessions
+ * pane's anchor — the selected doc's sessions, or the workspace sessions
  * when the root node is selected (no mixing). The old session tab strip is
  * gone; the header is a terminal BANNER: click to switch between this
  * anchor's sessions (close lives in that menu), + on the right to spawn a

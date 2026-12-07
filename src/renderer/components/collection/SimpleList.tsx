@@ -1,7 +1,7 @@
 /**
- * Collection view for the remaining从简 type: misc (人类草稿). One grid row
+ * Collection view for misc documents. One grid row
  * per doc, sharing the row vocabulary with the other panels so switching
- * between them doesn't shift the layout (软件定义书 §5 — 其余类型从简).
+ * between them doesn't shift the layout.
  */
 import { useEffect, useRef } from 'react';
 import { FileWarning, Plus } from 'lucide-react';

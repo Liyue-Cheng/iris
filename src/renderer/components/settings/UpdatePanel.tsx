@@ -68,7 +68,10 @@ export function UpdatePanel(): JSX.Element {
 
   const percent = Math.round(state?.percent ?? 0);
   const size = formatSize(state?.total);
+  const transferred = formatSize(state?.transferred);
   const speed = formatSize(state?.bytesPerSecond);
+  const transfer = transferred && size ? `${transferred} / ${size}` : size;
+  const detail = [transfer, speed ? `${speed}/s` : null].filter(Boolean).join(' · ');
 
   const primary: JSX.Element | null = (() => {
     if (!state || busy || mode === 'disabled') return null;
@@ -125,15 +128,28 @@ export function UpdatePanel(): JSX.Element {
             : <p role="status" aria-live="polite">{status}</p>}
 
           {phase === 'downloading' && (
-            <div className="space-y-1.5">
-              <progress className="w-full" aria-label={t('updates.downloading', { version: state?.version })} max={100} value={state?.percent ?? 0} />
-              <div className="flex items-center justify-between text-xs text-muted-foreground">
-                <span>{size ? `${percent}% · ${size}` : `${percent}%`}</span>
-                {speed && <span>{speed}/s</span>}
+            <div className="space-y-2">
+              <div
+                role="progressbar"
+                aria-label={t('updates.downloading', { version: state?.version })}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={percent}
+                className="iris-progress"
+              >
+                <div className="iris-progress-fill" style={{ width: `${percent}%` }}>
+                  <span className="iris-progress-sheen" aria-hidden="true" />
+                </div>
               </div>
-              <Button size="sm" variant="ghost" className="-ml-2" onClick={() => run(CHANNELS.APP_UPDATE_CANCEL_DOWNLOAD)}>
-                {t('updates.cancelDownload')}
-              </Button>
+              <div className="flex items-baseline justify-between gap-3 text-xs tabular-nums text-muted-foreground">
+                <span className="text-[13px] font-medium text-foreground">{percent}%</span>
+                {detail && <span className="truncate">{detail}</span>}
+              </div>
+              <div>
+                <Button size="sm" variant="ghost" className="-ml-2 h-7 px-2 text-xs" onClick={() => run(CHANNELS.APP_UPDATE_CANCEL_DOWNLOAD)}>
+                  {t('updates.cancelDownload')}
+                </Button>
+              </div>
             </div>
           )}
 

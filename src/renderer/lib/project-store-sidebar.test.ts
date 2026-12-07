@@ -16,6 +16,7 @@ import type { DocContent, FsIrisChangedEvent, IrisScanResult, ProjectScope } fro
 import { CHANNELS } from '@shared/protocol';
 import { duplicateDocPaths } from '@shared/scan-overlay';
 import { healthStore } from '@renderer/stores/health-store';
+import { forgetReadingPositions, getSourcePreference, setSourcePreference } from './scroll-memory';
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), dispatch: vi.fn() }));
 vi.mock('@renderer/cpu', () => ({ pipeline: { dispatch: mocks.dispatch } }));
@@ -126,6 +127,7 @@ beforeEach(() => {
   healthStore.clear();
   generation += 2;
   scope = { root: 'E:/probe/sidebar', generation };
+  forgetReadingPositions(scope.root, ISSUE);
   other = { root: 'E:/probe/other', generation: generation + 1 };
   store.handleOpened({ scope, scan: scan(scope, [A, B], 10), sessions: [] });
 });
@@ -265,24 +267,39 @@ describe('finding 6: moves versus watcher unlinks', () => {
 
   it("the source's unlink during a move keeps the selection; the move then follows it", async () => {
     await openDoc(A);
+    editor.toggleMode();
     const preview = store.previewDocMove(scope, A, 'dest');
     expect(preview.ok).toBe(true);
     route({ [CHANNELS.PROJECT_SCAN]: [scan(scope, [B, MOVED_A], 11)] });
     await store.refreshFromFs(event(scope, [{ kind: 'unlink', path: A }, { kind: 'add', path: MOVED_A }]));
     expect(store.get().view).toEqual({ kind: 'doc', path: A });
+    expect(getSourcePreference(scope.root, A)).toBe(true);
 
     route({ [CHANNELS.PROJECT_SCAN]: [scan(scope, [B, MOVED_A], 12)], [CHANNELS.DOC_READ]: [content(MOVED_A)] });
     await store.followMovedDocs(scope, [{ from: A, to: MOVED_A }]);
     if (preview.ok) store.settleOp(preview.opId, 'success');
     expect(store.get().view).toEqual({ kind: 'doc', path: MOVED_A });
-    expect(editor.get()?.path).toBe(MOVED_A);
+    expect(editor.get()).toMatchObject({ path: MOVED_A, mode: 'source' });
+    expect(getSourcePreference(scope.root, A)).toBe(false);
   });
 
   it('an unlink whose path is back in the latest snapshot does not clear the selection', async () => {
     await openDoc(A);
+    editor.toggleMode();
     route({ [CHANNELS.PROJECT_SCAN]: [scan(scope, [A, B], 11)] });
     await store.refreshFromFs(event(scope, [{ kind: 'unlink', path: A }]));
     expect(store.get().view).toEqual({ kind: 'doc', path: A });
+    expect(getSourcePreference(scope.root, A)).toBe(true);
+  });
+
+  it('invalidates closed documents under a confirmed folder deletion', async () => {
+    store.handleOpened({ scope, scan: scan(scope, [A, MOVED_A], 11), sessions: [] });
+    setSourcePreference(scope.root, A, true);
+    setSourcePreference(scope.root, MOVED_A, true);
+    route({ [CHANNELS.PROJECT_SCAN]: [scan(scope, [A], 12)] });
+    await store.refreshFromFs(event(scope, [{ kind: 'unlinkDir', path: `${ISSUE}/dest` }]));
+    expect(getSourcePreference(scope.root, A)).toBe(true);
+    expect(getSourcePreference(scope.root, MOVED_A)).toBe(false);
   });
 
   it('control: a real deletion still clears the selection', async () => {

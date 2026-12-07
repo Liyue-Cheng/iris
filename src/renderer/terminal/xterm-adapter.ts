@@ -1,5 +1,6 @@
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
+import { isUsableTerminalViewport } from '@shared/terminal/viewport-size';
 import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { WebglAddon } from '@xterm/addon-webgl';
@@ -30,7 +31,10 @@ const SYNCHRONIZED_REPLAY_BEGIN = [
   '\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?1016l',
   '\x1b[?7h\x1b[?25h',
   '\x1b[r\x1b[0m\x1b(B',
-  '\x1b[2J\x1b[3J\x1b[H',
+  // ED 2 preserves history when scrollOnEraseInDisplay is enabled and can
+  // leave colored blank rows behind. Home + ED 0 erases the whole viewport
+  // unconditionally; ED 3 then discards history before the snapshot replaces it.
+  '\x1b[H\x1b[J\x1b[3J',
 ].join('');
 
 const SYNCHRONIZED_REPLAY_END = '\x1b[?2026l';
@@ -93,6 +97,13 @@ export class BrowserXtermAdapter {
     } catch {
       this.webgl = null;
     }
+  }
+
+  fitToViewport(): boolean {
+    const size = this.fit.proposeDimensions();
+    if (!size || !isUsableTerminalViewport(size.cols, size.rows)) return false;
+    this.terminal.resize(size.cols, size.rows);
+    return true;
   }
 
   updateAppearance(options: {

@@ -3,7 +3,7 @@
  * @purpose Pipeline instantiation — the project integration layer for
  *   front-cpu (structure mirrors cutie's src/cpu/index.ts).
  *
- * Iris deviations from cutie (technical-design.md 复用 front-cpu):
+ * Pipeline configuration for the desktop renderer:
  * - `ipc` executor instead of an HTTP client (no backend; setHttpClient unused)
  * - instance-level dependency injection only, no global registries —
  *   unit-test isolation comes free
