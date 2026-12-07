@@ -11,6 +11,26 @@ describe('IrisAgentTerminalTransport', () => {
     vi.clearAllMocks();
   });
 
+  it('binds project replay to the same attachment as output delivery', async () => {
+    const invoke = vi.fn(async () => undefined);
+    vi.stubGlobal('window', { api: { windowsBuild: 26100, invoke } });
+    const scope = { root: 'C:/project', generation: 4 };
+    const transport = new ElectronTerminalTransport('terminal-1', scope, 23);
+    await transport.attach();
+    await transport.requestReplay(80, 24);
+    const attachmentId = expect.stringMatching(/^terminal-1:23:/);
+    expect(invoke).toHaveBeenNthCalledWith(2, CHANNELS.SESSION_SCROLLBACK, {
+      sessionId: 'terminal-1', attachmentId, cols: 80, rows: 24, expectedScope: scope,
+    });
+    expect(invoke).toHaveBeenNthCalledWith(1, CHANNELS.SESSION_OUTPUT_ATTACH, {
+      sessionId: 'terminal-1', attachmentId, expectedScope: scope,
+    });
+    const calls = invoke.mock.calls as unknown as Array<[string, { attachmentId: string }]>;
+    expect(calls[0]![1].attachmentId).toBe(calls[1]![1].attachmentId);
+    await new ElectronTerminalTransport('terminal-1', scope, 23).attach();
+    expect(calls[2]![1].attachmentId).not.toBe(calls[0]![1].attachmentId);
+  });
+
   it('preserves legacy mouse bytes and UTF-8 keyboard text in project-terminal IPC', async () => {
     vi.stubGlobal('window', { api: { windowsBuild: 26100 } });
     const scope = { root: 'C:/project', generation: 4 };

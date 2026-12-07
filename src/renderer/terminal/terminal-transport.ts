@@ -17,7 +17,7 @@ export interface TerminalTransport {
   attach(): Promise<void>;
   detach(): Promise<void>;
   acknowledge(seq: number): Promise<void>;
-  requestReplay(cols: number, rows: number): Promise<SessionReplaySnapshot>;
+  requestReplay(cols: number, rows: number, preserveSize?: boolean): Promise<SessionReplaySnapshot>;
   sendInput(text: string, encoding?: 'utf8' | 'binary'): Promise<void>;
   resize(cols: number, rows: number): Promise<void>;
   dispose(): void;
@@ -34,7 +34,9 @@ export class ElectronTerminalTransport implements TerminalTransport {
     private readonly scope: ProjectScope,
     epoch = 0,
   ) {
-    this.attachmentId = `${sessionId}:${epoch}`;
+    // Runtime epochs restart on renderer reload; a late replay must not become
+    // current again just because the new document reused the same epoch.
+    this.attachmentId = `${sessionId}:${epoch}:${crypto.randomUUID()}`;
   }
 
   async attach(): Promise<void> {
@@ -69,14 +71,16 @@ export class ElectronTerminalTransport implements TerminalTransport {
     });
   }
 
-  requestReplay(cols: number, rows: number): Promise<SessionReplaySnapshot> {
+  requestReplay(cols: number, rows: number, preserveSize = false): Promise<SessionReplaySnapshot> {
     return window.api.invoke<
-      { sessionId: string; cols: number; rows: number; expectedScope: ProjectScope },
+      { sessionId: string; attachmentId: string; cols: number; rows: number; preserveSize?: boolean; expectedScope: ProjectScope },
       SessionReplaySnapshot
     >(CHANNELS.SESSION_SCROLLBACK, {
       sessionId: this.sessionId,
+      attachmentId: this.attachmentId,
       cols,
       rows,
+      ...(preserveSize && { preserveSize }),
       expectedScope: this.scope,
     });
   }
@@ -154,14 +158,15 @@ export class IrisAgentTerminalTransport implements TerminalTransport {
     });
   }
 
-  async requestReplay(cols: number, rows: number): Promise<SessionReplaySnapshot> {
+  async requestReplay(cols: number, rows: number, preserveSize = false): Promise<SessionReplaySnapshot> {
     const replay = await window.api.invoke<{
-      sessionId: string; terminalId: string; cols: number; rows: number; expectedScope: ProjectScope;
+      sessionId: string; terminalId: string; cols: number; rows: number; preserveSize?: boolean; expectedScope: ProjectScope;
     }, IrisAgentTerminalReplay>(CHANNELS.IRIS_AGENT_TERMINAL_REPLAY, {
-      sessionId: this.sessionId, terminalId: this.terminalId, cols, rows, expectedScope: this.scope,
+      sessionId: this.sessionId, terminalId: this.terminalId, cols, rows, ...(preserveSize && { preserveSize }), expectedScope: this.scope,
     });
     return {
-      data: replay.data, lastSeq: replay.seq, cols, rows,
+      data: replay.data, lastSeq: replay.seq,
+      cols: replay.continuationState?.cols ?? cols, rows: replay.continuationState?.rows ?? rows,
       ...(replay.parserTail !== undefined ? { parserTail: replay.parserTail } : {}),
       ...(replay.continuationState !== undefined ? { continuationState: replay.continuationState } : {}),
     };

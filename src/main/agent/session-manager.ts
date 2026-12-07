@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { createHash, randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { isUsableTerminalViewport } from '@shared/terminal/viewport-size';
 import type { ProjectManager } from '../project-manager';
 import type { SettingsManager } from '../settings-manager';
 import { assembleAgentPrompt } from './prompt';
@@ -1221,6 +1222,7 @@ export class IrisAgentSessionManager extends EventEmitter {
     terminalId: string,
     cols: number,
     rows: number,
+    preserveSize = false,
   ): Promise<IrisAgentTerminalReplay> {
     return this.terminalReplays.run(terminalId, async () => {
       // Resolve the live owner after waiting: an earlier command may have closed it.
@@ -1231,7 +1233,7 @@ export class IrisAgentSessionManager extends EventEmitter {
       if (live?.sessionId !== sessionId) {
         throw new Error('Iris Agent terminal output is no longer persisted after the terminal exits.');
       }
-      live.terminal.resize(cols, rows);
+      if (!preserveSize && isUsableTerminalViewport(cols, rows)) live.terminal.resize(cols, rows);
       // Include output caused synchronously by resize before freezing the delivery
       // sequence. The mirror captures this boundary inside its parser callback.
       live.output.flush();

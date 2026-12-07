@@ -30,8 +30,9 @@ const env = { ...process.env, IRIS_COMPAT_PROFILE: profile, IRIS_COMPAT_OUTPUT: 
 for (const name of ['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'IRIS_DEVTOOLS', 'PORTABLE_EXECUTABLE_DIR']) delete env[name];
 try {
   await build({ entryPoints: [join(root, 'scripts/terminal-compat/electron-renderer.ts')],
-    outfile: join(profile, 'renderer.js'), bundle: true, platform: 'browser', format: 'iife',
-    alias: { '@shared': join(root, 'src/shared'), '@renderer': join(root, 'src/renderer') }, logLevel: 'silent' });
+    outfile: join(profile, 'renderer.js'), bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic',
+    alias: { '@shared': join(root, 'src/shared'), '@renderer': join(root, 'src/renderer') },
+    define: { 'import.meta.env.DEV': 'false' }, logLevel: 'silent' });
   await build({ entryPoints: [join(root, 'src/main/terminal/terminal-mirror.ts')],
     outfile: join(profile, 'mirror.cjs'), bundle: true, platform: 'node', format: 'cjs', logLevel: 'silent' });
   writeFileSync(join(profile, 'index.html'), '<!doctype html><meta charset="utf-8"><title>Terminal compatibility fixture</title><link rel="stylesheet" href="renderer.css"><style>body{margin:0;background:#171720}#terminal{margin:12px;width:1000px;height:620px}.host{width:100%;height:100%}</style><div id="terminal"></div><script src="renderer.js"></script>');

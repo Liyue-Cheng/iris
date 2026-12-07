@@ -13,6 +13,7 @@ import type { XtermSnapshotState } from '@shared/terminal/xterm-snapshot-state';
 export interface ReplayTerminalPort {
   readonly cols: number;
   readonly rows: number;
+  resize(cols: number, rows: number): void;
   write(data: Uint8Array | string, callback?: () => void): void;
   scrollToBottom(): void;
   beginSynchronizedReplay(): void;
@@ -26,6 +27,9 @@ export interface TerminalRecovery {
 }
 
 const RETRY_DELAYS_MS = [250, 1000];
+// Keep the parser's individual chunks small, but let it consume four per turn.
+// xterm also yields between chunks when its own 12 ms parse budget is spent.
+const REPLAY_BATCH_CHUNKS = 4;
 
 export class TerminalReplayController {
   private retries = 0;
@@ -135,11 +139,11 @@ export class TerminalReplayController {
 
   async start(): Promise<void> {
     const epoch = this.runtime.capture();
-    this.viewport.requestFit(true);
+    const fitted = this.viewport.requestFit(true);
     try {
       await this.attach(epoch);
       if (!this.runtime.isCurrent(epoch)) return;
-      let replay = await this.requestReplay(epoch);
+      let replay = await this.requestReplay(epoch, !fitted);
       if (!this.runtime.isCurrent(epoch)) return;
       this.runtime.transition({ type: 'SNAPSHOT_RECEIVED' });
 
@@ -162,8 +166,8 @@ export class TerminalReplayController {
       this.runtime.transition({ type: 'REPLAY_DRAINED' });
       this.finish(epoch, replay.lastSeq);
     } catch (error) {
-      this.options.warn('[terminal] scrollback replay failed; waiting for a fresh snapshot', error);
       if (!this.runtime.isCurrent(epoch)) return;
+      this.options.warn('[terminal] scrollback replay failed; waiting for a fresh snapshot', error);
       this.holdForFreshSnapshot(epoch, error);
     }
   }
@@ -176,8 +180,17 @@ export class TerminalReplayController {
     return this.waitForReply(request, epoch, 'attachment');
   }
 
-  private async requestReplay(epoch: number): Promise<SessionReplaySnapshot> {
-    return this.waitForReply(this.transport.requestReplay(this.terminal.cols, this.terminal.rows), epoch, 'replay');
+  private async requestReplay(epoch: number, preserveSize = false): Promise<SessionReplaySnapshot> {
+    const replay = await this.waitForReply(
+      this.transport.requestReplay(this.terminal.cols, this.terminal.rows, preserveSize), epoch, 'replay',
+    );
+    if (preserveSize && this.runtime.isCurrent(epoch) &&
+      (this.terminal.cols !== replay.cols || this.terminal.rows !== replay.rows)) {
+      // Layout has not produced a usable grid. Display the authoritative
+      // session at its current size until the next real viewport measurement.
+      this.terminal.resize(replay.cols, replay.rows);
+    }
+    return replay;
   }
 
   private waitForReply<T>(request: Promise<T>, epoch: number, operation: string): Promise<T> {
@@ -210,7 +223,7 @@ export class TerminalReplayController {
     try {
       await this.attach(epoch);
       if (!this.runtime.isCurrent(epoch)) return;
-      const replay = await this.requestReplay(epoch);
+      const replay = await this.requestReplay(epoch, !this.viewport.requestFit(true));
       if (!this.runtime.isCurrent(epoch)) return;
       this.assertDimensions(replay);
       this.synchronizedReplay = true;
@@ -232,8 +245,8 @@ export class TerminalReplayController {
       this.runtime.transition({ type: 'RESYNC_DONE' });
       this.finish(epoch, replay.lastSeq);
     } catch (error) {
-      this.options.warn('[terminal] history resync failed; waiting for a fresh snapshot', error);
       if (!this.runtime.isCurrent(epoch)) return;
+      this.options.warn('[terminal] history resync failed; waiting for a fresh snapshot', error);
       this.holdForFreshSnapshot(epoch, error);
     }
   }
@@ -286,13 +299,59 @@ export class TerminalReplayController {
   private async writeSnapshot(replay: SessionReplaySnapshot, epoch: number): Promise<void> {
     if (!replay.data) return;
     const bytes = base64ToBytes(replay.data);
-    for (let index = 0; index < bytes.length; index += this.options.chunkBytes) {
-      if (!this.runtime.isCurrent(epoch)) return;
-      this.terminal.write(bytes.subarray(index, index + this.options.chunkBytes));
-      if (bytes.length > this.options.chunkBytes && index + this.options.chunkBytes < bytes.length) {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      }
-    }
+    const chunkBytes = this.options.chunkBytes;
+    if (!Number.isSafeInteger(chunkBytes) || chunkBytes <= 0) throw new Error('Invalid replay chunk size');
+    const batchBytes = chunkBytes * REPLAY_BATCH_CHUNKS;
+    await new Promise<void>((resolve, reject) => {
+      let index = 0;
+      let done = false;
+      let release = (): void => undefined;
+      // Message tasks yield to the browser without the nested setTimeout clamp.
+      // Only schedule another batch after the parser has consumed this one, so
+      // a slow/async parser never accumulates the entire snapshot in its queue.
+      const channel = bytes.length > batchBytes ? new MessageChannel() : null;
+      const finish = (error?: Error): void => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        channel?.port1.close();
+        channel?.port2.close();
+        release();
+        if (error) reject(error);
+        else resolve();
+      };
+      let lastProgress = performance.now();
+      const checkProgress = (): void => {
+        const remaining = this.options.timeoutMs - (performance.now() - lastProgress);
+        if (remaining <= 0) finish(new Error('terminal snapshot parse timed out'));
+        else timer = setTimeout(checkProgress, remaining);
+      };
+      let timer = setTimeout(checkProgress, this.options.timeoutMs);
+      release = this.runtime.own(() => finish(new Error('terminal view disposed during replay')));
+      const writeBatch = (): void => {
+        if (done) return;
+        if (!this.runtime.isCurrent(epoch)) { finish(); return; }
+        const end = Math.min(index + batchBytes, bytes.length);
+        try {
+          while (index < end) {
+            const start = index;
+            index = Math.min(index + chunkBytes, end);
+            const lastInBatch = index === end;
+            this.terminal.write(bytes.subarray(start, index), () => {
+              if (done) return;
+              lastProgress = performance.now();
+              if (!lastInBatch) return;
+              if (index === bytes.length) finish();
+              else channel!.port2.postMessage(null);
+            });
+          }
+        } catch (error) {
+          finish(error instanceof Error ? error : new Error(String(error)));
+        }
+      };
+      if (channel) channel.port1.onmessage = writeBatch;
+      writeBatch();
+    });
   }
 
   /** Host replay controls must finish before restoring parser continuation. */

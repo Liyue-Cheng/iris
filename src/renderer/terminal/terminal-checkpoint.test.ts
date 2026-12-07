@@ -8,11 +8,110 @@ import { TerminalViewportController } from './viewport-controller';
 import type { TerminalTransport } from './terminal-transport';
 import type { SessionReplaySnapshot } from '@shared/types';
 import { captureXtermSnapshotState } from '@shared/terminal/xterm-snapshot-state';
+import xtermHeadless from '@xterm/headless';
 
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
 afterEach(() => vi.unstubAllGlobals());
 
 describe('browser replay continuation', () => {
+  it('replaces colored blank history during resync and retains normal clear-screen history afterwards', async () => {
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { callback(0); return 1; });
+    const adapter = new BrowserXtermAdapter({ fontFamily: 'monospace', fontSize: 13, lineHeight: 1.2,
+      themeId: undefined, renderer: 'dom', windowsBuild: null, openLink() {} });
+    const term = adapter.terminal;
+    term.resize(22, 8);
+    term.options.scrollback = 100;
+    const reference = new xtermHeadless.Terminal({ cols: 22, rows: 8, scrollback: 100,
+      scrollOnEraseInDisplay: true, allowProposedApi: true });
+    const mirror = new TerminalMirror(22, 8, 100);
+    const runtime = new TerminalSessionRuntime('test', { root: 'C:/project', generation: 1 });
+    runtime.transition({ type: 'ATTACH' });
+    const viewport = new TerminalViewportController({ fit: () => true }, 150);
+    let sequence = 0;
+    const transport = {
+      attach: async () => undefined,
+      acknowledge: async () => undefined,
+      requestReplay: async (): Promise<SessionReplaySnapshot> => {
+        const lastSeq = sequence;
+        const snapshot = await mirror.snapshot(100, 1000);
+        return { ...snapshot, data: Buffer.from(snapshot.data).toString('base64'), lastSeq, cols: 22, rows: 8 };
+      },
+    } as unknown as TerminalTransport;
+    const warn = vi.fn();
+    const syncDuringReset: boolean[] = [];
+    const controller = new TerminalReplayController(runtime, transport, {
+      get cols() { return term.cols; }, get rows() { return term.rows; },
+      resize: (cols, rows) => term.resize(cols, rows),
+      write: (data, done) => term.write(data, done),
+      scrollToBottom: () => term.scrollToBottom(),
+      beginSynchronizedReplay: () => {
+        adapter.beginSynchronizedReplay();
+        term.write('', () => syncDuringReset.push(term.modes.synchronizedOutputMode));
+      },
+      endSynchronizedReplay: (done) => adapter.endSynchronizedReplay(done),
+      restoreState: (state) => adapter.restoreState(state),
+    }, viewport, { chunkBytes: 16, timeoutMs: 1000, reveal() {}, warn });
+    const screen = (terminal: typeof term | typeof reference) => {
+      const buffer = terminal.buffer.active;
+      return Array.from({ length: buffer.length }, (_, row) => {
+        const line = buffer.getLine(row)!;
+        return {
+          wrapped: line.isWrapped,
+          cells: Array.from({ length: terminal.cols }, (_, col) => {
+            const cell = line.getCell(col)!;
+            return [cell.getChars(), cell.getWidth(), cell.getFgColorMode(), cell.getFgColor(),
+              cell.getBgColorMode(), cell.getBgColor(), cell.isBold(), cell.isItalic(), cell.isUnderline()];
+          }),
+        };
+      });
+    };
+    const fence = () => Promise.all([
+      new Promise<void>((done) => term.write('', done)),
+      new Promise<void>((done) => reference.write('', done)),
+      mirror.fence(1000),
+    ]);
+    const output = (data: string): void => {
+      mirror.write(data);
+      reference.write(data);
+      controller.onOutput({ scope: runtime.scope, sessionId: 'test', seq: ++sequence,
+        data: Buffer.from(data).toString('base64') });
+    };
+    try {
+      await controller.start();
+      // A text row above a colored blank row: ED 2 with scrollOnEraseInDisplay
+      // only scrolls past the text, leaving the colored blank in the viewport.
+      output('A\x1b[48;5;127m\x1b[3;1H\x1b[1L\x1b[8;22H');
+      await fence();
+      controller.freezeHistory();
+      const frozen = screen(term);
+      // Background output moves a default blank row into retained history,
+      // where sparse snapshot repairs intentionally do not rewrite it.
+      output('x'.repeat(25));
+      await fence();
+      expect(screen(term)).toEqual(frozen);
+      await controller.resumeFromHistory();
+      await fence();
+      expect(term.buffer.normal.getLine(1)?.getCell(0)?.getBgColor()).toBe(-1);
+      expect(screen(term)).toEqual(screen(reference));
+      expect(syncDuringReset).toEqual([true]);
+      expect(term.modes.synchronizedOutputMode).toBe(false);
+      expect(runtime.state.phase).toBe('live');
+
+      output('\x1b[0m\r\nafter-replay');
+      await fence();
+      expect(screen(term)).toEqual(screen(reference));
+      const historyBeforeClear = term.buffer.normal.baseY;
+      output('\x1b[2J');
+      await fence();
+      expect(term.options.scrollOnEraseInDisplay).toBe(true);
+      expect(term.buffer.normal.baseY).toBeGreaterThan(historyBeforeClear);
+      expect(screen(term)).toEqual(screen(reference));
+      expect(Array.from({ length: term.buffer.normal.baseY }, (_, row) =>
+        term.buffer.normal.getLine(row)?.translateToString(true)).join('\n')).toContain('after-replay');
+      expect(warn).not.toHaveBeenCalled();
+    } finally { runtime.dispose(); viewport.dispose(); mirror.dispose(); reference.dispose(); adapter.dispose(); }
+  });
+
   it.each([
     ['mouse CSI', '\x1b[?1003hhello\x1b[?100', '6h!'],
     ['title OSC', 'hello\x1b]0;ti', 'tle\x07!'],
@@ -38,9 +137,10 @@ describe('browser replay continuation', () => {
         return { ...snapshot, data: Buffer.from(snapshot.data).toString('base64'), lastSeq: sequence, cols: term.cols, rows: term.rows };
       },
     } as unknown as TerminalTransport;
-    const viewport = new TerminalViewportController({ fit() {} }, 150);
+    const viewport = new TerminalViewportController({ fit: () => true }, 150);
     const controller = new TerminalReplayController(runtime, transport, {
       get cols() { return term.cols; }, get rows() { return term.rows; },
+      resize: (cols, rows) => term.resize(cols, rows),
       write: (data, done) => term.write(data, done),
       scrollToBottom: () => term.scrollToBottom(),
       beginSynchronizedReplay: () => adapter.beginSynchronizedReplay(),

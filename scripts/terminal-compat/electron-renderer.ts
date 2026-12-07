@@ -2,6 +2,7 @@
 import '@xterm/xterm/css/xterm.css';
 import { BrowserXtermAdapter } from '../../src/renderer/terminal/xterm-adapter';
 import { captureXtermSnapshotState, type XtermSnapshotState } from '../../src/shared/terminal/xterm-snapshot-state';
+import { agentDialogApi } from './agent-dialog-renderer';
 
 const sessions = new Map<string, { adapter: BrowserXtermAdapter; host: HTMLDivElement; input: Array<{ data: string; encoding: string }> }>();
 const frame = () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
@@ -45,6 +46,7 @@ function state(id: string) {
 }
 
 const api = {
+  ...agentDialogApi,
   async create(id: string, renderer: 'dom' | 'webgl') {
     const host = document.createElement('div'); host.className = 'host';
     document.getElementById('terminal')!.append(host);

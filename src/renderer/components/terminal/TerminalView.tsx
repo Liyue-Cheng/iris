@@ -71,6 +71,7 @@ import {
   getTerminalDroppedFilePath,
 } from '@renderer/terminal/terminal-transport';
 import { TerminalViewportController } from '@renderer/terminal/viewport-controller';
+import { isUsableTerminalViewport } from '@shared/terminal/viewport-size';
 import {
   BrowserXtermAdapter,
   type BrowserTerminal,
@@ -78,6 +79,7 @@ import {
 import { TerminalContextMenu } from './TerminalContextMenu';
 import { TerminalSurface } from './TerminalSurface';
 import { TerminalSearchBar } from './TerminalSearchBar';
+import { terminalSearchOptions } from '@renderer/terminal/search-options';
 
 const onWindows = navigator.platform.toLowerCase().includes('win');
 
@@ -86,8 +88,6 @@ function selectionForClipboard(sel: string): string {
   return onWindows ? sel.replace(/\n/g, '\r\n') : sel;
 }
 
-const MIN_COLS = 20;
-const MIN_ROWS = 5;
 const RESIZE_DEBOUNCE_MS = 150;
 const REPLAY_CHUNK_BYTES = 16 * 1024;
 const REPLAY_FAILSAFE_MS = 5000;
@@ -236,15 +236,7 @@ export function TerminalView({ sessionId }: { sessionId: string }): JSX.Element 
     const search = searchRef.current;
     const text = searchTextRef.current;
     if (!search || !text) return;
-    const opts = {
-      caseSensitive: searchCaseSensitiveRef.current,
-      decorations: {
-        matchBackground: '#7d6c00',
-        matchOverviewRuler: '#f6c177',
-        activeMatchBackground: '#bd6500',
-        activeMatchColorOverviewRuler: '#eb6f92',
-      },
-    };
+    const opts = terminalSearchOptions(searchCaseSensitiveRef.current);
     if (direction === 'next') search.findNext(text, opts);
     else search.findPrevious(text, opts);
   }, []);
@@ -394,7 +386,7 @@ export function TerminalView({ sessionId }: { sessionId: string }): JSX.Element 
     });
 
     const viewport = new TerminalViewportController(
-      { fit: () => xtermAdapter.fit.fit() },
+      { fit: () => xtermAdapter.fitToViewport() },
       RESIZE_DEBOUNCE_MS,
     );
     runtime.own(() => viewport.dispose());
@@ -455,7 +447,7 @@ export function TerminalView({ sessionId }: { sessionId: string }): JSX.Element 
     // here exactly once. XTM-8 guard: dims below 20×5 are layout-shuffle
     // noise — never told to the PTY.
     const resizeDisposable = term.onResize(({ cols, rows }) => {
-      if (cols < MIN_COLS || rows < MIN_ROWS) return;
+      if (!isUsableTerminalViewport(cols, rows)) return;
       const session = sessionStore.get().sessions.find((candidate) => candidate.id === sessionId);
       if (session) {
         setLastTerminalDims(session.projectRoot, terminalLayoutScope(session), { cols, rows });
@@ -502,6 +494,7 @@ export function TerminalView({ sessionId }: { sessionId: string }): JSX.Element 
         get rows() {
           return term.rows;
         },
+        resize: (cols, rows) => term.resize(cols, rows),
         write: (data, callback) => term.write(data, callback),
         scrollToBottom: () => term.scrollToBottom(),
         beginSynchronizedReplay: () => xtermAdapter.beginSynchronizedReplay(),
@@ -633,6 +626,9 @@ export function TerminalView({ sessionId }: { sessionId: string }): JSX.Element 
       setSearchResults({ matches: 0, current: 0 });
       return;
     }
+    // The installed addon caches highlights by query and misses case-only
+    // changes. Reset that cache for a new search, but not for next/previous.
+    search.clearDecorations();
     performSearch('next');
   }, [searchText, searchCaseSensitive, searchVisible, performSearch]);
 

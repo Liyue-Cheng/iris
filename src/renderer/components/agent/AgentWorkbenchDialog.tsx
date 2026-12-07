@@ -23,6 +23,7 @@ export function AgentWorkbenchDialog({
   actions,
   children,
   bodyClassName,
+  onEscapeKeyDown,
   onClose,
 }: {
   icon: ReactNode;
@@ -35,6 +36,7 @@ export function AgentWorkbenchDialog({
   actions?: ReactNode;
   children: ReactNode;
   bodyClassName?: string;
+  onEscapeKeyDown?: (event: KeyboardEvent) => void;
   onClose: () => void;
 }): JSX.Element {
   return (
@@ -46,6 +48,7 @@ export function AgentWorkbenchDialog({
     >
       <DialogContent
         aria-describedby={undefined}
+        {...(onEscapeKeyDown && { onEscapeKeyDown })}
         className="flex h-[min(760px,78vh)] w-[min(1100px,92vw)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:rounded-xl"
       >
         <header className="flex shrink-0 items-center gap-3 border-b bg-card/70 px-4 py-2.5 pr-12">

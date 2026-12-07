@@ -20,7 +20,7 @@ function output(seq: number, text: string): SessionOutputPayload {
   };
 }
 
-function fixture(requestReplay: () => Promise<SessionReplaySnapshot>) {
+function fixture(requestReplay: () => Promise<SessionReplaySnapshot>, timeoutMs = 100, fit = () => true) {
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
     callback(0);
     return 1;
@@ -32,6 +32,7 @@ function fixture(requestReplay: () => Promise<SessionReplaySnapshot>) {
   const terminal: ReplayTerminalPort = {
     cols: 80,
     rows: 24,
+    resize(cols, rows) { Object.assign(this, { cols, rows }); },
     write: (data, callback) => {
       if (typeof data === 'string') writes.push(data);
       else if (data.byteLength > 0) writes.push(new TextDecoder().decode(data));
@@ -63,12 +64,12 @@ function fixture(requestReplay: () => Promise<SessionReplaySnapshot>) {
     })),
     onWindowMaximized: () => () => undefined,
   };
-  const viewport = new TerminalViewportController({ fit: vi.fn() }, 150);
+  const viewport = new TerminalViewportController({ fit }, 150);
   const reveal = vi.fn();
   const recovery = vi.fn();
   const controller = new TerminalReplayController(runtime, transport, terminal, viewport, {
     chunkBytes: 16,
-    timeoutMs: 100,
+    timeoutMs,
     reveal,
     recovery,
     warn: vi.fn(),
@@ -77,6 +78,102 @@ function fixture(requestReplay: () => Promise<SessionReplaySnapshot>) {
 }
 
 describe('TerminalReplayController', () => {
+  it('restores the authoritative grid when layout cannot be measured on mount or resync', async () => {
+    const f = fixture(vi.fn(async () => ({ cols: 130, rows: 30, lastSeq: 2, data: btoa('history') })), 100, () => false);
+    try {
+      await f.controller.start();
+      expect(f.transport.requestReplay).toHaveBeenCalledWith(80, 24, true);
+      expect(f.terminal).toMatchObject({ cols: 130, rows: 30 });
+      f.controller.freezeHistory();
+      await f.controller.resumeFromHistory();
+      expect(f.transport.requestReplay).toHaveBeenLastCalledWith(130, 30, true);
+      expect(f.runtime.state.phase).toBe('live');
+    } finally { f.runtime.dispose(); }
+  });
+
+  it('keeps a progressing parser live even when a single batch exceeds the stall timeout', async () => {
+    vi.useFakeTimers();
+    const f = fixture(async () => ({ cols: 80, rows: 24, lastSeq: 1, data: btoa('x'.repeat(64)) }));
+    let chunks = 0;
+    f.terminal.write = (data, parsed) => {
+      if (data.length) setTimeout(() => parsed?.(), ++chunks * 60);
+      else parsed?.();
+    };
+    try {
+      const start = f.controller.start();
+      await vi.advanceTimersByTimeAsync(240);
+      await start;
+      expect(chunks).toBe(4);
+      expect(f.runtime.state.phase).toBe('live');
+      expect(f.runtime.acceptsInput()).toBe(true);
+      expect(f.recovery).not.toHaveBeenCalledWith(expect.objectContaining({ exhausted: false }));
+    } finally { f.runtime.dispose(); }
+  });
+
+  it('bounds pending parser bytes and yields before submitting the next batch', async () => {
+    const f = fixture(async () => ({ cols: 80, rows: 24, lastSeq: 4, data: btoa('x'.repeat(160)) }), 1000);
+    const pending: Array<() => void> = [];
+    const write = vi.fn((_data: Uint8Array | string, callback?: () => void) => {
+      if (callback) pending.push(callback);
+    });
+    f.terminal.write = write;
+    try {
+      const start = f.controller.start();
+      await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(4));
+      expect(write.mock.calls.reduce((bytes, [data]) => bytes + data.length, 0)).toBe(64);
+      f.controller.onOutput(output(4, 'duplicate'));
+      f.controller.onOutput(output(5, 'live'));
+      // Parsing the batch only schedules more work. It does not reenter xterm
+      // from its write callback (including a synchronous resize/flush callback).
+      for (const parsed of pending.splice(0)) parsed();
+      expect(write).toHaveBeenCalledTimes(4);
+      await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(8));
+      for (const parsed of pending.splice(0)) parsed();
+      await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(10));
+      f.runtime.dispose();
+      pending.shift()!();
+      await start;
+      expect(write).toHaveBeenCalledTimes(10);
+      expect(f.reveal).not.toHaveBeenCalled();
+      expect(f.transport.acknowledge).not.toHaveBeenCalled();
+    } finally { f.runtime.dispose(); }
+  });
+
+  it('cancels a scheduled batch on disposal without writing or revealing more data', async () => {
+    const f = fixture(async () => ({ cols: 80, rows: 24, lastSeq: 1, data: btoa('x'.repeat(128)) }));
+    let parsed!: () => void;
+    const write = vi.fn((_data: Uint8Array | string, callback?: () => void) => { if (callback) parsed = callback; });
+    f.terminal.write = write;
+    const start = f.controller.start();
+    await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(4));
+    parsed();
+    f.runtime.dispose();
+    await start;
+    await new Promise<void>(resolve => setTimeout(resolve, 10));
+    expect(write).toHaveBeenCalledTimes(4);
+    expect(f.reveal).not.toHaveBeenCalled();
+  });
+
+  it('times out a stalled batch without queuing the rest or restoring stale continuation', async () => {
+    vi.useFakeTimers();
+    const f = fixture(async () => ({ cols: 80, rows: 24, lastSeq: 1, data: btoa('x'.repeat(128)), parserTail: 'tail' }));
+    const callbacks: Array<() => void> = [];
+    const write = vi.fn((_data: Uint8Array | string, callback?: () => void) => { if (callback) callbacks.push(callback); });
+    f.terminal.write = write;
+    try {
+      const start = f.controller.start();
+      await vi.advanceTimersByTimeAsync(100);
+      await start;
+      expect(f.runtime.state.phase).toBe('degraded');
+      expect(f.runtime.acceptsInput()).toBe(false);
+      expect(write).toHaveBeenCalledTimes(4);
+      callbacks[0]!();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(write).toHaveBeenCalledTimes(4);
+      expect(f.recovery).toHaveBeenCalledWith({ exhausted: false, reason: 'terminal snapshot parse timed out' });
+    } finally { f.runtime.dispose(); }
+  });
+
   it('bounds recovery attempts, blocks blind input and manually recovers the original attachment', async () => {
     vi.useFakeTimers();
     const request = vi.fn().mockRejectedValue(new Error('snapshot unavailable'));

@@ -47,6 +47,7 @@ import type {
 import type { SettingsManager } from './settings-manager';
 import { createPlatformServices, type PlatformServices } from './platform';
 import { buildSpawnEnv, injectTerminalHintEnv, validateDimensions } from './pty-utils';
+import { isUsableTerminalViewport } from '@shared/terminal/viewport-size';
 import { childEnvironment } from './platform/child-env';
 import { logger } from './logger';
 import { mainT } from './i18n';
@@ -84,8 +85,8 @@ const OUTPUT_LOW_WATER_BYTES = 96 * 1024;
 const SCROLLBACK_LINES = 5000;
 /** Hard cap on the replay parser-drain fence (see prepareReplayNow).
  *  The fence almost always resolves in <1ms; this only fires if xterm drops
- *  the fence callback, so we serialize a tick-stale mirror instead of hanging
- *  the IPC reply until the renderer's 5s failsafe (持久-2026-06-25). */
+ *  the fence callback, so we reject the snapshot instead of hanging the IPC
+ *  reply until the renderer's 5s failsafe (持久-2026-06-25). */
 const REPLAY_FENCE_CAP_MS = 250;
 /** Alt-buffer replay waits for the TUI's resize redraw to go quiet before
  *  serializing. The cap covers both the nudge and final target resize. */
@@ -126,6 +127,7 @@ export class TerminalSessionError extends Error {
   constructor(
     public readonly code:
       | 'SessionNotFound'
+      | 'ReplayAttachmentExpired'
       | 'AgentNotFound'
       | 'CwdNotAccessible'
       | 'PtySpawnFailed'
@@ -710,19 +712,37 @@ export class TerminalSessionManager extends EventEmitter {
     sessionId: string,
     cols: number,
     rows: number,
+    attachmentId?: string,
+    preserveSize = false,
   ): Promise<SessionReplaySnapshot> {
+    const record = this.sessions.get(sessionId);
+    const requestedAt = performance.now();
+    const isCurrent = (): boolean => attachmentId === undefined || (
+      record !== undefined && this.sessions.get(sessionId) === record && record.outputAttachmentId === attachmentId
+    );
+    const assertCurrent = (): void => {
+      // Unattached internal checkpoints (diagnostics/tests) keep their existing
+      // semantics. Renderer requests belong to exactly one mounted view.
+      if (!isCurrent()) throw new TerminalSessionError('ReplayAttachmentExpired', 'Terminal replay attachment is no longer current');
+    };
+    record?.recorder.record('replay-requested', { cols, rows, attachmentId: attachmentId ?? null });
     return this.replayCoordinator.run(sessionId, async () => {
-      const record = this.sessions.get(sessionId);
-      record?.recorder.record('replay-started', { cols, rows });
       try {
-        const replay = await this.prepareReplayNow(sessionId, cols, rows);
+        assertCurrent();
+        record?.recorder.record('replay-started', { cols, rows, queueMs: performance.now() - requestedAt });
+        const keepGrid = preserveSize || (attachmentId !== undefined && !isUsableTerminalViewport(cols, rows));
+        const replay = await this.prepareReplayNow(sessionId, cols, rows, assertCurrent, keepGrid);
+        assertCurrent();
         record?.recorder.record('replay-completed', {
           lastSeq: replay.lastSeq,
           bytes: Buffer.byteLength(replay.data, 'base64'),
+          elapsedMs: performance.now() - requestedAt,
         });
         return replay;
       } catch (error) {
-        record?.recorder.record('replay-failed');
+        record?.recorder.record(isCurrent() ? 'replay-failed' : 'replay-abandoned', {
+          elapsedMs: performance.now() - requestedAt,
+        });
         throw error;
       }
     });
@@ -732,6 +752,8 @@ export class TerminalSessionManager extends EventEmitter {
     sessionId: string,
     cols: number,
     rows: number,
+    assertCurrent: () => void,
+    preserveSize: boolean,
   ): Promise<SessionReplaySnapshot> {
     const managed = this.sessions.get(sessionId);
     if (!managed) {
@@ -739,10 +761,16 @@ export class TerminalSessionManager extends EventEmitter {
       return { data: '', lastSeq: -1, ...dims };
     }
     const mirror = managed.mirror;
-    const dims = validateDimensions(cols, rows);
 
     managed.activity.noteResize();
+    // An unparsed DECSET/DECRST 1049 can change whether ConPTY needs a nudge.
+    if (managed.pty && mirror.diagnostics.pendingBytes > 0) {
+      const drained = await mirror.fence(REPLAY_FENCE_CAP_MS);
+      assertCurrent();
+      if (!drained) throw new Error('Terminal mirror timed out before replay resize');
+    }
     const altBufferActive = mirror.activeBufferType === 'alternate';
+    const dims = preserveSize ? { cols: managed.info.cols, rows: managed.info.rows } : validateDimensions(cols, rows);
     if (managed.pty && altBufferActive) {
       const redrawDeadline = Date.now() + REPLAY_REDRAW_CAP_MS;
       managed.activity.suppressResizeOutputUntil(redrawDeadline + RESIZE_QUIET_MS);
@@ -778,17 +806,21 @@ export class TerminalSessionManager extends EventEmitter {
             `output=${targetResult.sawOutput} elapsed=${targetResult.elapsedMs}ms`,
         );
       }
-    } else {
+    } else if (!preserveSize) {
       // Normal buffers can be reflowed authoritatively by xterm itself. Exited
       // sessions also have no process left to redraw, so only resize the mirror.
       this.applyDimensions(managed, dims.cols, dims.rows, true);
     }
 
+    // Finish both halves of a ConPTY size nudge before abandoning a replay.
+    // Leaving the PTY at the temporary size would break the next attachment.
+    assertCurrent();
     managed.output.flush();
     // Serialize inside the parser callback, before later writes are parsed.
     // The sequence and parser tail describe this exact checkpoint.
     const replayLastSeq = managed.output.replayBoundarySeq;
-    const snapshot = await mirror.snapshot(SCROLLBACK_LINES, REPLAY_FENCE_CAP_MS);
+    const snapshot = await mirror.snapshot(SCROLLBACK_LINES, REPLAY_FENCE_CAP_MS, assertCurrent);
+    assertCurrent();
     const data = Buffer.from(snapshot.data, 'utf8').toString('base64');
 
     return {

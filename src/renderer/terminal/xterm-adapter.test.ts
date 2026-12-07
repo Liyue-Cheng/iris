@@ -7,6 +7,25 @@ import { TerminalMirror } from '../../main/terminal/terminal-mirror';
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
 
 describe('BrowserXtermAdapter input', () => {
+  it('preserves the browser buffer through unusable fits and resizes once layout settles', () => {
+    const adapter = new BrowserXtermAdapter({
+      fontFamily: 'monospace', fontSize: 13, lineHeight: 1.2,
+      themeId: undefined, renderer: 'dom', windowsBuild: null, openLink() {},
+    });
+    const resize = vi.spyOn(adapter.terminal, 'resize');
+    const measure = vi.spyOn(adapter.fit, 'proposeDimensions');
+    try {
+      measure.mockReturnValueOnce(undefined).mockReturnValueOnce({ cols: 2, rows: 52 })
+        .mockReturnValueOnce({ cols: 56, rows: 2 }).mockReturnValueOnce({ cols: 57, rows: 52 });
+      expect(adapter.fitToViewport()).toBe(false);
+      expect(adapter.fitToViewport()).toBe(false);
+      expect(adapter.fitToViewport()).toBe(false);
+      expect(resize).not.toHaveBeenCalled();
+      expect(adapter.fitToViewport()).toBe(true);
+      expect(resize).toHaveBeenCalledExactlyOnceWith(57, 52);
+    } finally { adapter.dispose(); }
+  });
+
   it('retains a browser-initialized cursor on replay while respecting program cursor hiding', async () => {
     const adapter = new BrowserXtermAdapter({
       fontFamily: 'monospace', fontSize: 13, lineHeight: 1.2,
