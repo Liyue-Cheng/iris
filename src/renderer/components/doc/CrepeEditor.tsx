@@ -15,7 +15,7 @@
  * exposes focus and drop operations through one editor adapter so menu
  * actions return to the preserved ProseMirror selection.
  */
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Crepe } from '@milkdown/crepe';
 import { editorViewCtx } from '@milkdown/kit/core';
@@ -35,7 +35,7 @@ import { documentNavigationStore } from '@renderer/stores/document-navigation-st
 import { projectStore } from '@renderer/stores/project-store';
 import { projectScopeState, sameProjectScope } from '@renderer/stores/project-scope-state';
 import { openExternalUrl } from '@renderer/lib/shell-actions';
-import { attachScrollMemory, type ScrollMemoryHandle } from '@renderer/lib/scroll-memory';
+import { attachScrollMemory, requiresSettledReadingModel, type ScrollMemoryHandle } from '@renderer/lib/scroll-memory';
 import { proseReadingAdapter } from '@renderer/lib/reading-adapters';
 import {
   attachCodeBlockCopyFeedback,
@@ -96,24 +96,29 @@ export function CrepeEditor({
   generation,
   body,
   onEditorAdapterChange,
+  onViewportReady,
+  onViewportError,
 }: {
   path: string;
   generation: number;
   body: string;
   onEditorAdapterChange: (adapter: EditorAdapter | null) => void;
+  onViewportReady?: () => void;
+  onViewportError?: (error: unknown) => void;
 }): JSX.Element {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const rootRef = useRef<HTMLDivElement | null>(null);
   const settings = useSettings();
   const blockEdit = settings?.behavior.editorBlockEdit ?? false;
   const bodyAlign = settings?.behavior.editorBodyAlign ?? 'center';
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = rootRef.current;
     if (!el) return;
 
     let stopped = false;
     let ready = false;
+    let awaitingFragment = false;
     let userControlled = false;
     let hydrationFrame: number | null = null;
     let bodyTimer: number | undefined;
@@ -124,35 +129,57 @@ export function CrepeEditor({
     const scope = projectScopeState.get();
     const isCurrent = (): boolean => {
       const session = editorStore.get();
-      return session?.path === path && session.generation === generation &&
+      return !stopped && session?.path === path && session.generation === generation && session.mode === 'wysiwyg' &&
         sameProjectScope(scope, projectScopeState.get());
     };
     if (!scope || !isCurrent()) return;
+    el.style.opacity = '0';
+    const show = (): void => {
+      if (!isCurrent()) return;
+      el.style.opacity = '1';
+      onViewportReady?.();
+    };
+    const fail = (error: unknown): void => {
+      if (isCurrent()) onViewportError?.(error);
+    };
     const activeFragment = () => {
       const target = documentNavigationStore.get();
       return target?.path === path && target.generation === generation ? target : null;
     };
     const hasFragment = () => documentNavigationStore.getPending(path) || activeFragment() !== null;
     const cancelFragment = (): void => {
-      if (hasFragment()) documentNavigationStore.clear();
+      if (isCurrent() && hasFragment()) documentNavigationStore.clear();
     };
     const followFragment = (): void => {
-      if (stopped || !ready || !hasFragment()) return;
-      scrollMemory?.override();
+      if (!scrollMemory || !isCurrent()) return;
+      if (!hasFragment()) {
+        if (awaitingFragment) scrollMemory.present();
+        awaitingFragment = false;
+        return;
+      }
+      awaitingFragment = true;
+      scrollMemory.override();
       const target = activeFragment();
       if (target) {
         scrollToFragment(el, target.fragment);
+        awaitingFragment = false;
         documentNavigationStore.consume(target);
-        scrollMemory?.capture();
+        scrollMemory.present();
+        scrollMemory.capture();
       }
     };
     const unsubscribeNavigation = documentNavigationStore.subscribe(followFragment);
     // If editing starts before the scheduled baseline, finish it before the
     // input changes the document. A gesture during creation owns the viewport.
     const takeEarlyControl = (): void => {
+      if (!isCurrent()) return;
       userControlled = true;
       cancelFragment();
-      finishHydration?.();
+      try {
+        finishHydration?.();
+      } catch (error) {
+        fail(error);
+      }
     };
     const earlyInputs = ['wheel', 'pointerdown', 'touchstart', 'keydown', 'beforeinput', 'compositionstart'] as const;
     for (const event of earlyInputs) {
@@ -181,122 +208,143 @@ export function CrepeEditor({
       }
     };
     el.addEventListener('click', handleLinkClick);
-    const crepe = new Crepe({
-      root: el,
-      defaultValue: body,
-      features: {
-        [Crepe.Feature.AI]: false,
-        [Crepe.Feature.Latex]: true,
-        [Crepe.Feature.BlockEdit]: blockEdit,
-      },
-      featureConfigs: {
-        // Wire CodeMirror's language parsers (without this the feature loads
-        // no grammar → code blocks render as monochrome text) and overlay the
-        // Rose Pine highlight. `extensions` is appended after basicSetup, so it
-        // wins over CodeMirror's light defaultHighlightStyle.
-        [Crepe.Feature.CodeMirror]: {
-          languages,
-          extensions: [rosePineCodeMirror],
-          copyText: t('common.copy'),
-          renderPreview: renderMermaidPreview,
-          previewOnlyByDefault: true,
-          previewLabel: t('editor.preview'),
-          previewLoading: t('editor.rendering'),
+    let lifecycle: CrepeLifecycle | undefined;
+    try {
+      const crepe = new Crepe({
+        root: el,
+        defaultValue: body,
+        features: {
+          [Crepe.Feature.AI]: false,
+          [Crepe.Feature.Latex]: true,
+          [Crepe.Feature.BlockEdit]: blockEdit,
         },
-        [Crepe.Feature.ImageBlock]: {
-          onUpload: async (file) => (await importAsset(path, file)).markdownUrl,
-          proxyDomURL: (source) => resolveMarkdownImage(path, source),
-          onImageLoadError: markImageLoadFailure,
-          inlineUploadButton: t('editor.upload'),
-          blockUploadButton: t('editor.uploadImage'),
-          inlineUploadPlaceholderText: t('editor.pasteLink'),
-          blockUploadPlaceholderText: t('editor.pasteLink'),
-        },
-      },
-    });
-    // Iris owns link activation directly. Keep Milkdown's selection-based
-    // link editing feature, but remove its separate hover preview/open surface.
-    crepe.editor.config((ctx) => {
-      ctx.set(linkPreviewTooltip.key, {});
-    });
-    crepe.editor.use(stableCodeBlockView);
-    crepe.editor.use(safeHtmlView).use(safeHtmlDecorations);
-    // Batch serializations for ordinary typing. Save/navigation reads the
-    // same snapshot immediately. An undo within this interval can return to
-    // the last debounced model after an intermediate model was saved.
-    crepe.editor.use($prose(() => new Plugin({
-      view: () => ({
-        update(view, previous) {
-          if (stopped || !ready || previous.doc === view.state.doc) return;
-          scrollMemory?.changed();
-          window.clearTimeout(bodyTimer);
-          bodyTimer = window.setTimeout(() => flushBody?.(), 200);
-        },
-      }),
-    })));
-
-    const lifecycle: CrepeLifecycle = mountCrepeSerially({
-      root: el,
-      crepe,
-      label: `wysiwyg:${path}`,
-      onCreated: () => {
-        if (stopped || !isCurrent()) return;
-        const view = crepe.editor.action((ctx) => ctx.get(editorViewCtx));
-        onEditorAdapterChange({
-          focus: () => view.focus(),
-          insertTextAtPoint: (text, point) => {
-            if (!placeDropSelection(view, point)) return false;
-            const inserted = view.pasteText(text);
-            if (inserted) view.focus();
-            return inserted;
+        featureConfigs: {
+          // Wire CodeMirror's language parsers (without this the feature loads
+          // no grammar → code blocks render as monochrome text) and overlay the
+          // Rose Pine highlight. `extensions` is appended after basicSetup, so it
+          // wins over CodeMirror's light defaultHighlightStyle.
+          [Crepe.Feature.CodeMirror]: {
+            languages,
+            extensions: [rosePineCodeMirror],
+            copyText: t('common.copy'),
+            renderPreview: renderMermaidPreview,
+            previewOnlyByDefault: true,
+            previewLabel: t('editor.preview'),
+            previewLoading: t('editor.rendering'),
           },
-        });
-        // Crepe plugins may normalize the initial document for a frame after
-        // create() resolves. Keep those transactions inside hydration, then
-        // establish one stable serialization baseline.
-        let frames = 2;
-        finishHydration = () => {
-          if (stopped || ready || !isCurrent()) return;
-          ready = true;
-          finishHydration = null;
-          if (hydrationFrame !== null) cancelAnimationFrame(hydrationFrame);
-          hydrationFrame = null;
-          let reported = view.state.doc;
-          editorStore.finishBodyHydration(path, generation, crepe.getMarkdown());
-          const readPendingBody = (): string | null => {
-            if (stopped || reported === view.state.doc) return null;
-            const markdown = crepe.getMarkdown();
-            reported = view.state.doc;
-            return markdown;
-          };
-          flushBody = () => {
-            const markdown = readPendingBody();
-            if (markdown !== null) editorStore.setBodyFromEditor(path, generation, markdown);
-          };
-          unregisterFlush = editorStore.registerBodyFlush(path, generation, readPendingBody);
-          scrollMemory = attachScrollMemory({
-            root: scope.root, path, mode: 'wysiwyg',
-            scroller: el,
-            adapter: proseReadingAdapter(view, el),
-            navigation: () => hasFragment() ? 'fragment' : 'ordinary',
-            onUserInput: cancelFragment,
-            userControlled,
+          [Crepe.Feature.ImageBlock]: {
+            onUpload: async (file) => (await importAsset(path, file)).markdownUrl,
+            proxyDomURL: (source) => resolveMarkdownImage(path, source),
+            onImageLoadError: markImageLoadFailure,
+            inlineUploadButton: t('editor.upload'),
+            blockUploadButton: t('editor.uploadImage'),
+            inlineUploadPlaceholderText: t('editor.pasteLink'),
+            blockUploadPlaceholderText: t('editor.pasteLink'),
+          },
+        },
+      });
+      // Iris owns link activation directly. Keep Milkdown's selection-based
+      // link editing feature, but remove its separate hover preview/open surface.
+      crepe.editor.config((ctx) => {
+        ctx.set(linkPreviewTooltip.key, {});
+      });
+      crepe.editor.use(stableCodeBlockView);
+      crepe.editor.use(safeHtmlView).use(safeHtmlDecorations);
+      // Batch serializations for ordinary typing. Save/navigation reads the
+      // same snapshot immediately. An undo within this interval can return to
+      // the last debounced model after an intermediate model was saved.
+      crepe.editor.use($prose(() => new Plugin({
+        view: () => ({
+          update(view, previous) {
+            if (stopped || !ready || previous.doc === view.state.doc) return;
+            scrollMemory?.changed();
+            window.clearTimeout(bodyTimer);
+            bodyTimer = window.setTimeout(() => flushBody?.(), 200);
+          },
+        }),
+      })));
+
+      lifecycle = mountCrepeSerially({
+        root: el,
+        crepe,
+        label: `wysiwyg:${path}`,
+        onError: fail,
+        onCreated: () => {
+          if (stopped || !isCurrent()) return;
+          const view = crepe.editor.action((ctx) => ctx.get(editorViewCtx));
+          onEditorAdapterChange({
+            focus: () => view.focus(),
+            insertTextAtPoint: (text, point) => {
+              if (!placeDropSelection(view, point)) return false;
+              const inserted = view.pasteText(text);
+              if (inserted) view.focus();
+              return inserted;
+            },
           });
-          removeEarlyInputs();
-          followFragment();
-        };
-        const settle = (): void => {
-          if (stopped) return;
-          if (frames > 0) {
-            frames -= 1;
-            hydrationFrame = requestAnimationFrame(settle);
-            return;
+          const adapter = proseReadingAdapter(view, el);
+          const positionViewport = (): void => {
+            if (scrollMemory || !isCurrent()) return;
+            scrollMemory = attachScrollMemory({
+              root: scope.root, path, mode: 'wysiwyg',
+              scroller: el,
+              adapter,
+              navigation: () => hasFragment() ? 'fragment' : 'ordinary',
+              onUserInput: cancelFragment,
+              onPositioned: show,
+              onPositionError: fail,
+              userControlled,
+            });
+            followFragment();
+          };
+          // The stable serialization baseline is an editing concern. Place
+          // unchanged documents immediately; confirm a possibly normalized
+          // model before treating a changed version as an unmatched quote.
+          if (hasFragment() || userControlled ||
+              !requiresSettledReadingModel(scope.root, path, 'wysiwyg', adapter.model())) {
+            positionViewport();
           }
-          finishHydration?.();
-        };
-        hydrationFrame = requestAnimationFrame(settle);
-      },
-    });
+          let frames = 2;
+          finishHydration = () => {
+            if (stopped || ready || !isCurrent()) return;
+            ready = true;
+            finishHydration = null;
+            if (hydrationFrame !== null) cancelAnimationFrame(hydrationFrame);
+            hydrationFrame = null;
+            let reported = view.state.doc;
+            editorStore.finishBodyHydration(path, generation, crepe.getMarkdown());
+            const readPendingBody = (): string | null => {
+              if (stopped || reported === view.state.doc) return null;
+              const markdown = crepe.getMarkdown();
+              reported = view.state.doc;
+              return markdown;
+            };
+            flushBody = () => {
+              const markdown = readPendingBody();
+              if (markdown !== null) editorStore.setBodyFromEditor(path, generation, markdown);
+            };
+            unregisterFlush = editorStore.registerBodyFlush(path, generation, readPendingBody);
+            positionViewport();
+            removeEarlyInputs();
+          };
+          const settle = (): void => {
+            if (stopped) return;
+            if (frames > 0) {
+              frames -= 1;
+              hydrationFrame = requestAnimationFrame(settle);
+              return;
+            }
+            try {
+              finishHydration?.();
+            } catch (error) {
+              fail(error);
+            }
+          };
+          hydrationFrame = requestAnimationFrame(settle);
+        },
+      });
+    } catch (error) {
+      fail(error);
+    }
 
     return () => {
       stopped = true;
@@ -310,19 +358,17 @@ export function CrepeEditor({
       removeEarlyInputs();
       detachCopyFeedback();
       el.removeEventListener('click', handleLinkClick);
-      lifecycle.stop();
+      lifecycle?.stop();
     };
-    // Remount only on a different doc, an explicit generation bump, or a
-    // BlockEdit toggle (Crepe features are fixed at create time) — NOT on
-    // every keystroke's body prop drift. The toggle lives in the settings
-    // dialog, which flushes the draft before it opens and blocks typing while
-    // open, so this remount never drops unsaved edits.
+    // The stage also advances generation for locale and BlockEdit changes.
+    // Keep the outgoing instance painted with its own creation settings.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, generation, blockEdit, i18n.resolvedLanguage, onEditorAdapterChange]);
+  }, [path, generation, onEditorAdapterChange, onViewportReady, onViewportError]);
 
   return (
     <div
       ref={rootRef}
+      style={{ opacity: 0 }}
       data-body-align={bodyAlign}
       // Radix modals call `hideOthers` (aliased to the boundary-aware shim in
       // electron.vite.config.ts). This attribute keeps their aria-hidden

@@ -1350,6 +1350,22 @@ button:focus-visible .iris-status-badge {
 .crepe-host .milkdown .ProseMirror a[href] {
   cursor: pointer;
 }
+.doc-view[data-doc-frame='preparing'] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Ordinary local reads finish without flashing a progress icon. */
+.doc-loading-progress {
+  animation: show-doc-progress 0s 200ms both;
+}
+@keyframes show-doc-progress {
+  from { visibility: hidden; }
+  to { visibility: visible; }
+}
+
 .doc-view[data-pane-layout='fluid'] .crepe-host .milkdown .ProseMirror {
   width: 100%;
   max-width: none;

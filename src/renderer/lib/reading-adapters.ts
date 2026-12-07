@@ -128,6 +128,15 @@ export function sourceReadingAdapter(view: CodeMirrorView): ReadingAdapter {
       const rect = view.coordsAtPos(pos, 1);
       return rect ? rect.top - scroller.getBoundingClientRect().top - scroller.clientTop : null;
     },
+    edgeRendered(edge) {
+      // A freshly scrolled CM viewport may still consist of a block gap.
+      // Flush its queued measure and check the actual boundary line.
+      view.requestMeasure();
+      const start = edge === 'start';
+      const rect = view.coordsAtPos(start ? 0 : view.state.doc.length, start ? 1 : -1);
+      const top = scroller.getBoundingClientRect().top + scroller.clientTop;
+      return rect !== null && rect.bottom > top && rect.top < top + scroller.clientHeight;
+    },
     reveal(pos) {
       view.dispatch({ effects: CodeMirrorView.scrollIntoView(pos, { y: 'start', yMargin: 0 }) });
     },

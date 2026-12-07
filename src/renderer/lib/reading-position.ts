@@ -23,6 +23,8 @@ export interface ReadingAdapter {
   point(): ReadingPoint | null;
   measure(pos: number, fraction?: number): number | null;
   reveal(pos: number): void;
+  /** Virtualized views can reach a scroll edge before its lines are drawn. */
+  edgeRendered?(edge: 'start' | 'end'): boolean;
 }
 
 type Edge = 'start' | 'end' | null;

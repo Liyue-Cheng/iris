@@ -426,11 +426,11 @@ export const editorStore = {
     await applyFmBlock(setFrontmatterKey(fmBlock, key, value));
   },
 
-  getFrontmatterField(key: string): string | null {
-    if (!session) return null;
-    if (docFormatOf(session.path) === 'html') return getHtmlDocField(session.sourceText, key);
+  getFrontmatterField(key: string, document = session): string | null {
+    if (!document) return null;
+    if (docFormatOf(document.path) === 'html') return getHtmlDocField(document.sourceText, key);
     const fmBlock =
-      session.mode === 'source' ? splitFrontmatter(session.sourceText).fmBlock : session.fmBlock;
+      document.mode === 'source' ? splitFrontmatter(document.sourceText).fmBlock : document.fmBlock;
     return getFrontmatterKey(fmBlock, key);
   },
 

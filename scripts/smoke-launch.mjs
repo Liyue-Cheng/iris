@@ -23,6 +23,8 @@ let documentCheck = null;
 const htmlCheck = process.argv[3] === '--html-preview';
 const sectionDragCheck = process.argv[3] === '--section-drag';
 const readingCheck = process.argv[3] === '--reading-position';
+// Opt into the normal Electron graphics path for desktop paint regressions.
+const systemGpu = process.argv.slice(4).includes('--system-gpu');
 const probeNames = {
   '--html-preview': 'smoke-html-preview.cjs',
   '--section-drag': 'smoke-section-drag.cjs',
@@ -149,6 +151,7 @@ app.on('browser-window-created', (_event, win) => {
     if (details.level === 'error') finish(1, details.message);
   });
   contents.once('did-finish-load', () => {
+    if (${systemGpu}) console.log('[smoke] GPU compositing: ' + app.getGPUFeatureStatus().gpu_compositing);
     console.log('[smoke] renderer loaded; observing for 5 seconds');
     setTimeout(async () => {
       try {
@@ -179,7 +182,8 @@ for (const key of ['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'IRIS_DEVTOO
   delete env[key];
 }
 try {
-  const child = spawn(require('electron'), [launcher, '--disable-gpu', '--no-sandbox'], {
+  const graphicsArgs = systemGpu ? [] : ['--disable-gpu'];
+  const child = spawn(require('electron'), [launcher, ...graphicsArgs, '--no-sandbox'], {
     cwd: projectRoot, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
   });
   let passed = false;

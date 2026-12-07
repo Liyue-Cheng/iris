@@ -111,11 +111,13 @@ function StatusEditor({
   path,
   value,
   disabled,
+  interactive,
 }: {
   type: DocType | null;
   path: string;
   value: string;
   disabled: boolean;
+  interactive: boolean;
 }): JSX.Element {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -137,7 +139,7 @@ function StatusEditor({
   if (disabled) return badge;
 
   return (
-    <DropdownMenu open={open} onOpenChange={setOpen}>
+    <DropdownMenu open={interactive && open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
         <button type="button" aria-label={t('editor.status')}>
           {badge}
@@ -168,16 +170,18 @@ export function TypedHeader({
   session,
   onOpenInDefaultView,
   fluid = false,
+  interactive = true,
 }: {
   session: EditorSession;
   onOpenInDefaultView?: () => void;
   fluid?: boolean;
+  interactive?: boolean;
 }): JSX.Element {
   const { t } = useTranslation();
   const [assetsOpen, setAssetsOpen] = useState(false);
   const type = typeOfPath(session.path);
-  const title = editorStore.getFrontmatterField('title') ?? '';
-  const status = editorStore.getFrontmatterField('status') ?? '';
+  const title = editorStore.getFrontmatterField('title', session) ?? '';
+  const status = editorStore.getFrontmatterField('status', session) ?? '';
   const html = docFormatOf(session.path) === 'html';
   // A structurally broken frontmatter block is shown, never auto-edited.
   // (HTML head metadata has no such state: a missing element is inserted.)
@@ -228,7 +232,7 @@ export function TypedHeader({
             <TooltipContent>{session.path}</TooltipContent>
           </Tooltip>
 
-          <StatusEditor type={type} path={session.path} value={status} disabled={!fmEditable} />
+          <StatusEditor type={type} path={session.path} value={status} disabled={!fmEditable} interactive={interactive} />
 
           {!fmEditable && (
             <span className="flex shrink-0 items-center gap-1 rounded bg-destructive/15 px-1.5 py-0.5 text-xs text-destructive">
@@ -333,7 +337,7 @@ export function TypedHeader({
         </div>
 
       </div>
-      <AssetPanel docPath={session.path} open={assetsOpen} onOpenChange={setAssetsOpen} />
+      {interactive && <AssetPanel docPath={session.path} open={assetsOpen} onOpenChange={setAssetsOpen} />}
     </div>
   );
 }

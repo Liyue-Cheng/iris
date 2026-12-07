@@ -102,4 +102,35 @@ describe('mountCrepeSerially', () => {
 
     expect(onCreated).not.toHaveBeenCalled();
   });
+
+  it('reports creation failures only to the still-mounted view', async () => {
+    const error = new Error('creation failed');
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      for (const abandoned of [false, true]) {
+        const started = deferred();
+        const release = deferred();
+        const logged = deferred();
+        log.mockImplementationOnce(() => logged.resolve());
+        const onError = vi.fn();
+        const lifecycle = mountCrepeSerially({
+          root: {} as HTMLElement,
+          crepe: {
+            async create() { started.resolve(); await release.promise; throw error; },
+            async destroy() {},
+          },
+          onError,
+        });
+        await started.promise;
+        if (abandoned) lifecycle.stop();
+        release.resolve();
+        await logged.promise;
+        if (abandoned) expect(onError).not.toHaveBeenCalled();
+        else expect(onError).toHaveBeenCalledWith(error);
+        lifecycle.stop();
+      }
+    } finally {
+      log.mockRestore();
+    }
+  });
 });
