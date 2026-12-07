@@ -34,7 +34,9 @@ export class ElectronTerminalTransport implements TerminalTransport {
     private readonly scope: ProjectScope,
     epoch = 0,
   ) {
-    this.attachmentId = `${sessionId}:${epoch}`;
+    // Runtime epochs restart on renderer reload; a late replay must not become
+    // current again just because the new document reused the same epoch.
+    this.attachmentId = `${sessionId}:${epoch}:${crypto.randomUUID()}`;
   }
 
   async attach(): Promise<void> {
@@ -71,10 +73,11 @@ export class ElectronTerminalTransport implements TerminalTransport {
 
   requestReplay(cols: number, rows: number): Promise<SessionReplaySnapshot> {
     return window.api.invoke<
-      { sessionId: string; cols: number; rows: number; expectedScope: ProjectScope },
+      { sessionId: string; attachmentId: string; cols: number; rows: number; expectedScope: ProjectScope },
       SessionReplaySnapshot
     >(CHANNELS.SESSION_SCROLLBACK, {
       sessionId: this.sessionId,
+      attachmentId: this.attachmentId,
       cols,
       rows,
       expectedScope: this.scope,

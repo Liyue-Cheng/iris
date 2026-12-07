@@ -20,7 +20,7 @@ function output(seq: number, text: string): SessionOutputPayload {
   };
 }
 
-function fixture(requestReplay: () => Promise<SessionReplaySnapshot>) {
+function fixture(requestReplay: () => Promise<SessionReplaySnapshot>, timeoutMs = 100) {
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
     callback(0);
     return 1;
@@ -68,7 +68,7 @@ function fixture(requestReplay: () => Promise<SessionReplaySnapshot>) {
   const recovery = vi.fn();
   const controller = new TerminalReplayController(runtime, transport, terminal, viewport, {
     chunkBytes: 16,
-    timeoutMs: 100,
+    timeoutMs,
     reveal,
     recovery,
     warn: vi.fn(),
@@ -77,6 +77,70 @@ function fixture(requestReplay: () => Promise<SessionReplaySnapshot>) {
 }
 
 describe('TerminalReplayController', () => {
+  it('bounds pending parser bytes and yields before submitting the next batch', async () => {
+    const f = fixture(async () => ({ cols: 80, rows: 24, lastSeq: 4, data: btoa('x'.repeat(160)) }), 1000);
+    const pending: Array<() => void> = [];
+    const write = vi.fn((_data: Uint8Array | string, callback?: () => void) => {
+      if (callback) pending.push(callback);
+    });
+    f.terminal.write = write;
+    try {
+      const start = f.controller.start();
+      await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(4));
+      expect(write.mock.calls.reduce((bytes, [data]) => bytes + data.length, 0)).toBe(64);
+      f.controller.onOutput(output(4, 'duplicate'));
+      f.controller.onOutput(output(5, 'live'));
+      // Parsing the batch only schedules more work. It does not reenter xterm
+      // from its write callback (including a synchronous resize/flush callback).
+      pending.shift()!();
+      expect(write).toHaveBeenCalledTimes(4);
+      await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(8));
+      pending.shift()!();
+      await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(10));
+      f.runtime.dispose();
+      pending.shift()!();
+      await start;
+      expect(write).toHaveBeenCalledTimes(10);
+      expect(f.reveal).not.toHaveBeenCalled();
+      expect(f.transport.acknowledge).not.toHaveBeenCalled();
+    } finally { f.runtime.dispose(); }
+  });
+
+  it('cancels a scheduled batch on disposal without writing or revealing more data', async () => {
+    const f = fixture(async () => ({ cols: 80, rows: 24, lastSeq: 1, data: btoa('x'.repeat(128)) }));
+    let parsed!: () => void;
+    const write = vi.fn((_data: Uint8Array | string, callback?: () => void) => { if (callback) parsed = callback; });
+    f.terminal.write = write;
+    const start = f.controller.start();
+    await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(4));
+    parsed();
+    f.runtime.dispose();
+    await start;
+    await new Promise<void>(resolve => setTimeout(resolve, 10));
+    expect(write).toHaveBeenCalledTimes(4);
+    expect(f.reveal).not.toHaveBeenCalled();
+  });
+
+  it('times out a stalled batch without queuing the rest or restoring stale continuation', async () => {
+    vi.useFakeTimers();
+    const f = fixture(async () => ({ cols: 80, rows: 24, lastSeq: 1, data: btoa('x'.repeat(128)), parserTail: 'tail' }));
+    const callbacks: Array<() => void> = [];
+    const write = vi.fn((_data: Uint8Array | string, callback?: () => void) => { if (callback) callbacks.push(callback); });
+    f.terminal.write = write;
+    try {
+      const start = f.controller.start();
+      await vi.advanceTimersByTimeAsync(100);
+      await start;
+      expect(f.runtime.state.phase).toBe('degraded');
+      expect(f.runtime.acceptsInput()).toBe(false);
+      expect(write).toHaveBeenCalledTimes(4);
+      callbacks[0]!();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(write).toHaveBeenCalledTimes(4);
+      expect(f.recovery).toHaveBeenCalledWith({ exhausted: false, reason: 'terminal snapshot parse timed out' });
+    } finally { f.runtime.dispose(); }
+  });
+
   it('bounds recovery attempts, blocks blind input and manually recovers the original attachment', async () => {
     vi.useFakeTimers();
     const request = vi.fn().mockRejectedValue(new Error('snapshot unavailable'));

@@ -1872,15 +1872,19 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
     CHANNELS.SESSION_SCROLLBACK,
     (
       event,
-      payload: { sessionId: string; cols: number; rows: number } & ProjectScopedPayload,
+      payload: { sessionId: string; attachmentId: string; cols: number; rows: number } & ProjectScopedPayload,
     ) => {
       const ctx = requireContext(event);
       const scope = requireProjectScope(ctx, payload, CHANNELS.SESSION_SCROLLBACK);
       requireSessionInScope(ctx, payload.sessionId, scope, CHANNELS.SESSION_SCROLLBACK);
+      if (typeof payload.attachmentId !== 'string' || !payload.attachmentId) {
+        throw new Error('Terminal replay requires an output attachment');
+      }
       return ctx.terminalSessionManager.prepareReplay(
         payload.sessionId,
         payload.cols,
         payload.rows,
+        payload.attachmentId,
       );
     },
   );

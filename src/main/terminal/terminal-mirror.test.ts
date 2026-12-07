@@ -29,6 +29,24 @@ async function restoredSnapshot(mirror: TerminalMirror, target: Terminal, scroll
 }
 
 describe('TerminalMirror', () => {
+  it('abandons an invalidated snapshot at its parser fence before serialization', async () => {
+    const mirror = new TerminalMirror(20, 5, 100);
+    const serialize = vi.spyOn(mirror, 'serialize');
+    let current = true;
+    try {
+      mirror.write('before');
+      const pending = mirror.snapshot(100, 1000, () => {
+        if (!current) throw new Error('stale attachment');
+      });
+      current = false;
+      mirror.write(' after');
+      await expect(pending).rejects.toThrow('stale attachment');
+      expect(serialize).not.toHaveBeenCalled();
+      const fresh = await mirror.snapshot(100, 1000);
+      expect(fresh.data).toContain('before after');
+    } finally { mirror.dispose(); }
+  });
+
   it.each([
     ['default', '', 2, 2],
     ['SGR', '\x1b[?1006h', 1, 2],

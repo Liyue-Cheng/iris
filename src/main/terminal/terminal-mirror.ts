@@ -128,7 +128,7 @@ export class TerminalMirror {
     return screen + xtermSnapshotAnsiSuffix(this.terminal);
   }
 
-  snapshot(scrollback: number, capMs: number): Promise<{
+  snapshot(scrollback: number, capMs: number, assertCurrent?: () => void): Promise<{
     data: string;
     parserTail: string;
     continuationState: XtermSnapshotState;
@@ -149,6 +149,9 @@ export class TerminalMirror {
       this.terminal.write(new Uint8Array(0), () => {
         if (settled) return;
         try {
+          // A queued renderer replay may have lost its attachment while the
+          // parser drained. Check before expensive serialization/state capture.
+          assertCurrent?.();
           if (xtermParserState(this.terminal) !== tail.state) throw new Error('Terminal snapshot parser state mismatch');
           // Serialize inside the parser callback: resolving a fence first lets
           // xterm drain later chunks before the awaiting microtask can run.
