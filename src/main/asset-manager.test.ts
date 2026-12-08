@@ -150,7 +150,8 @@ describe('AssetManager', () => {
     expect(first).toMatchObject({ name: 'release.zip', kind: 'file', exists: true });
     expect(second).toMatchObject({ name: 'html-output', kind: 'directory', exists: true });
     const linksPath = join(dir, '.iris', 'default', 'issue', '测试 文档.assets', 'links.txt');
-    expect(await fs.readFile(linksPath, 'utf8')).toBe('release.zip\nhtml-output\n');
+    // Anchored on the document's own directory — the same base as its links.
+    expect(await fs.readFile(linksPath, 'utf8')).toBe('../../../release.zip\n../../../html-output\n');
 
     const inventory = await assets.list(dir, docPath);
     expect(inventory.assets).toHaveLength(0);
@@ -164,6 +165,53 @@ describe('AssetManager', () => {
     await assets.removeAssociated(dir, docPath, external);
     expect(await fs.access(folder)).toBeUndefined();
     expect((await assets.list(dir, docPath)).associated).toHaveLength(1);
+  });
+
+  it('resolves links.txt entries from the document directory, never the project root', async () => {
+    const linksDir = join(dir, '.iris', 'default', 'issue', '测试 文档.assets');
+    await fs.mkdir(join(dir, '.iris', 'default', 'status'), { recursive: true });
+    await fs.writeFile(join(dir, '.iris', 'default', 'status', 'plan.md'), 's', 'utf8');
+    await fs.mkdir(linksDir, { recursive: true });
+    // `.iris/status/plan.md` does NOT exist: only the document-relative reading
+    // finds the file, so a project-root implementation would report it missing.
+    await fs.writeFile(join(linksDir, 'links.txt'), '../status/plan.md\n', 'utf8');
+
+    const inventory = await assets.list(dir, docPath);
+    expect(inventory.associated).toEqual([
+      expect.objectContaining({ path: '../status/plan.md', name: 'plan.md', kind: 'file', exists: true }),
+    ]);
+    await expect(assets.resolveAssociated(dir, docPath, '../status/plan.md'))
+      .resolves.toBe(join(dir, '.iris', 'default', 'status', 'plan.md'));
+  });
+
+  it('keeps a project-root path that only resolves from the root as missing after the base change', async () => {
+    const linksDir = join(dir, '.iris', 'default', 'issue', '测试 文档.assets');
+    await fs.mkdir(linksDir, { recursive: true });
+    await fs.writeFile(join(dir, 'root-only.txt'), 'x', 'utf8');
+    // Pre-0.1.17 form: resolved from the project root; now it names a
+    // document-sibling path that does not exist.
+    await fs.writeFile(join(linksDir, 'links.txt'), 'root-only.txt\n', 'utf8');
+
+    const inventory = await assets.list(dir, docPath);
+    expect(inventory.associated).toEqual([
+      expect.objectContaining({ path: 'root-only.txt', exists: false, kind: null }),
+    ]);
+  });
+
+  it('stores a target outside the project as an absolute path and resolves it back', async () => {
+    const outside = await createTempDataDir('iris-assets-outside-');
+    try {
+      const target = join(outside, 'external.bin');
+      await fs.writeFile(target, 'bin', 'utf8');
+      const entry = await assets.addAssociated(dir, docPath, target);
+      expect(entry.path).toBe(target);
+      const linksPath = join(dir, '.iris', 'default', 'issue', '测试 文档.assets', 'links.txt');
+      expect(await fs.readFile(linksPath, 'utf8')).toBe(`${target}\n`);
+      const inventory = await assets.list(dir, docPath);
+      expect(inventory.associated).toEqual([expect.objectContaining({ path: target, exists: true, kind: 'file' })]);
+    } finally {
+      await removeTempDataDir(outside);
+    }
   });
 
 });

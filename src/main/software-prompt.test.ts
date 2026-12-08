@@ -174,6 +174,12 @@ describe('software prompt invariants', () => {
     expect(SOFTWARE_PROMPT_TEMPLATE).toContain('<name>.assets/');
     expect(SOFTWARE_PROMPT_TEMPLATE).toContain('`links.txt`');
     expect(SOFTWARE_PROMPT_TEMPLATE).toContain('`external.txt`');
+    // The path-base rule (protocol v2): each relative path is anchored on the
+    // file it belongs to, never on the project root. Losing these sentences
+    // would bring back the ambiguity this text exists to remove.
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('Relative paths resolve from the directory of the file they belong to');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain("A `links.txt` line resolves from the document's directory");
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('A workspace `external.txt` line resolves from that workspace directory');
     expect(SOFTWARE_PROMPT_TEMPLATE).toContain('not a fifth document type');
     expect(SOFTWARE_PROMPT_TEMPLATE).toContain('Relative paths are resolved from the workspace directory');
     expect(SOFTWARE_PROMPT_TEMPLATE).toContain('never deletes an external target');

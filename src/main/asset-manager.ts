@@ -18,7 +18,7 @@ import { docFormatOf, extractHtmlReferences, isIrisDocFileName } from '@shared/h
 import { mainT } from './i18n';
 import { writeFileAtomic } from './atomic-write';
 import { readDocumentText } from './document-read';
-import { parseDocPath } from '@shared/layout';
+import { companionAssetPath, parseDocPath } from '@shared/layout';
 export const ASSOCIATED_PATHS_FILE = 'links.txt';
 
 interface MarkdownNode {
@@ -139,7 +139,7 @@ export class AssetManager {
     }
 
     assets.sort((a, b) => a.name.localeCompare(b.name));
-    const associated = await this.readAssociated(projectRoot, directoryAbs);
+    const associated = await this.readAssociated(projectRoot, docPath);
     return {
       docPath,
       directoryPath,
@@ -154,7 +154,7 @@ export class AssetManager {
     if (!raw || /[\r\n\u0000]/.test(raw)) {
       throw new AssetError('InvalidPayload', mainT('error.assetAssociationInvalid'));
     }
-    const absolute = resolveAssociatedPath(projectRoot, raw);
+    const absolute = resolveAssociatedPath(projectRoot, docPath, raw);
     const stat = await fs.stat(absolute).catch(() => null);
     if (!stat || (!stat.isFile() && !stat.isDirectory())) {
       throw new AssetError('InvalidPayload', mainT('error.assetAssociationMissing', { path: raw }));
@@ -162,9 +162,9 @@ export class AssetManager {
     const directoryAbs = resolveInside(projectRoot, companionPath(docPath));
     await requireSafeDirectoryIfPresent(projectRoot, directoryAbs);
     await fs.mkdir(directoryAbs, { recursive: true });
-    const stored = storeAssociatedPath(projectRoot, absolute);
+    const stored = storeAssociatedPath(projectRoot, docPath, absolute);
     const current = await readAssociatedLines(directoryAbs);
-    if (!current.some((line) => normalize(resolveAssociatedPath(projectRoot, line)) === normalize(absolute))) {
+    if (!current.some((line) => normalize(resolveAssociatedPath(projectRoot, docPath, line)) === normalize(absolute))) {
       await writeFileAtomic(join(directoryAbs, ASSOCIATED_PATHS_FILE), `${[...current, stored].join('\n')}\n`);
     }
     return associatedEntry(stored, absolute, stat);
@@ -175,8 +175,8 @@ export class AssetManager {
     const directoryAbs = resolveInside(projectRoot, companionPath(docPath));
     await requireSafeDirectoryIfPresent(projectRoot, directoryAbs);
     const current = await readAssociatedLines(directoryAbs);
-    const target = normalize(resolveAssociatedPath(projectRoot, targetPath ?? ''));
-    const next = current.filter((line) => normalize(resolveAssociatedPath(projectRoot, line)) !== target);
+    const target = normalize(resolveAssociatedPath(projectRoot, docPath, targetPath ?? ''));
+    const next = current.filter((line) => normalize(resolveAssociatedPath(projectRoot, docPath, line)) !== target);
     if (next.length === current.length) {
       throw new AssetError('InvalidPayload', mainT('error.assetAssociationNotFound', { path: targetPath }));
     }
@@ -189,18 +189,19 @@ export class AssetManager {
     await this.requireDocument(projectRoot, docPath);
     const directoryAbs = resolveInside(projectRoot, companionPath(docPath));
     const current = await readAssociatedLines(directoryAbs);
-    const target = normalize(resolveAssociatedPath(projectRoot, targetPath ?? ''));
-    const stored = current.find((line) => normalize(resolveAssociatedPath(projectRoot, line)) === target);
+    const target = normalize(resolveAssociatedPath(projectRoot, docPath, targetPath ?? ''));
+    const stored = current.find((line) => normalize(resolveAssociatedPath(projectRoot, docPath, line)) === target);
     if (!stored) throw new AssetError('InvalidPayload', mainT('error.assetAssociationNotFound', { path: targetPath }));
-    return resolveAssociatedPath(projectRoot, stored);
+    return resolveAssociatedPath(projectRoot, docPath, stored);
   }
 
-  private async readAssociated(projectRoot: string, directoryAbs: string): Promise<AssociatedPathEntry[]> {
+  private async readAssociated(projectRoot: string, docPath: string): Promise<AssociatedPathEntry[]> {
+    const directoryAbs = resolveInside(projectRoot, companionPath(docPath));
     const lines = await readAssociatedLines(directoryAbs);
     const entries: AssociatedPathEntry[] = [];
     const seen = new Set<string>();
     for (const stored of lines) {
-      const absolute = resolveAssociatedPath(projectRoot, stored);
+      const absolute = resolveAssociatedPath(projectRoot, docPath, stored);
       const key = normalize(absolute);
       if (seen.has(key)) continue;
       seen.add(key);
@@ -281,7 +282,7 @@ export class AssetManager {
 }
 
 function companionPath(docPath: string): string {
-  return join(dirname(docPath), `${basename(docPath, extname(docPath))}.assets`).split(sep).join('/');
+  return companionAssetPath(docPath);
 }
 
 async function readAssociatedLines(directoryAbs: string): Promise<string[]> {
@@ -294,16 +295,28 @@ async function readAssociatedLines(directoryAbs: string): Promise<string[]> {
   }
 }
 
-function resolveAssociatedPath(projectRoot: string, stored: string): string {
-  return normalize(isAbsolute(stored) ? stored : resolve(projectRoot, stored));
+/**
+ * A `links.txt` line is resolved from the DOCUMENT's directory — the same base
+ * every link inside the document uses — never from the project root. Absolute
+ * paths stay absolute: they name a machine-specific target outside the project.
+ */
+function resolveAssociatedPath(projectRoot: string, docPath: string, stored: string): string {
+  if (isAbsolute(stored)) return normalize(stored);
+  return normalize(resolve(projectRoot, dirname(docPath), stored));
 }
 
-function storeAssociatedPath(projectRoot: string, absolute: string): string {
-  const rel = relative(projectRoot, absolute);
-  if (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)) {
-    return rel.split(sep).join('/');
+/**
+ * Store a target relative to the document's own directory when it lives inside
+ * the project, so a document moved together with its `.assets/` folder keeps
+ * its associations valid. Targets outside the project stay absolute.
+ */
+function storeAssociatedPath(projectRoot: string, docPath: string, absolute: string): string {
+  const fromRoot = relative(projectRoot, absolute);
+  if (fromRoot === '..' || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot)) {
+    return absolute;
   }
-  return absolute;
+  const rel = relative(resolve(projectRoot, dirname(docPath)), absolute);
+  return rel === '' ? '.' : rel.split(sep).join('/');
 }
 
 function associatedEntry(

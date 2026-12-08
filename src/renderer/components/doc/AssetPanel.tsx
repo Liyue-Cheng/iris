@@ -247,6 +247,9 @@ function AssetPanelContent({
               <>
                 <div className="border-b bg-muted/30 px-5 py-2 text-xs font-medium text-muted-foreground">
                   {t('editor.associatedAssets')}
+                  <span className="ml-1.5 font-normal text-muted-foreground/70">
+                    · {t('editor.associatedBase')}
+                  </span>
                 </div>
                 {associated.map((entry) => (
                   <AssociatedRow

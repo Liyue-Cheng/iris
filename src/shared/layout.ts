@@ -255,6 +255,19 @@ const posix = {
   },
 };
 
+/**
+ * The single companion directory of a document: `.iris/.../name.md` →
+ * `.iris/.../name.assets` (project-relative, forward slashes). Only the last
+ * extension is dropped (`name.h2.html` → `name.h2.assets`), matching import.
+ */
+export function companionAssetPath(docPath: string): string {
+  const dir = posix.dirname(docPath);
+  const base = dir === '' ? docPath : docPath.slice(dir.length + 1);
+  const dot = base.lastIndexOf('.');
+  const stem = dot > 0 ? base.slice(0, dot) : base;
+  return dir === '' ? `${stem}.assets` : `${dir}/${stem}.assets`;
+}
+
 function isExternalTarget(target: string): boolean {
   return (
     target === '' ||

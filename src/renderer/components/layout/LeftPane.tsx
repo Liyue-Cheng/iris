@@ -24,6 +24,7 @@ import { CHANNELS } from '@shared/protocol';
 import { collectTodos } from '@renderer/lib/collect-docs';
 import { cn } from '@renderer/lib/utils';
 import { Button } from '@renderer/components/ui/button';
+import { CountBadge } from '@renderer/components/ui/count-badge';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -394,11 +395,7 @@ export function LeftPane(): JSX.Element {
                       onClick={() => projectStore.toggleTodos()}
                     >
                       <ListChecks className="!size-4" />
-                      {todoCount > 0 && (
-                        <span className="absolute -right-px -top-px rounded-sm bg-muted px-0.5 text-[9px] leading-3 text-muted-foreground">
-                          {todoCount}
-                        </span>
-                      )}
+                      <CountBadge count={todoCount} />
                     </Button>
                   </TooltipTrigger>
                   <TooltipContent>{t('layout.todosHint')}</TooltipContent>
@@ -429,11 +426,7 @@ export function LeftPane(): JSX.Element {
                         (gitLoading || gitPending) && 'animate-pulse',
                       )}
                     />
-                    {gitCount > 0 && (
-                      <span className="absolute -right-px -top-px min-w-3 rounded-sm bg-muted px-0.5 text-[9px] leading-3 text-muted-foreground">
-                        {gitCount}
-                      </span>
-                    )}
+                    <CountBadge count={gitCount} />
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent>

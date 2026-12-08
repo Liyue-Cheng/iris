@@ -80,9 +80,17 @@ directory are internal document files and may be referenced with ordinary
 relative links such as \`./<name>.assets/image.png\` (Markdown links, or
 \`src\`/\`href\` attributes in HTML documents).
 
-The same directory may contain a \`links.txt\` file. Each non-empty line is an
-external file or directory associated with the document; these paths are shown
-separately from internal files and are not copied or deleted by Iris.
+That directory may also contain a \`links.txt\` file: each non-empty line names
+one external file or directory associated with the document. These entries are
+shown separately from internal files and are not copied or deleted by Iris.
+
+Relative paths resolve from the directory of the file they belong to:
+
+- A link written inside a document resolves from that document's directory:
+  \`./<name>.assets/image.png\` for a sibling asset, \`../../report/x.md\` for a
+  workspace file.
+- A \`links.txt\` line resolves from the document's directory.
+- A workspace \`external.txt\` line resolves from that workspace directory.
 
 Documents use this sibling-directory and optional \`links.txt\` model. Preserve
 these files according to the document lifecycle described above. Do not delete an internal file merely because its Markdown reference was removed. When a
@@ -181,7 +189,7 @@ user guidance, unless it conflicts with this software protocol.`;
  * Version ordering is what lets an older Iris recognize a block written by a
  * newer one and refuse to overwrite (downgrade) it.
  */
-export const SOFTWARE_PROMPT_VERSION = 1;
+export const SOFTWARE_PROMPT_VERSION = 2;
 
 /**
  * Newest first. `sha` is the first 12 hex chars of sha256 over the normalized
@@ -190,6 +198,15 @@ export const SOFTWARE_PROMPT_VERSION = 1;
  * through `.iris/settings.json`).
  */
 export const SOFTWARE_PROMPT_CHANGELOG: readonly SoftwarePromptRelease[] = [
+  {
+    version: 2,
+    minApp: '0.1.17',
+    sha: '80c0156522ea',
+    summary: {
+      en: 'Document assets: every relative path is anchored on the file it belongs to. Links inside a document and its links.txt resolve from the document\'s directory; a workspace external.txt resolves from that workspace.',
+      zh: '文档资产：相对路径一律以所属文件为基准。文档内链接与 links.txt 相对文档目录解析，工作区 external.txt 相对工作区目录解析。',
+    },
+  },
   {
     version: 1,
     minApp: '0.1.8',

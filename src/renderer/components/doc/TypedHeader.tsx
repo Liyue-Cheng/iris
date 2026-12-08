@@ -40,6 +40,8 @@ import { useSettings } from '@renderer/stores/settings-store';
 import { setDocStatus } from '@renderer/lib/issue-actions';
 import { StatusBadge } from '@renderer/components/ui/status-badge';
 import { Button } from '@renderer/components/ui/button';
+import { CountBadge } from '@renderer/components/ui/count-badge';
+import { useAssetCount } from '@renderer/lib/use-asset-count';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -179,6 +181,7 @@ export function TypedHeader({
 }): JSX.Element {
   const { t } = useTranslation();
   const [assetsOpen, setAssetsOpen] = useState(false);
+  const assetCount = useAssetCount(session.path, interactive);
   const type = typeOfPath(session.path);
   const title = editorStore.getFrontmatterField('title', session) ?? '';
   const status = editorStore.getFrontmatterField('status', session) ?? '';
@@ -298,7 +301,7 @@ export function TypedHeader({
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-6 w-6 shrink-0"
+                className="relative h-6 w-6 shrink-0"
                 onClick={() => {
                   void editorStore
                     .save('before-external-action')
@@ -306,9 +309,14 @@ export function TypedHeader({
                 }}
               >
                 <Paperclip className="!size-3.5" />
+                <CountBadge count={assetCount} />
               </Button>
             </TooltipTrigger>
-            <TooltipContent>{t('editor.assets')}</TooltipContent>
+            <TooltipContent>
+              {assetCount === null
+                ? t('editor.assets')
+                : `${t('editor.assets')} · ${t('editor.assetCount', { count: assetCount })}`}
+            </TooltipContent>
           </Tooltip>
 
           <Tooltip>
