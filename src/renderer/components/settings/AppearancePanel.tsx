@@ -140,6 +140,7 @@ export function AppearancePanel({ setError }: { setError: SetError }): JSX.Eleme
             options={[
               { value: 'cards', label: t('settings.paneStyleCards') },
               { value: 'layered', label: t('settings.paneStyleLayered') },
+              { value: 'columns', label: t('settings.paneStyleColumns') },
             ]}
             onChange={(v) => void updateSettings({ appearance: { paneStyle: v } }, setError)}
           />

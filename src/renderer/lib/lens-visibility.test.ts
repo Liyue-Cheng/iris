@@ -37,7 +37,7 @@ vi.mock('@renderer/stores/session-view-store', () => ({
 vi.mock('@renderer/lib/session-projection', () => ({
   useSessionProjections: () => [],
   useSessionProjectionState: () => ({ projections: [], terminalSessions: [], agentSessions: [] }),
-  aggregateProjectionState: () => null,
+  aggregateSessionBadge: () => null,
   sessionProjectionAnchorKey: () => null,
 }));
 vi.mock('./session-actions', () => ({ openWorkspaceSession: vi.fn() }));

@@ -112,8 +112,12 @@ describe('agent launcher settings', () => {
     } as unknown as JsonStore<Settings>;
     const manager = new SettingsManager(store);
     await manager.initialize();
-    const expected = structuredClone(legacy.agents);
-    expected[2] = { id: 'gemini', label: 'Antigravity', command: 'agy' };
+    const expected = structuredClone(legacy.agents).map((agent) => ({
+      ...agent,
+      statusProtocol:
+        agent.statusProtocol ?? (agent.id === 'claude' || agent.id === 'codex' ? 'osc7501' : 'activity'),
+    }));
+    expected[2] = { id: 'gemini', label: 'Antigravity', command: 'agy', statusProtocol: 'activity' };
     expect(manager.get().agents).toEqual(expected);
     expect(store.set).toHaveBeenCalledWith(expect.objectContaining({ agents: expected }));
     legacy.agents = expected;
@@ -135,8 +139,14 @@ describe('agent launcher settings', () => {
     } as unknown as JsonStore<Settings>;
     const manager = new SettingsManager(store);
     await manager.initialize();
-    expect(manager.get().agents).toEqual(agents);
-    expect(store.set).not.toHaveBeenCalled();
+    expect(manager.get().agents).toEqual(
+      agents.map((agent) => ({
+        ...agent,
+        statusProtocol: agent.id === 'claude' || agent.id === 'codex' ? 'osc7501' : 'activity',
+      })),
+    );
+    // The status-source migration is the only rewrite.
+    expect(store.set).toHaveBeenCalledTimes(1);
   });
 
   it('persists the normalized launcher list when loading a legacy main file', async () => {
@@ -159,9 +169,11 @@ describe('agent launcher settings', () => {
 
     await expect(manager.initialize()).resolves.toBe('main');
 
-    expect(manager.get().agents).toEqual([{ id: 'codex', label: 'codex', command: 'codex' }]);
+    expect(manager.get().agents).toEqual([
+      { id: 'codex', label: 'codex', command: 'codex', statusProtocol: 'osc7501' },
+    ]);
     expect(set).toHaveBeenCalledWith(expect.objectContaining({
-      agents: [{ id: 'codex', label: 'codex', command: 'codex' }],
+      agents: [{ id: 'codex', label: 'codex', command: 'codex', statusProtocol: 'osc7501' }],
     }));
   });
 });
@@ -188,6 +200,11 @@ describe('unknown theme fallback', () => {
   it('keeps an existing theme without rewriting the settings', async () => {
     const saved = structuredClone(DEFAULT_SETTINGS);
     saved.appearance.theme = 'saas-dark';
+    // A file written by this version already carries every launcher's choice.
+    saved.agents = saved.agents.map((agent) => ({
+      ...agent,
+      statusProtocol: agent.statusProtocol ?? 'activity',
+    }));
     const set = vi.fn();
     const store = {
       load: vi.fn(async () => ({ value: saved, source: 'main' as const })),
@@ -376,7 +393,7 @@ describe('recent project settings', () => {
     } as DeepPartial<Settings>);
     expect(merged.appearance.paneStyle).toBe('layered');
 
-    for (const style of ['cards', 'layered'] as const) {
+    for (const style of ['cards', 'layered', 'columns'] as const) {
       const settings = structuredClone(DEFAULT_SETTINGS);
       settings.appearance.paneStyle = style;
       expect(() => validateSettings(settings)).not.toThrow();
@@ -384,7 +401,7 @@ describe('recent project settings', () => {
 
     const invalid = structuredClone(DEFAULT_SETTINGS);
     invalid.appearance.paneStyle = 'grid' as Settings['appearance']['paneStyle'];
-    expect(() => validateSettings(invalid)).toThrow(/paneStyle=.*cards or layered/);
+    expect(() => validateSettings(invalid)).toThrow(/paneStyle=.*cards, layered or columns/);
   });
 
   it('requires the automatic Done checkbox setting to be boolean', () => {
@@ -422,5 +439,49 @@ describe('recent project settings', () => {
     const target = process.platform === 'win32' ? first.toUpperCase() : first;
 
     expect(removeRecentRoot([first, second], target)).toEqual([second]);
+  });
+});
+
+describe('program status source per launcher', () => {
+  it('defaults the two protocol-speaking CLIs to OSC 7501', () => {
+    expect(DEFAULT_SETTINGS.agents.find((agent) => agent.id === 'claude'))
+      .toMatchObject({ statusProtocol: 'osc7501' });
+    expect(DEFAULT_SETTINGS.agents.find((agent) => agent.id === 'codex'))
+      .toMatchObject({ statusProtocol: 'osc7501' });
+    // Unknown commands keep the safe default: the output heuristic.
+    expect(DEFAULT_SETTINGS.agents.find((agent) => agent.id === 'antigravity')?.statusProtocol)
+      .toBeUndefined();
+  });
+
+  it('fills the status source on load for files written before the field existed', async () => {
+    const legacy = structuredClone(DEFAULT_SETTINGS);
+    legacy.agents = [
+      { id: 'claude', label: 'claude', command: 'claude' },
+      { id: 'shell', label: 'terminal', command: '' },
+    ];
+    const store = {
+      load: vi.fn(async () => ({ value: legacy, source: 'main' as const })),
+      set: vi.fn(),
+    } as unknown as JsonStore<Settings>;
+    const manager = new SettingsManager(store);
+    await manager.initialize();
+    expect(manager.get().agents).toEqual([
+      { id: 'claude', label: 'claude', command: 'claude', statusProtocol: 'osc7501' },
+      { id: 'shell', label: 'terminal', command: '', statusProtocol: 'activity' },
+    ]);
+    expect(store.set).toHaveBeenCalledWith(expect.objectContaining({ agents: manager.get().agents }));
+  });
+
+  it('keeps an explicit choice through normalization and rejects unknown values', () => {
+    const settings = structuredClone(DEFAULT_SETTINGS);
+    settings.agents = [
+      { id: 'custom', label: 'custom', command: 'custom', statusProtocol: 'activity' },
+    ];
+    expect(normalizeAgentSettings(settings).agents[0])
+      .toEqual({ id: 'custom', label: 'custom', command: 'custom', statusProtocol: 'activity' });
+    settings.agents = [
+      { id: 'custom', label: 'custom', command: 'custom', statusProtocol: 'telnet' as never },
+    ];
+    expect(() => validateSettings(settings)).toThrow(/statusProtocol/);
   });
 });

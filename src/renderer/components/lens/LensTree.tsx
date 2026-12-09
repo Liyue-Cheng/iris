@@ -129,7 +129,7 @@ import { projectStore, useProject } from '@renderer/stores/project-store';
 import { compareDisplayText } from '@renderer/lib/locale';
 import { sessionViewStore, useSelectedSessionView } from '@renderer/stores/session-view-store';
 import {
-  aggregateProjectionState,
+  aggregateSessionBadge,
   sessionProjectionAnchorKey,
   useSessionProjectionState,
   useSessionProjections,
@@ -151,13 +151,13 @@ const TYPE_META: Record<DocType, { label: string; icon: typeof Gauge }> = {
 };
 
 /**
- * Session status dot in the left pane:
- * ● a session is working / ◐ idle, possibly waiting for input /
- * ○ exited only / blank when the doc has no sessions.
+ * Session status dot in the left pane: blue working · gold needs you ·
+ * red failed · green finished. Blank for idle, exited or no session, and
+ * blank when the document shows nothing to know about.
  */
 function StatusDot({ docPath }: { docPath: string }): JSX.Element {
   const projections = useSessionProjections();
-  return <SessionDot state={aggregateProjectionState(projections, docPath)} />;
+  return <SessionDot badge={aggregateSessionBadge(projections, docPath)} />;
 }
 
 /** Order docs inside one section per the left-pane sort preference. */
@@ -1199,7 +1199,7 @@ function WorkspaceSessionList({
                     : s.title
                 }
               >
-                <SessionDot state={s.indicator} />
+                <SessionDot badge={s.badge} />
                 <span className="truncate">{s.title}</span>
                 {s.orphanedDocPath && (
                   <Tooltip>

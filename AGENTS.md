@@ -1,5 +1,5 @@
 
-<iris-software version="1" sha="4ce52d4c8aaf">
+<iris-software version="2" sha="80c0156522ea">
 This project is managed with Iris — an AI-native, document-centric PM tool.
 All PM artifacts are plain Markdown (or HTML) files under `.iris/`, in typed folders.
 The rules below are Iris's invariant protocol: they ship with the app and do
@@ -57,9 +57,17 @@ directory are internal document files and may be referenced with ordinary
 relative links such as `./<name>.assets/image.png` (Markdown links, or
 `src`/`href` attributes in HTML documents).
 
-The same directory may contain a `links.txt` file. Each non-empty line is an
-external file or directory associated with the document; these paths are shown
-separately from internal files and are not copied or deleted by Iris.
+That directory may also contain a `links.txt` file: each non-empty line names
+one external file or directory associated with the document. These entries are
+shown separately from internal files and are not copied or deleted by Iris.
+
+Relative paths resolve from the directory of the file they belong to:
+
+- A link written inside a document resolves from that document's directory:
+  `./<name>.assets/image.png` for a sibling asset, `../../report/x.md` for a
+  workspace file.
+- A `links.txt` line resolves from the document's directory.
+- A workspace `external.txt` line resolves from that workspace directory.
 
 Documents use this sibling-directory and optional `links.txt` model. Preserve
 these files according to the document lifecycle described above. Do not delete an internal file merely because its Markdown reference was removed. When a

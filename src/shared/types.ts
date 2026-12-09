@@ -22,9 +22,10 @@ export type ThemeId =
   | 'paper'
   | 'drenched-blossoms';
 
-/** Main-window column framing: three equal cards on a backdrop, or one base
- *  sheet with only the detail column raised. */
-export type PaneStyle = 'cards' | 'layered';
+/** Main-window column framing: three equal cards on a backdrop, one base
+ *  sheet with only the detail column raised, or flush full-height columns
+ *  whose left/right first rows carry the window chrome (no title bar). */
+export type PaneStyle = 'cards' | 'layered' | 'columns';
 
 export type EditorConflictPolicy = 'ask' | 'overwrite';
 export type LocalePreference = 'system' | 'zh-CN' | 'en-US';
@@ -149,6 +150,17 @@ export interface AgentConfig {
   label: string;
   /** Command line executed in the shell; '' means a bare shell. */
   command: string;
+  /**
+   * How this command's state is learned:
+   * - `osc7501` — answer the Program Status Protocol probe and trust reports.
+   *   The program stops reporting entirely when the terminal stays silent, so
+   *   the setting also owns whether probes are answered.
+   * - `activity` (default) — the output/quiet-window heuristic only.
+   * A command that cannot speak the protocol must stay on `activity`: with a
+   * report in hand the pane stops consulting the heuristic, and a silent
+   * program would leave the pane with no indicator at all.
+   */
+  statusProtocol?: 'osc7501' | 'activity';
 }
 
 /**
@@ -157,8 +169,8 @@ export interface AgentConfig {
  * remove every field. Context adapters are intentionally a separate registry.
  */
 export const AGENT_PRESETS: readonly AgentConfig[] = [
-  { id: 'claude', label: 'claude', command: 'claude' },
-  { id: 'codex', label: 'codex', command: 'codex' },
+  { id: 'claude', label: 'claude', command: 'claude', statusProtocol: 'osc7501' },
+  { id: 'codex', label: 'codex', command: 'codex', statusProtocol: 'osc7501' },
   { id: 'antigravity', label: 'Antigravity', command: 'agy' },
   { id: 'deepseek-harness', label: 'DeepSeek Harness', command: 'dsh --profile tui' },
   { id: 'qwen', label: 'qwen', command: 'qwen' },
@@ -747,6 +759,33 @@ export interface DocContent {
  */
 export type SessionState = 'active' | 'idle' | 'exited';
 
+// ──────────────────────────────────────────────────────────────────
+// Program Status Protocol (OSC 7501)
+// ──────────────────────────────────────────────────────────────────
+
+/** Program-reported state. `idle` is a real report, but the pane draws
+ *  nothing for it — quiet is the resting state. */
+export type ProgramStatusState = 'idle' | 'working' | 'blocked' | 'done' | 'error';
+
+/** Why a program is blocked. */
+export type ProgramStatusKind = 'permission' | 'question' | 'auth';
+
+/**
+ * The record a terminal currently shows: the most demanding stored record
+ * (`blocked > error > working > done > idle`, ties → most recent), after app
+ * inheritance. Title/msg stay in main — the indicator only needs the state
+ * and the reason.
+ */
+export interface ProgramStatusSnapshot {
+  state: ProgramStatusState;
+  kind?: ProgramStatusKind;
+  progress?: number;
+  app?: string;
+  /** Record id; absent for the root record. */
+  id?: string;
+  updatedAt: number;
+}
+
 export interface TerminalSessionInfo {
   /** Window-local ordering of the last lifecycle mutation. */
   revision?: number;
@@ -785,6 +824,12 @@ export interface TerminalSessionInfo {
   rows: number;
   pid: number;
   state: SessionState;
+  /**
+   * Latest Protocol Status record when the command speaks OSC 7501 and the
+   * setting is on; null otherwise. Presence of a record is what switches the
+   * document from the output heuristic to the reported state.
+   */
+  programStatus?: ProgramStatusSnapshot | null;
   /** Close has started; input and resize are no longer accepted. */
   closing?: boolean;
   createdAt: number;
