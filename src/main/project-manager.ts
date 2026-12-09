@@ -68,7 +68,10 @@ import {
   validateWorkspaceName,
   workspaceRootPath,
 } from '@shared/layout';
-import { slugify, splitFrontmatter } from '@shared/markdown-utils';
+import { splitFrontmatter } from '@shared/markdown-utils';
+import { placeholderTitleFor } from '@shared/document-title';
+import { filenameSlug } from '@shared/filename-maintenance';
+import { previewFilenames, applyFilenames, filenameSelectionPreview, type FilenamePlan } from './filename-maintenance';
 import {
   docFormatOf,
   htmlDocSkeleton,
@@ -217,6 +220,7 @@ export class ProjectManager extends EventEmitter {
   private readonly assetManager = new AssetManager();
   private readonly externalPathManager = new ExternalPathManager();
   private projectRoot: string | null = null;
+  private filenamePlan: FilenamePlan | null = null;
   private watcher: FSWatcher | null = null;
   private pendingChanges: FsIrisChangedEvent['changes'] = [];
   private pendingPromptChanges: FsIrisChangedEvent['changes'] = [];
@@ -296,8 +300,7 @@ export class ProjectManager extends EventEmitter {
       this.watcherGeneration += 1;
       this.startWatcher(prepared.root, this.watcherGeneration);
     } catch (err) {
-      logger.warn('project', `watcher setup failed for ${prepared.root}`, err);
-      this.emit('healthChanged', { domain: 'project-watcher', state: 'degraded', error: err });
+      this.handleWatcherError(prepared.root, this.watcherGeneration, err);
     }
     logger.info('project', `opened ${prepared.root} (hasIris=${prepared.scan.hasIris})`);
     return prepared.scan;
@@ -309,6 +312,7 @@ export class ProjectManager extends EventEmitter {
   }
 
   async close(): Promise<void> {
+    this.filenamePlan = null;
     if (this.flushTimer) {
       clearTimeout(this.flushTimer);
       this.flushTimer = null;
@@ -591,12 +595,16 @@ export class ProjectManager extends EventEmitter {
     workspacePath: string;
     type: DocType;
     title: string;
+    locale?: import('@shared/types').AppLocale;
     format?: DocFormat;
     /** Optional section below the type folder ('a' or 'a/b'); '' = type root. */
     sectionPath?: string;
   }): Promise<{ path: string }> {
     const root = this.requireRoot();
-    const { workspacePath, type, title } = payload;
+    const { workspacePath, type } = payload;
+    const title = typeof payload.title === 'string'
+      ? payload.title.trim() || placeholderTitleFor(payload.locale === 'zh-CN' ? 'zh-CN' : 'en-US')
+      : payload.title;
     const format = payload.format ?? 'markdown';
     const sectionPath =
       payload.sectionPath === undefined
@@ -620,41 +628,36 @@ export class ProjectManager extends EventEmitter {
     checkDocumentSize(content, 'new document');
     await this.requireValidLayout(root);
     const extension = format === 'html' ? '.html' : '.md';
-    const slug = slugify(title);
     const today = new Date();
     const datePrefix = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}-`;
-    const baseName = (type === 'issue' || type === 'report' ? datePrefix : '') + slug;
-
     const dirRel = sectionDirPath(workspacePath, type, sectionPath);
+    const limit = Math.min(160, 240 - root.length - dirRel.length - 32);
+    if (limit < 16) throw new ProjectError('InvalidPayload', 'The document folder path is too long.');
+    const slug = filenameSlug(title, limit).slug;
+    const baseName = (type === 'issue' || type === 'report' ? datePrefix : '') + slug;
     const dirAbs = this.resolveInside(root, dirRel);
     await fs.mkdir(dirAbs, { recursive: true });
 
     // A sibling of either format claims the shared `<name>.assets/` directory.
     const taken = async (name: string): Promise<boolean> =>
-      (await Promise.all(['.md', '.html', '.htm'].map((ext) => exists(join(dirAbs, name + ext)))))
+      (await Promise.all(['.md', '.html', '.htm', '.assets'].map((ext) => exists(join(dirAbs, name + ext)))))
         .some(Boolean);
-    let stem = baseName;
-    for (let n = 2; await taken(stem); n++) stem = `${baseName}-${n}`;
-    const fileName = stem + extension;
-
-    // Markdown: no body H1 — the typed header owns the title (frontmatter 不进
-    // 正文编辑器); a scaffolded heading would render the title twice. HTML is a
-    // standalone page, so its skeleton carries its own visible heading.
-    const relPath = `${dirRel}/${fileName}`;
-    const abs = this.resolveInside(root, relPath);
-    try {
-      // wx: fail rather than overwrite if a race sneaks in after the probe
-      await fs.writeFile(abs, content, { encoding: 'utf8', flag: 'wx' });
-    } catch (err) {
-      throw new ProjectError(
-        'WriteFailed',
-        mainT('error.projectCreateFailed', {
-          path: relPath,
-          error: err instanceof Error ? err.message : String(err),
-        }),
-      );
+    for (let n = 1; ; n++) {
+      const stem = n === 1 ? baseName : `${baseName}-${n}`;
+      if (await taken(stem)) continue;
+      const relPath = `${dirRel}/${stem}${extension}`;
+      const abs = this.resolveInside(root, relPath);
+      try {
+        await fs.writeFile(abs, content, { encoding: 'utf8', flag: 'wx' });
+        return { path: relPath };
+      } catch (err) {
+        // An external writer may win after the probe. Retry without replacing it.
+        if ((err as NodeJS.ErrnoException).code === 'EEXIST') continue;
+        throw new ProjectError('WriteFailed', mainT('error.projectCreateFailed', {
+          path: relPath, error: err instanceof Error ? err.message : String(err),
+        }));
+      }
     }
-    return { path: relPath };
   }
 
   /**
@@ -1154,6 +1157,43 @@ export class ProjectManager extends EventEmitter {
 
   moveDoc(payload: { path: string; sectionPath: string }): Promise<DocMoveResult> {
     return this.structural(() => this.moveDocUnlocked(payload));
+  }
+
+  previewFilenames(live: ReadonlySet<string>): Promise<import('@shared/filename-maintenance').FilenamePreview> {
+    return this.structural(async () => {
+      const root = this.requireRoot();
+      await this.requireValidLayout(root);
+      this.filenamePlan = await previewFilenames(root, live);
+      return this.filenamePlan.preview;
+    }, false);
+  }
+
+  applyFilenames(id: string, selected: string[], live: ReadonlySet<string>): Promise<import('@shared/filename-maintenance').FilenameApplyResult> {
+    return this.structural(async () => {
+      const root = this.requireRoot();
+      const plan = this.filenamePlan;
+      if (!plan || plan.root !== root || plan.preview.id !== id || !Array.isArray(selected) ||
+          selected.some((path) => typeof path !== 'string')) {
+        throw new ProjectError('InvalidPayload', 'Refresh the filename preview before applying.');
+      }
+      this.filenamePlan = null;
+      const result = await applyFilenames(plan, selected, live, renameDirRobust);
+      clearScanCache(root);
+      return result;
+    });
+  }
+
+  async previewFilenameSelection(id: string, selected: string[]): Promise<import('@shared/filename-maintenance').FilenamePreview> {
+    const plan = this.filenamePlan;
+    if (!plan || plan.root !== this.requireRoot() || plan.preview.id !== id || !Array.isArray(selected) ||
+        selected.some((path) => typeof path !== 'string')) {
+      throw new ProjectError('InvalidPayload', 'Refresh the filename preview before applying.');
+    }
+    const preview = await filenameSelectionPreview(plan, selected);
+    if (this.filenamePlan !== plan || this.projectRoot !== plan.root) {
+      throw new ProjectError('InvalidPayload', 'Refresh the filename preview before applying.');
+    }
+    return preview;
   }
 
   reorderSections(payload: Parameters<ProjectManager['reorderSectionsUnlocked']>[0]): Promise<{ names: string[] }> {
@@ -1695,12 +1735,14 @@ export class ProjectManager extends EventEmitter {
     return { kind: 'create', project: bodies[0] ?? '', entries };
   }
 
-  /** Read-only open-time inspection: records errors and conflicts, writes nothing. */
-  private async inspectProjectSettings(root: string): Promise<void> {
+  /** Read-only open/recovery inspection: records errors and conflicts, writes nothing. */
+  private async inspectProjectSettings(root: string, generation = this.watcherGeneration): Promise<void> {
     const settings = await readProjectSettings(root);
+    const plan = await this.planProjectSettingsInit(root, settings);
+    // A watcher recovery may finish after switching or reopening this root.
+    if (this.projectRoot !== root || this.watcherGeneration !== generation) return;
     this.projectSettingsError = settings.error;
     this.projectPromptWriteErrors.clear();
-    const plan = await this.planProjectSettingsInit(root, settings);
     this.projectPromptConflicts = plan.kind === 'conflict' ? plan.conflicts : [];
     this.emit('promptChanged');
   }
@@ -1820,24 +1862,38 @@ export class ProjectManager extends EventEmitter {
     // parses cannot be trusted either.
     this.watcherReady = false;
     const entryPaths = WRITABLE_ENTRIES.map((rel) => join(root, rel));
-    const watcher = chokidar.watch([irisAbs, ...entryPaths], {
+    // Start from the existing root, but descend only into .iris and prompt
+    // entry ancestors. Missing explicit watch targets can make chokidar emit
+    // ready before the .iris crawl finishes, swallowing immediate edits as
+    // initial files. The parent subscription also covers .iris recreation.
+    const watcher = chokidar.watch(root, {
+      ignored: (path) => {
+        const abs = normalize(path);
+        return abs !== root && abs !== irisAbs && !abs.startsWith(`${irisAbs}${sep}`)
+          && !entryPaths.some((entry) => entry === abs || entry.startsWith(`${abs}${sep}`));
+      },
       ignoreInitial: true,
       // Editors/agents writing files produce write bursts; wait for quiet.
       awaitWriteFinish: { stabilityThreshold: 80, pollInterval: 20 },
     });
     this.watcher = watcher;
+    const isCurrent = (): boolean => this.projectRoot === root
+      && this.watcherGeneration === generation && this.watcher === watcher;
 
     const push = (kind: FsIrisChangedEvent['changes'][number]['kind']) => (path: string) => {
       // A callback already queued by an old watcher must never be relabeled as
-      // the newly active project after a switch.
-      if (this.projectRoot !== root) return;
-      invalidateScanCache(root, path);
-      this.eventsSinceScan += 1;
-      const rel = path.slice(root.length + 1).split(sep).join('/');
+      // the current project, including a rebuild or reopening the same root.
+      if (!isCurrent()) return;
+      const abs = normalize(path);
+      const rel = abs.slice(root.length + 1).split(sep).join('/');
       if ((WRITABLE_ENTRIES as readonly string[]).includes(rel)) {
         this.pendingPromptChanges.push({ kind, path: rel });
-      } else {
+      } else if (abs === irisAbs || abs.startsWith(`${irisAbs}${sep}`)) {
+        invalidateScanCache(root, abs);
+        this.eventsSinceScan += 1;
         this.pendingChanges.push({ kind, path: rel });
+      } else {
+        return;
       }
       this.scheduleFlush();
     };
@@ -1849,16 +1905,30 @@ export class ProjectManager extends EventEmitter {
       .on('addDir', push('addDir'))
       .on('unlinkDir', push('unlinkDir'))
       .on('ready', () => {
-        if (this.projectRoot !== root || this.watcherGeneration !== generation) return;
-        if (this.watcher !== watcher) return;
+        // An initial crawl can emit ready after error. Only its replacement
+        // can establish a trustworthy subscription again.
+        if (!isCurrent() || this.watcherRetryTimer) return;
         this.watcherRetryAttempt = 0;
         this.watcherReady = true;
         this.emit('healthChanged', { domain: 'project-watcher', state: 'healthy' });
         // Files written after the last scan but before the watcher took over
         // were treated as initial and never reported: re-read everything.
         this.emitResync(root, 'watcher-ready');
+        // Prompt-only consumers do not subscribe to document resyncs, and
+        // cached settings errors/conflicts may have changed during the gap.
+        this.promptReconcileTail = this.promptReconcileTail
+          .then(async () => {
+            if (isCurrent()) await this.inspectProjectSettings(root, generation);
+          })
+          .catch((error) => {
+            if (!isCurrent()) return;
+            logger.warn('project', 'prompt inspection after watcher readiness failed', error);
+            this.emit('healthChanged', { domain: 'prompt-projection', state: 'degraded', error });
+          });
       })
-      .on('error', (err) => this.handleWatcherError(root, generation, err));
+      .on('error', (err) => {
+        if (isCurrent()) this.handleWatcherError(root, generation, err);
+      });
   }
 
   private handleWatcherError(root: string, generation: number, error: unknown): void {

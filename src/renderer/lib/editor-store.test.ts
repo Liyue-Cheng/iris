@@ -115,6 +115,103 @@ describe('editorStore transaction coordinator', () => {
     expect(editorStore.get()).toMatchObject({ baselineRaw: 'saved draft', dirty: false, conflict: null });
   });
 
+  it('retries a transient replacement read failure without needing another event', async () => {
+    vi.useFakeTimers();
+    const readDisk = vi.fn().mockRejectedValueOnce(new Error('EBUSY')).mockResolvedValue(doc('replacement'));
+    const refresh = editorStore.handleDiskChange(doc('').path, readDisk);
+    await vi.advanceTimersByTimeAsync(100);
+    await refresh;
+    expect(readDisk).toHaveBeenCalledTimes(2);
+    expect(editorStore.get()?.baselineRaw).toBe('replacement');
+  });
+
+  it('lets a slow refresh finish when periodic reconciliation fires again', async () => {
+    const slow = deferred();
+    const readDisk = vi.fn().mockImplementation(async () => {
+      await slow.promise;
+      return doc('slow new bytes');
+    });
+    const refresh = editorStore.handleDiskChange(doc('').path, readDisk);
+    await editorStore.handleDiskChange(doc('').path, readDisk, { ifIdle: true });
+    expect(readDisk).toHaveBeenCalledTimes(1);
+    slow.resolve();
+    await refresh;
+    expect(editorStore.get()?.baselineRaw).toBe('slow new bytes');
+  });
+
+  it('retries a hung document refresh and ignores its eventual stale response', async () => {
+    vi.useFakeTimers();
+    const slow = deferred();
+    const readDisk = vi.fn().mockImplementationOnce(async () => {
+      await slow.promise;
+      return doc('late stale bytes');
+    }).mockResolvedValue(doc('recovered bytes'));
+    const refresh = editorStore.handleDiskChange(doc('').path, readDisk);
+    await vi.advanceTimersByTimeAsync(30_100);
+    await refresh;
+    slow.resolve();
+    await Promise.resolve();
+    expect(readDisk).toHaveBeenCalledTimes(2);
+    expect(editorStore.get()?.baselineRaw).toBe('recovered bytes');
+  });
+
+  it('abandons a failed read retry when the document is closed and reopened', async () => {
+    vi.useFakeTimers();
+    const readDisk = vi.fn().mockRejectedValue(new Error('EBUSY'));
+    const refresh = editorStore.handleDiskChange(doc('').path, readDisk);
+    await vi.advanceTimersByTimeAsync(0);
+    editorStore.closeSession();
+    editorStore.openSession(doc('new visit'));
+    await vi.advanceTimersByTimeAsync(100);
+    await refresh;
+    expect(readDisk).toHaveBeenCalledTimes(1);
+    expect(editorStore.get()?.baselineRaw).toBe('new visit');
+  });
+
+  it('preserves an external write arriving before a local save acknowledgement', async () => {
+    mocks.behavior.editorAutosave = false;
+    const current = editorStore.get()!;
+    editorStore.finishBodyHydration(current.path, current.generation, 'old\n');
+    editorStore.setBodyFromEditor(current.path, current.generation, 'local write');
+    const ack = deferred();
+    mocks.dispatch.mockReturnValueOnce(ack.promise);
+    const saving = editorStore.save();
+    const readDisk = vi.fn().mockResolvedValue(doc('external after local write'));
+    const refresh = editorStore.handleDiskChange(current.path, readDisk);
+    expect(readDisk).not.toHaveBeenCalled();
+    ack.resolve();
+    await Promise.all([saving, refresh]);
+    expect(editorStore.get()).toMatchObject({ baselineRaw: 'external after local write', dirty: false });
+  });
+
+  it('keeps typing during a pending save as a conflict against the newest external file', async () => {
+    mocks.behavior.editorAutosave = false;
+    const current = editorStore.get()!;
+    editorStore.finishBodyHydration(current.path, current.generation, 'old\n');
+    editorStore.setBodyFromEditor(current.path, current.generation, 'local write');
+    const ack = deferred();
+    mocks.dispatch.mockReturnValueOnce(ack.promise);
+    const saving = editorStore.save();
+    const refresh = editorStore.handleDiskChange(current.path, async () => doc('external after local write'));
+    editorStore.setBodyFromEditor(current.path, current.generation, 'new typing');
+    ack.resolve();
+    await Promise.all([saving, refresh]);
+    expect(editorStore.get()).toMatchObject({
+      baselineRaw: 'local write', bodyCurrent: 'new typing', dirty: true,
+      conflict: { raw: 'external after local write' },
+    });
+  });
+
+  it('clears an external conflict when the disk returns to the baseline', async () => {
+    mocks.behavior.editorAutosave = false;
+    const current = editorStore.get()!;
+    editorStore.finishBodyHydration(current.path, current.generation, 'old\n');
+    editorStore.setBodyFromEditor(current.path, current.generation, 'local draft');
+    await editorStore.handleDiskChange(current.path, async () => doc('external'));
+    await editorStore.handleDiskChange(current.path, async () => doc('old\n'));
+    expect(editorStore.get()).toMatchObject({ bodyCurrent: 'local draft', dirty: true, conflict: null });
+  });
+
   it.each(['notes.md', 'notes.html'])('reopens %s in its preferred source mode only within its own project', (name) => {
     const page = { ...doc('sample'), path: `.iris/default/report/${name}` };
     projectScopeState.set({ root: `test-one/${name}`, generation: 1 });
@@ -256,6 +353,7 @@ describe('editorStore transaction coordinator', () => {
   it('retries the newest queued revision when overwrite policy meets a conflict', async () => {
     mocks.behavior.editorAutosave = false;
     mocks.behavior.editorConflictPolicy = 'overwrite';
+    projectScopeState.set({ root: 'test-overwrite-conflict', generation: 1 });
     const current = editorStore.get()!;
     editorStore.finishBodyHydration(current.path, current.generation, 'old\n');
     const first = deferred();
@@ -280,6 +378,20 @@ describe('editorStore transaction coordinator', () => {
       { status: 'saved' },
     ]);
     expect(editorStore.get()).toMatchObject({ dirty: false, conflict: null, saving: false });
+  });
+
+  it('does not loop overwrite attempts when an external deletion makes the file unreadable', async () => {
+    mocks.behavior.editorAutosave = false;
+    mocks.behavior.editorConflictPolicy = 'overwrite';
+    projectScopeState.set({ root: 'test-deleted-document', generation: 1 });
+    const current = editorStore.get()!;
+    editorStore.finishBodyHydration(current.path, current.generation, 'old\n');
+    editorStore.setBodyFromEditor(current.path, current.generation, 'keep this draft');
+    mocks.dispatch.mockRejectedValue(new Error('WriteConflict: document disappeared'));
+    mocks.invoke.mockRejectedValue(new Error('ENOENT'));
+    await expect(editorStore.save()).resolves.toEqual({ status: 'failed', error: 'ENOENT' });
+    expect(mocks.dispatch).toHaveBeenCalledTimes(1);
+    expect(editorStore.get()).toMatchObject({ dirty: true, bodyCurrent: 'keep this draft', saving: false });
   });
 
   it('preserves source body edits when a frontmatter field commits', async () => {

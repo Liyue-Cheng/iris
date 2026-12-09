@@ -118,6 +118,8 @@ export const CHANNELS = {
   DOC_DELETE: 'doc:delete',
   /** Verb: move a doc to another section of the same workspace + type. */
   DOC_MOVE: 'doc:move',
+  FILENAMES_PREVIEW: 'filenames:preview',
+  FILENAMES_APPLY: 'filenames:apply',
   /** Verb: create an empty section folder below a typed folder. */
   SECTION_CREATE: 'section:create',
   /** Verb: rename one section folder (leaf name only). */

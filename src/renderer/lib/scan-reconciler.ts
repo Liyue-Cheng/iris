@@ -11,14 +11,18 @@
  * Main logs any difference a reconciliation finds that no event reported.
  */
 import type { ScanReason } from '@shared/types';
+import { reconcileProjections } from './projection-reconcile';
 
 export const FOCUS_THROTTLE_MS = 5_000;
 export const PERIODIC_INTERVAL_MS = 60_000;
+/** Only mounted document/asset projections: no project-wide scan at this rate. */
+export const PROJECTION_INTERVAL_MS = 5_000;
 /** Every 10th periodic scan (≈ 10 minutes) re-reads every document. */
 export const FORCE_EVERY = 10;
 
 export interface ScanReconcilerDeps {
   rescan(options: { force?: boolean; reason: ScanReason }): Promise<void>;
+  reconcile(): void;
   /** A project is open and committed. */
   isReady(): boolean;
   /** The window is visible (document.visibilityState === 'visible'). */
@@ -42,10 +46,12 @@ export function startScanReconciler(deps: ScanReconcilerDeps): () => void {
   };
 
   const stopActivate = deps.onActivate(() => {
+    if (!deps.isReady() || !deps.isVisible()) return;
     const now = deps.now();
     if (now - lastActivateScan < FOCUS_THROTTLE_MS) return;
     lastActivateScan = now;
-    run({ reason: 'focus' });
+    deps.reconcile();
+    run({ reason: 'focus', force: true });
   });
 
   const interval = deps.setInterval(() => {
@@ -55,9 +61,14 @@ export function startScanReconciler(deps: ScanReconcilerDeps): () => void {
     run({ reason: 'periodic', ...(ticks % FORCE_EVERY === 0 ? { force: true } : {}) });
   }, PERIODIC_INTERVAL_MS);
 
+  const projectionInterval = deps.setInterval(() => {
+    if (deps.isReady() && deps.isVisible()) deps.reconcile();
+  }, PROJECTION_INTERVAL_MS);
+
   return () => {
     stopActivate();
     deps.clearInterval(interval);
+    deps.clearInterval(projectionInterval);
   };
 }
 
@@ -68,6 +79,7 @@ export function startBrowserScanReconciler(
 ): () => void {
   return startScanReconciler({
     rescan,
+    reconcile: reconcileProjections,
     isReady,
     isVisible: () => document.visibilityState === 'visible',
     now: () => Date.now(),

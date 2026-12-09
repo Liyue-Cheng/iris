@@ -8,6 +8,7 @@ import { getNotifications, clearNotifications } from '@renderer/stores/notificat
 import { irisAgentStore } from '@renderer/stores/iris-agent-store';
 import type { IrisAgentSessionInfo } from '@shared/types';
 import { projectScopeState } from '@renderer/stores/project-scope-state';
+import { reconcileProjections } from './projection-reconcile';
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), dispatch: vi.fn(), on: vi.fn(() => () => {}) }));
 vi.mock('@renderer/cpu', () => ({ pipeline: { dispatch: mocks.dispatch } }));
@@ -51,7 +52,7 @@ beforeEach(() => {
   mocks.invoke.mockReset(); mocks.dispatch.mockReset(); mocks.on.mockClear(); clearNotifications();
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
 });
-afterEach(async () => { await act(async () => root.unmount()); host.remove(); clearNotifications(); });
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); clearNotifications(); vi.restoreAllMocks(); });
 
 function deferred() {
   let resolve!: (value: unknown) => void; let reject!: (error: unknown) => void;
@@ -114,11 +115,83 @@ it('an older refresh cannot restore an error after a watcher refresh succeeds', 
   const path = '.iris/default/issue/a.md';
   await act(async () => root.render(createElement(AssetPanel, { docPath: path, open: true, onOpenChange: () => {} })));
   const listener = (mocks.on.mock.calls[0] as unknown as [string, (event: unknown) => void])[1];
-  await act(async () => listener({ changes: [{ path }] }));
+  await act(async () => listener({ projectRoot: scope.root, projectGeneration: scope.generation, changes: [{ path, kind: 'change' }] }));
   await act(async () => current.resolve({ directoryPath: '.iris/default/issue/a.assets', assets: [], associated: [] }));
   await act(async () => old.reject(new Error('older refresh failed')));
   expect(host.textContent).not.toContain('older refresh failed');
   expect(mocks.invoke).toHaveBeenCalledTimes(2);
+});
+
+it('AssetPanel observes companion changes before its initial inventory returns', async () => {
+  opened();
+  const initial = deferred();
+  const path = '.iris/default/issue/a.md';
+  const directoryPath = '.iris/default/issue/a.assets';
+  mocks.invoke.mockReturnValueOnce(initial.promise).mockResolvedValue({
+    docPath: path, directoryPath, assets: [],
+    associated: [{ path: 'latest.txt', name: 'latest.txt', exists: false, kind: 'file' }],
+  });
+  await act(async () => root.render(createElement(AssetPanel, { docPath: path, open: true, onOpenChange: () => {} })));
+  const listener = (mocks.on.mock.calls[0] as unknown as [string, (event: unknown) => void])[1];
+  await act(async () => listener({ projectRoot: scope.root, projectGeneration: scope.generation,
+    changes: [{ path: `${directoryPath}/links.txt`, kind: 'add' }] }));
+  expect(mocks.invoke).toHaveBeenCalledTimes(2);
+  expect(host.querySelector('[aria-label="latest.txt"]')).not.toBeNull();
+  await act(async () => initial.resolve({ docPath: path, directoryPath, assets: [], associated: [] }));
+  expect(host.querySelector('[aria-label="latest.txt"]')).not.toBeNull();
+});
+
+it('AssetPanel refreshes on resync, ancestor removal and reconciliation without accepting stale scope events', async () => {
+  opened();
+  const path = '.iris/default/issue/a.md';
+  mocks.invoke.mockResolvedValue({ docPath: path, directoryPath: '.iris/default/issue/a.assets', assets: [], associated: [] });
+  await act(async () => root.render(createElement(AssetPanel, { docPath: path, open: true, onOpenChange: () => {} })));
+  const listener = (mocks.on.mock.calls[0] as unknown as [string, (event: unknown) => void])[1];
+  await act(async () => listener({ projectRoot: scope.root, projectGeneration: scope.generation,
+    changes: [], resync: 'watcher-ready' }));
+  await act(async () => listener({ projectRoot: scope.root, projectGeneration: scope.generation,
+    changes: [{ path: '.iris/default/issue', kind: 'unlinkDir' }] }));
+  await act(async () => reconcileProjections());
+  expect(mocks.invoke).toHaveBeenCalledTimes(4);
+  await act(async () => listener({ projectRoot: scope.root, projectGeneration: scope.generation - 1,
+    changes: [], resync: 'watcher-ready' }));
+  expect(mocks.invoke).toHaveBeenCalledTimes(4);
+});
+
+it('AssetPanel reconciliation keeps slow reads alive and refreshes without a loading flash', async () => {
+  opened();
+  const path = '.iris/default/issue/a.md';
+  const inventory = { docPath: path, directoryPath: '.iris/default/issue/a.assets', assets: [], associated: [] };
+  const initial = deferred();
+  const background = deferred();
+  mocks.invoke.mockReturnValueOnce(initial.promise).mockReturnValueOnce(background.promise);
+  await act(async () => root.render(createElement(AssetPanel, { docPath: path, open: true, onOpenChange: () => {} })));
+  await act(async () => { reconcileProjections(); reconcileProjections(); });
+  expect(mocks.invoke).toHaveBeenCalledTimes(1);
+  await act(async () => initial.resolve(inventory));
+  await act(async () => reconcileProjections());
+  expect(mocks.invoke).toHaveBeenCalledTimes(2);
+  expect(host.querySelector('.animate-spin')).toBeNull();
+  await act(async () => reconcileProjections());
+  expect(mocks.invoke).toHaveBeenCalledTimes(2);
+  await act(async () => background.resolve(inventory));
+});
+
+it('AssetPanel retries a hung inventory and rejects its late failure', async () => {
+  opened();
+  const path = '.iris/default/issue/a.md';
+  const initial = deferred();
+  const now = vi.spyOn(Date, 'now').mockReturnValue(1000);
+  mocks.invoke.mockReturnValueOnce(initial.promise).mockResolvedValue({
+    docPath: path, directoryPath: '.iris/default/issue/a.assets', assets: [], associated: [],
+  });
+  await act(async () => root.render(createElement(AssetPanel, { docPath: path, open: true, onOpenChange: () => {} })));
+  now.mockReturnValue(16_000);
+  await act(async () => reconcileProjections());
+  expect(mocks.invoke).toHaveBeenCalledTimes(2);
+  expect(host.querySelector('.animate-spin')).toBeNull();
+  await act(async () => initial.reject(new Error('late hung inventory')));
+  expect(host.textContent).not.toContain('late hung inventory');
 });
 
 it('the same document path in a new project does not inherit the old resource error', async () => {

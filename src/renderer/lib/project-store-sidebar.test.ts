@@ -100,7 +100,11 @@ const paths = (): string[] => store.get().scan!.workspaces[0]!.docs.map((doc) =>
 const calls = (channel: string): unknown[][] => mocks.invoke.mock.calls.filter(([c]) => c === channel);
 
 /** Route invoke by channel: queued answers per channel, else a default. */
-function route(answers: Partial<Record<string, Array<unknown | Promise<unknown>>>>, fallback: (channel: string, payload: unknown) => unknown = () => null): void {
+function route(
+  answers: Partial<Record<string, Array<unknown | Promise<unknown>>>>,
+  fallback: (channel: string, payload: unknown) => unknown = (channel, payload) =>
+    channel === CHANNELS.DOC_READ ? content((payload as { path: string }).path) : null,
+): void {
   mocks.invoke.mockImplementation(async (channel: string, payload: unknown) => {
     const queue = answers[channel];
     if (queue && queue.length > 0) return queue.shift();

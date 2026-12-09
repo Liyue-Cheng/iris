@@ -4,6 +4,21 @@ type TranslationShape<T> = {
 
 export const enUS = {
   translation: {
+    maintenance: {
+      category: 'Maintenance', title: 'Organize filenames and references',
+      description: 'Align document filenames with their titles across this project. Review and select changes before applying; companion assets and supported references move with them.',
+      empty: 'No filenames need organizing.', dirty: 'There are uncommitted changes. Commit first to keep a clear Git undo point.',
+      noGit: 'Git recovery is unavailable. Keep a backup if you want to undo this operation.',
+      working: 'Processing…', oldName: 'Current filename', newName: 'New filename', references: 'References',
+      conflict: 'Conflict suffix', fallback: 'Filename adjusted', selectAll: 'Select all filename changes',
+      affected: 'Reference changes in {{count}} files', skipped: '{{count}} skipped documents',
+      unscanned: '{{count}} files or linked directories outside reference scanning',
+      scope: 'Scans Markdown, HTML, SVG, CSS, and association lists under .iris, including other workspaces. Script-generated URLs and other resource formats are not rewritten. External targets and order.txt remain unchanged.',
+      refresh: 'Refresh preview', apply: 'Apply {{count}} changes',
+      result: 'Renamed {{renamed}} documents; rewrote {{references}} references in {{files}} files; skipped {{skipped}} documents.',
+      reasons: { aligned: 'Already aligned', 'live-session': 'Open document session', 'missing-title': 'No title',
+        'path-too-long': 'Path too long', 'shared-assets': 'Companion directory shared by multiple documents', excluded: 'Not selected' },
+    },
     updates: {
       title: 'Application updates', background: 'Check for updates automatically',
       backgroundHint: 'Checks in the background after startup and every 6 hours, and only tells you when a new version exists. Downloading and installing stay your choice.',
@@ -969,6 +984,21 @@ export const enUS = {
 
 export const zhCN = {
   translation: {
+    maintenance: {
+      category: '维护', title: '整理文件名与引用',
+      description: '按标题对齐本项目的文档文件名。预览并勾选后应用，资源目录及支持的引用一并跟随。',
+      empty: '没有需要整理的文件名。', dirty: '工作区有未提交改动。建议先提交，保留清晰的 Git 撤销起点。',
+      noGit: '当前无法通过 Git 恢复。如需撤销本次操作，请先保留备份。',
+      working: '正在处理…', oldName: '原文件名', newName: '新文件名', references: '引用数',
+      conflict: '冲突后缀', fallback: '文件名已调整', selectAll: '全选文件名变更',
+      affected: '{{count}} 个文件中的引用改写', skipped: '跳过 {{count}} 篇文档',
+      unscanned: '{{count}} 个文件或关联目录未扫描内部引用',
+      scope: '扫描 .iris 内各工作区的 Markdown、HTML、SVG、CSS 和关联清单。脚本动态生成的 URL 及其他资源格式不改写；外部目标和 order.txt 不变。',
+      refresh: '刷新预览', apply: '应用 {{count}} 项变更',
+      result: '改名 {{renamed}} 篇文档；改写 {{files}} 个文件中的 {{references}} 处引用；跳过 {{skipped}} 篇文档。',
+      reasons: { aligned: '已一致', 'live-session': '绑定未关闭的会话', 'missing-title': '缺少标题',
+        'path-too-long': '路径过长', 'shared-assets': '多个文档共用资源目录', excluded: '未勾选' },
+    },
     updates: {
       title: '应用更新', background: '自动检查更新',
       backgroundHint: '启动后在后台检查一次，之后每 6 小时检查一次；只在发现新版本时提醒你。下载与安装始终由你决定。',

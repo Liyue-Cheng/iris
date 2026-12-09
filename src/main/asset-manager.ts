@@ -89,9 +89,18 @@ export class AssetManager {
         if (!entry.isFile() || entry.isSymbolicLink()) continue;
         const abs = join(directoryAbs, entry.name);
         const key = normalize(abs);
-        physicalPaths.add(key);
         const refs = referenceMap.get(key) ?? [];
-        const stat = await fs.stat(abs);
+        let stat: Awaited<ReturnType<typeof fs.stat>>;
+        try {
+          stat = await fs.stat(abs);
+        } catch (err) {
+          // An external edit may remove an entry after readdir. Continue the
+          // inventory, and let the reference pass report this file as missing.
+          if (isNotFound(err)) continue;
+          throw err;
+        }
+        if (!stat.isFile()) continue;
+        physicalPaths.add(key);
         const detected = detectStoredFile(entry.name);
         assets.push({
           path: toProjectPath(projectRoot, abs),

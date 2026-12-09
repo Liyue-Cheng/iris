@@ -9,6 +9,7 @@
  *   Block parsing and synchronization live in software-prompt.ts.
  */
 import type { SoftwarePromptRelease } from '@shared/types';
+import { placeholderTitleFor } from '@shared/document-title';
 
 export const SOFTWARE_BLOCK_TAG = 'iris-software';
 export const PROJECT_BLOCK_TAG = 'iris-project';
@@ -101,7 +102,14 @@ targets remain untouched.
 
 Iris documents support these frontmatter fields:
 
-- \`title:\` — the document's display title; when absent, the filename is used.
+- \`title:\` — the document's display title. New documents created without a
+  user title carry a placeholder such as \`${placeholderTitleFor('en-US')}\` or
+  \`${placeholderTitleFor('zh-CN')}\`, chosen by the interface language. Older documents without
+  a title fall back to the filename. When you pick up a document that looks
+  unnamed and already holds real content, give it a short, descriptive title
+  in the document's own language before doing substantive work. Prefer a brief
+  noun phrase without ending punctuation; do not invent a title for empty or
+  unintelligible content. Do not touch the filename — see Filenames.
 - \`status:\` — the document's workflow status.
 
 Issues use \`Todo\`, \`In Progress\`, \`In Review\`, \`Blocked\`, \`On Hold\`, \`Done\`, or
@@ -158,16 +166,20 @@ changed or the user asks for a fresh read.
 2. **Write-back scope.** When writing PM results, use the existing \`.iris/\` workspace that contains the focused document. Unless the user asks, do not create a new Iris workspace, PM document, or companion asset. Files required for an explicitly requested code change are allowed.
 3. **Naming.** New files in \`issue/\` and \`report/\` use a
    \`YYYY-MM-DD-<slug>\` prefix.
-4. **Protected content and paths.** Preserve the \`<iris-software>\` and
+4. **Filenames.** Do not rename, move, or re-slug an existing document or its
+   \`<name>.assets/\` directory on your own — even to match a title you just
+   wrote. Aligning filenames with titles is a user-run Iris action
+   (Settings → Maintenance).
+5. **Protected content and paths.** Preserve the \`<iris-software>\` and
    \`<iris-project>\` blocks unless the user explicitly asks to edit prompt
    guidance. For PM write-backs, use the relevant typed \`.iris/\` folder. Code
    directory changes are allowed when they are part of the user's requested
    implementation or fix.
-5. **Issue traceability.** When a task is driven by a focused issue, append the
+6. **Issue traceability.** When a task is driven by a focused issue, append the
    plan, implementation result, and relevant verification evidence to that
    issue. For a pure consultation, or when the user asks for a chat-only answer,
    keep the response in chat unless they request an issue update.
-6. **Verification reporting.** When reporting results, distinguish completed
+7. **Verification reporting.** When reporting results, distinguish completed
    changes, checks actually run, and remaining assumptions or unverified items.
    Do not present an inference as a verified fact.
 
@@ -189,7 +201,7 @@ user guidance, unless it conflicts with this software protocol.`;
  * Version ordering is what lets an older Iris recognize a block written by a
  * newer one and refuse to overwrite (downgrade) it.
  */
-export const SOFTWARE_PROMPT_VERSION = 2;
+export const SOFTWARE_PROMPT_VERSION = 3;
 
 /**
  * Newest first. `sha` is the first 12 hex chars of sha256 over the normalized
@@ -198,6 +210,15 @@ export const SOFTWARE_PROMPT_VERSION = 2;
  * through `.iris/settings.json`).
  */
 export const SOFTWARE_PROMPT_CHANGELOG: readonly SoftwarePromptRelease[] = [
+  {
+    version: 3,
+    minApp: '0.1.18',
+    sha: '6d855f297628',
+    summary: {
+      en: 'Localized placeholder titles; name documents with real content before substantive work. Filename alignment is a user-run maintenance action; agents do not rename documents or companion assets on their own.',
+      zh: '本地化占位标题；对已有实际内容的未命名文档，在实质工作前补标题。文件名对齐由用户通过维护功能发起，Agent 不自行改名文档或资源目录。',
+    },
+  },
   {
     version: 2,
     minApp: '0.1.17',

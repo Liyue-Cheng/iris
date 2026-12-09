@@ -1,5 +1,5 @@
 
-<iris-software version="2" sha="80c0156522ea">
+<iris-software version="3" sha="6d855f297628">
 This project is managed with Iris — an AI-native, document-centric PM tool.
 All PM artifacts are plain Markdown (or HTML) files under `.iris/`, in typed folders.
 The rules below are Iris's invariant protocol: they ship with the app and do
@@ -78,7 +78,14 @@ targets remain untouched.
 
 Iris documents support these frontmatter fields:
 
-- `title:` — the document's display title; when absent, the filename is used.
+- `title:` — the document's display title. New documents created without a
+  user title carry a placeholder such as `untitled` or
+  `未命名`, chosen by the interface language. Older documents without
+  a title fall back to the filename. When you pick up a document that looks
+  unnamed and already holds real content, give it a short, descriptive title
+  in the document's own language before doing substantive work. Prefer a brief
+  noun phrase without ending punctuation; do not invent a title for empty or
+  unintelligible content. Do not touch the filename — see Filenames.
 - `status:` — the document's workflow status.
 
 Issues use `Todo`, `In Progress`, `In Review`, `Blocked`, `On Hold`, `Done`, or
@@ -135,16 +142,20 @@ changed or the user asks for a fresh read.
 2. **Write-back scope.** When writing PM results, use the existing `.iris/` workspace that contains the focused document. Unless the user asks, do not create a new Iris workspace, PM document, or companion asset. Files required for an explicitly requested code change are allowed.
 3. **Naming.** New files in `issue/` and `report/` use a
    `YYYY-MM-DD-<slug>` prefix.
-4. **Protected content and paths.** Preserve the `<iris-software>` and
+4. **Filenames.** Do not rename, move, or re-slug an existing document or its
+   `<name>.assets/` directory on your own — even to match a title you just
+   wrote. Aligning filenames with titles is a user-run Iris action
+   (Settings → Maintenance).
+5. **Protected content and paths.** Preserve the `<iris-software>` and
    `<iris-project>` blocks unless the user explicitly asks to edit prompt
    guidance. For PM write-backs, use the relevant typed `.iris/` folder. Code
    directory changes are allowed when they are part of the user's requested
    implementation or fix.
-5. **Issue traceability.** When a task is driven by a focused issue, append the
+6. **Issue traceability.** When a task is driven by a focused issue, append the
    plan, implementation result, and relevant verification evidence to that
    issue. For a pure consultation, or when the user asks for a chat-only answer,
    keep the response in chat unless they request an issue update.
-6. **Verification reporting.** When reporting results, distinguish completed
+7. **Verification reporting.** When reporting results, distinguish completed
    changes, checks actually run, and remaining assumptions or unverified items.
    Do not present an inference as a verified fact.
 

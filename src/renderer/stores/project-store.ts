@@ -29,7 +29,8 @@ import {
 } from '@shared/scan-overlay';
 import { CHANNELS } from '@shared/protocol';
 import { docFormatOf } from '@shared/html-doc';
-import { editorStore } from './editor-store';
+import { editorStore, readDocFromDisk } from './editor-store';
+import { fsEventAffectsPath } from '@renderer/lib/fs-change';
 import { sessionAnchorKey, sessionStore, workspaceAnchorKey } from './session-store';
 import { projectScopeState, sameProjectScope } from './project-scope-state';
 import { sessionViewStore } from './session-view-store';
@@ -372,7 +373,7 @@ function commitScan(scope: ProjectScope, next: IrisScanResult): boolean {
     for (const ws of baseScan.workspaces) {
       for (const doc of ws.docs) {
         if (!present.has(doc.path) && !isBeingMoved(scope, doc.path)) {
-          retireDocumentView((path) => path === doc.path);
+          retireDocumentView((path) => path === doc.path, true);
           forgetReadingPositions(scope.root, doc.path);
         }
       }
@@ -457,6 +458,8 @@ function reconcileViewWithScan(): void {
   // still need the workspace to be there.
   if (view.kind === 'workspace' && workspacePath === DEFAULT_WORKSPACE_PATH) return;
   if (workspaceExists(scan.workspaces, workspacePath)) return;
+  const selectedPath = selectedPathForView(view);
+  if (selectedPath && editorStore.hasUnsavedChanges(selectedPath)) return;
 
   if (view.kind === 'collection') {
     collectionSelectionByScope.delete(collectionScopeKey(view.type, view.workspacePath));
@@ -753,15 +756,18 @@ interface DocLoad {
   scope: ProjectScope;
   intent: number;
   promise: Promise<boolean>;
+  /** A watcher event landed after the read began; its answer may be stale. */
+  invalidated: boolean;
 }
 
 let activeDocLoad: DocLoad | null = null;
 
 /** A known move/deletion owns the old path even if its read or editor mount is still pending. */
-function retireDocumentView(matches: (path: string) => boolean): void {
+function retireDocumentView(matches: (path: string) => boolean, preserveDraft = false): void {
   if (activeDocLoad && matches(activeDocLoad.path)) activeDocLoad = null;
   const editor = editorStore.get();
-  if (editor && matches(editor.path)) editorStore.closeSession();
+  if (editor && matches(editor.path) &&
+      !(preserveDraft && editorStore.hasUnsavedChanges(editor.path))) editorStore.closeSession();
 }
 
 /** Hand the in-flight read of `path` to `intent`; null when there is none. */
@@ -785,10 +791,15 @@ async function runDocLoad(load: DocLoad, targeted: () => boolean): Promise<boole
   const stillWanted = (): boolean =>
     activeDocLoad === load && isCurrentIntent(load.intent) && targeted() && sameProjectScope(load.scope, state.scope);
   try {
-    const content = await window.api.invoke<
-      { path: string; expectedScope: ProjectScope },
-      DocContent
-    >(CHANNELS.DOC_READ, { path: load.path, expectedScope: load.scope });
+    let content: DocContent;
+    do {
+      load.invalidated = false;
+      content = await withScanTimeout(window.api.invoke<
+        { path: string; expectedScope: ProjectScope },
+        DocContent
+      >(CHANNELS.DOC_READ, { path: load.path, expectedScope: load.scope }), 'Document read');
+      if (!stillWanted()) return false;
+    } while (load.invalidated);
     if (!stillWanted()) return false;
     editorStore.openSession(content, { fragment: documentNavigationStore.getPending(load.path) });
     setState({ docLoading: false });
@@ -815,7 +826,7 @@ function startDocLoad(
 ): Promise<boolean> {
   const scope = state.scope;
   if (!scope) return Promise.resolve(false);
-  const load: DocLoad = { kind, path, scope, intent, promise: Promise.resolve(false) };
+  const load: DocLoad = { kind, path, scope, intent, promise: Promise.resolve(false), invalidated: false };
   // async-boundary: handled — runDocLoad never rejects (read failures become
   // docError); the promise is returned to the caller and to adopters.
   load.promise = runDocLoad(load, targeted);
@@ -1020,6 +1031,29 @@ export const projectStore = {
     if (scope) pendingOpenRefresh.add(scopeKey(scope));
   },
 
+  /** Reconcile document bytes independently of the tree/metadata projection. */
+  async refreshCurrentDocument(event?: FsIrisChangedEvent): Promise<void> {
+    const scope = state.scope;
+    if (state.phase !== 'ready' || !scope ||
+      (event && !sameProjectScope(scope, eventScope(event)))) return;
+    const path = selectedPathForView(state.view);
+    if (!path || (event && !fsEventAffectsPath(event, path))) return;
+    const load = activeDocLoad;
+    if (load && load.path === path && sameProjectScope(load.scope, scope)) {
+      if (event) load.invalidated = true;
+      return;
+    }
+    if (editorStore.get()?.path === path) {
+      await editorStore.handleDiskChange(path, () => readDocFromDisk(path), { ifIdle: !event });
+      return;
+    }
+    // A failed read or a scan that retired the file during an atomic replacement
+    // has no editor to refresh. Recover the selection without a navigation intent.
+    const kind = state.view.kind === 'collection' ? 'collection' : 'doc';
+    setState({ docLoading: true, docError: null });
+    await startDocLoad(kind, navigationIntent, path, () => selectedPathForView(state.view) === path);
+  },
+
   /** ISR entry: a batch of .iris/ changes landed — re-project. */
   async refreshFromFs(event: FsIrisChangedEvent): Promise<void> {
     const scope = state.scope;
@@ -1031,6 +1065,9 @@ export const projectStore = {
       return;
     }
     if (!scope || !target || !sameProjectScope(scope, target)) return;
+    void this.refreshCurrentDocument(event).catch((error) => {
+      console.warn('[document-refresh] filesystem reconciliation failed', error);
+    });
     const reason: ScanReason = event.resync ? 'resync' : 'fs-event';
 
     // Capture the pre-rescan view and linked sessions. The main process may
@@ -1057,9 +1094,7 @@ export const projectStore = {
     await requestScan(scope, { reason });
     if (!sameProjectScope(scope, projectScopeState.get())) return;
 
-    // Editor-side reaction to changes of the open doc (echo dedup, live
-    // reload, conflict flag, unlink) is handled by editorStore via the ISR
-    // in cpu/interrupts.ts — not here. But if the selected doc vanished,
+    // Editor-side reactions run independently above. If the selected doc vanished,
     // clear the selection.
     // A path counts as deleted only if it is still gone NOW: not a document
     // Iris is moving (followMovedDocs re-targets those, finding 6), and not
@@ -1079,6 +1114,9 @@ export const projectStore = {
       stillGone(selectedPathBeforeRefresh) &&
       selectedPath === selectedPathBeforeRefresh;
     if (selectedWasDeleted) {
+      // An external deletion must not discard local text, including a live
+      // editor update that has not reached its debounced notification yet.
+      if (editorStore.hasUnsavedChanges(selectedPathBeforeRefresh)) return;
       const selectedDeletedSessions = deletedLinkedSessions.filter(
         (candidate) => candidate.docPath === selectedPathBeforeRefresh,
       );

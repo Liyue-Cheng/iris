@@ -5,6 +5,9 @@ import { docFormatOf, htmlForAsset } from '@shared/html-doc';
 import { pipeline } from '@renderer/cpu';
 import { projectScopeState, sameProjectScope } from '@renderer/stores/project-scope-state';
 
+/** Allow background recovery to replace an IPC read that stopped responding. */
+export const ASSET_REFRESH_RETRY_MS = 15_000;
+
 export async function listAssets(docPath: string): Promise<AssetInventory> {
   const scope = projectScopeState.get();
   if (!scope) throw new Error('[asset:list] no active project scope');

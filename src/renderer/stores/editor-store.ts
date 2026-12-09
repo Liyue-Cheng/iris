@@ -74,16 +74,18 @@ interface SaveSnapshot {
 }
 
 const DEFAULT_AUTOSAVE_DELAY_MS = 1500;
+const DISK_READ_RETRY_DELAYS_MS = [100, 300, 1_000] as const;
+const DISK_READ_TIMEOUT_MS = 30_000;
 const TASK_CHECKBOX = /^(\s*(?:[-*+]|\d+\.)\s+)\[[ xX]\]/gm;
 
 let session: EditorSession | null = null;
 // Never reuse a generation when A is reopened after B, including across projects.
 let nextGeneration = 0;
 let diskReadSequence = 0;
+let diskReadInFlight: number | null = null;
 let bodyReader: { path: string; generation: number; read: () => string | null } | null = null;
 let autosaveTimer: ReturnType<typeof setTimeout> | null = null;
 const subscribers = new Set<() => void>();
-const lastWritten = new Map<string, string>();
 const pendingSaves = new Map<string, SaveSnapshot>();
 const saveJobs = new Map<string, Promise<void>>();
 const inFlightTargets = new Map<string, string>();
@@ -122,6 +124,20 @@ function replaceDocument(next: EditorDocumentState, update: Partial<EditorSessio
 function clearAutosave(): void {
   if (autosaveTimer !== null) clearTimeout(autosaveTimer);
   autosaveTimer = null;
+}
+
+async function readDiskWithTimeout(readDisk: () => Promise<DocContent>): Promise<DocContent> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      readDisk(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Document refresh timed out')), DISK_READ_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 function behavior(): {
@@ -187,16 +203,18 @@ function isWriteConflict(error: unknown): boolean {
   return message.includes('WriteConflict');
 }
 
-async function registerWriteConflict(path: string): Promise<void> {
+async function registerWriteConflict(path: string): Promise<boolean> {
   try {
     const content = await readDocFromDisk(path);
     if (session?.path === path) {
       patch({ conflict: content, saveError: null });
     }
+    return true;
   } catch (error) {
     if (session?.path === path) {
       patch({ saveError: error instanceof Error ? error.message : String(error) });
     }
+    return false;
   }
 }
 
@@ -207,8 +225,6 @@ async function drainSaveQueue(path: string): Promise<void> {
     pendingSaves.delete(path);
     inFlightTargets.set(path, snapshot.content);
 
-    const previousWritten = lastWritten.get(path);
-    lastWritten.set(path, snapshot.content);
     if (session?.path === path) patch({ saving: true, saveError: null });
 
     try {
@@ -229,14 +245,9 @@ async function drainSaveQueue(path: string): Promise<void> {
         );
       }
     } catch (error) {
-      if (lastWritten.get(path) === snapshot.content) {
-        if (previousWritten === undefined) lastWritten.delete(path);
-        else lastWritten.set(path, previousWritten);
-      }
-
       if (isWriteConflict(error)) {
-        await registerWriteConflict(path);
-        if (behavior().conflictPolicy === 'overwrite') {
+        const readable = await registerWriteConflict(path);
+        if (readable && behavior().conflictPolicy === 'overwrite') {
           // A newer revision may have been queued while this write was in
           // flight. Retry that newest snapshot, never the stale one that
           // conflicted, and make the overwrite authorization explicit.
@@ -305,6 +316,14 @@ export const editorStore = {
     return session;
   },
 
+  /** Capture editor input before a filesystem scan may retire its document. */
+  hasUnsavedChanges(path: string): boolean {
+    if (session?.path !== path) return false;
+    const change = flushPendingBody();
+    scheduleBodySave(change);
+    return change === 'failed' || session.dirty || session.saving;
+  },
+
   registerBodyFlush(path: string, generation: number, read: () => string | null): () => void {
     if (session?.path !== path || session.generation !== generation) return () => {};
     const reader = { path, generation, read };
@@ -327,7 +346,6 @@ export const editorStore = {
         ? session.mode === 'source' : preferSource;
       if (keepSource) document.mode = 'source';
     }
-    lastWritten.set(content.path, content.raw);
     replace({
       ...document,
       saving: false,
@@ -548,31 +566,59 @@ export const editorStore = {
     if (session?.conflict) this.openSession(session.conflict);
   },
 
-  async handleDiskChange(path: string, readDisk: () => Promise<DocContent>): Promise<void> {
+  async handleDiskChange(
+    path: string,
+    readDisk: () => Promise<DocContent>,
+    options: { ifIdle?: boolean } = {},
+  ): Promise<void> {
     if (!session || session.path !== path) return;
-    const baseline = session.baselineRaw;
+    // Periodic reconciliation must not supersede a slow, valid read forever.
+    if (options.ifIdle && diskReadInFlight === diskReadSequence) return;
     const scope = projectScopeState.get();
     const read = ++diskReadSequence;
-    let content: DocContent;
+    diskReadInFlight = read;
+    const isCurrent = (): boolean => read === diskReadSequence && session?.path === path &&
+      sameProjectScope(scope, projectScopeState.get());
+    let failures = 0;
     try {
-      content = await readDisk();
-    } catch {
-      return;
-    }
-    if (
-      read !== diskReadSequence || session?.path !== path ||
-      !sameProjectScope(scope, projectScopeState.get()) || content.path !== path
-    ) return;
-    // A local save committed while reading. Recheck the actual file before
-    // deciding whether an earlier snapshot is an external edit or an echo.
-    if (session.baselineRaw !== baseline) return this.handleDiskChange(path, readDisk);
-    if (lastWritten.get(path) === content.raw || content.raw === session.baselineRaw) return;
-    const change = flushPendingBody();
-    if (change === 'failed') return;
-    if (!session.dirty) this.openSession(content);
-    else {
-      patch({ conflict: content });
-      scheduleBodySave(change);
+      while (isCurrent()) {
+        // A save acknowledgement must not clear a newer external conflict.
+        // Observe the file only after all local writes have settled.
+        if (saveJobs.has(path)) await waitForSaveDrain(path);
+        if (!isCurrent() || !session) return;
+        const baseline = session.baselineRaw;
+        let content: DocContent;
+        try {
+          content = await readDiskWithTimeout(readDisk);
+        } catch {
+          const delay = DISK_READ_RETRY_DELAYS_MS[failures++];
+          if (!isCurrent() || delay === undefined) return;
+          // Atomic replacement and sharing violations can briefly make an
+          // otherwise valid document unreadable without another watcher event.
+          await new Promise<void>((resolve) => setTimeout(resolve, delay));
+          continue;
+        }
+        if (!isCurrent() || !session || content.path !== path) return;
+        // A local write may have started or completed during the read.
+        if (saveJobs.has(path) || session.baselineRaw !== baseline) continue;
+        if (content.raw === session.baselineRaw) {
+          if (session.conflict) {
+            patch({ conflict: null });
+            scheduleAutosave();
+          }
+          return;
+        }
+        const change = flushPendingBody();
+        if (change === 'failed') return;
+        if (!session.dirty) this.openSession(content);
+        else {
+          patch({ conflict: content });
+          scheduleBodySave(change);
+        }
+        return;
+      }
+    } finally {
+      if (diskReadInFlight === read) diskReadInFlight = null;
     }
   },
 };

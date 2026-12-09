@@ -11,6 +11,7 @@ import {
 import { NotificationHost } from '@renderer/components/ui/notification-host';
 import { AppErrorBoundary } from '@renderer/components/ui/error-boundary';
 import { SettingsDialog } from '@renderer/components/settings/SettingsDialog';
+import { FilenameMaintenanceDialog } from '@renderer/components/settings/FilenameMaintenanceDialog';
 import { HealthDialog } from '@renderer/components/ui/health-dialog';
 import { WelcomeView } from '@renderer/components/project/WelcomeView';
 import { useProject } from '@renderer/stores/project-store';
@@ -50,6 +51,7 @@ export function App(): JSX.Element {
       {/* Settings is a modal over the workspace (2026-12-02): the panes stay
           mounted so terminals/editor survive and appearance changes show live. */}
       <SettingsDialog />
+      <FilenameMaintenanceDialog />
       <HealthDialog />
       <CreateDocDialog />
       <DeleteDocDialog />

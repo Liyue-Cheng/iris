@@ -10,6 +10,8 @@ import { useMemo, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DocType } from '@shared/types';
 import type { DocFormat } from '@shared/html-doc';
+import { placeholderTitleFor } from '@shared/document-title';
+import { normalizeSystemLocale } from '@shared/i18n/locale';
 import { pipeline } from '@renderer/cpu';
 import { projectStore, useProject } from '@renderer/stores/project-store';
 import { sectionAncestors, sectionDirPath, sectionLeafName } from '@shared/layout';
@@ -61,7 +63,8 @@ function useTarget(): CreateTarget | null {
 
 export function CreateDocDialog(): JSX.Element | null {
   const t = useTarget();
-  const { t: tr } = useTranslation();
+  const { t: tr, i18n } = useTranslation();
+  const locale = normalizeSystemLocale(i18n.resolvedLanguage);
   const [title, setTitle] = useState('');
   const [format, setFormat] = useState<DocFormat>('markdown');
   const [section, setSection] = useState('');
@@ -104,7 +107,7 @@ export function CreateDocDialog(): JSX.Element | null {
   };
 
   const create = async (): Promise<void> => {
-    if (!title.trim() || busy) return;
+    if (busy) return;
     // Bound to the project the dialog was submitted in: a create that lands
     // after a project switch must not navigate the other project.
     const scope = projectStore.actionScope();
@@ -116,6 +119,7 @@ export function CreateDocDialog(): JSX.Element | null {
         workspacePath: t.workspacePath,
         type: t.type,
         title: title.trim(),
+        locale,
         ...(sectionPath ? { sectionPath } : {}),
         ...(formatChoice && format === 'html' ? { format } : {}),
         expectedScope: scope,
@@ -150,7 +154,8 @@ export function CreateDocDialog(): JSX.Element | null {
         </DialogHeader>
         <Input
           autoFocus
-          placeholder={tr('project.title')}
+          placeholder={placeholderTitleFor(locale)}
+          aria-label={tr('project.title')}
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && void create()}
@@ -221,7 +226,7 @@ export function CreateDocDialog(): JSX.Element | null {
           <Button variant="ghost" onClick={close}>
             {tr('common.cancel')}
           </Button>
-          <Button onClick={() => void create()} disabled={!title.trim() || busy}>
+          <Button onClick={() => void create()} disabled={busy}>
             {tr('common.create')}
           </Button>
         </DialogFooter>

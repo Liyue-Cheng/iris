@@ -45,6 +45,7 @@ import { IrisAgentPanel } from './IrisAgentPanel';
 import { ProjectPanel } from './ProjectPanel';
 import { PromptsPanel } from './PromptsPanel';
 import { AboutPanel } from './AboutPanel';
+import { MaintenancePanel } from './FilenameMaintenanceDialog';
 
 export type SettingsCategoryId =
   | 'appearance'
@@ -55,6 +56,7 @@ export type SettingsCategoryId =
   | 'advanced'
   | 'project'
   | 'prompts'
+  | 'maintenance'
   | 'about';
 
 // ──────────────────────────────────────────────────────────────────
@@ -109,7 +111,8 @@ type NavLabelKey =
   | 'settings.irisAgent'
   | 'settings.advanced'
   | 'projectSettings.toolbarActions'
-  | 'settings.prompts';
+  | 'settings.prompts'
+  | 'maintenance.category';
 
 const NAV: Array<{
   scope: 'app' | 'project';
@@ -131,6 +134,7 @@ const NAV: Array<{
     items: [
       { id: 'project', icon: FolderCog, labelKey: 'projectSettings.toolbarActions' },
       { id: 'prompts', icon: ScrollText, labelKey: 'settings.prompts' },
+      { id: 'maintenance', icon: Wrench, labelKey: 'maintenance.category' },
     ],
   },
 ];
@@ -191,6 +195,8 @@ function CategoryPanel({
       return <ProjectPanel setError={setError} />;
     case 'prompts':
       return <PromptsPanel setError={setError} />;
+    case 'maintenance':
+      return <MaintenancePanel />;
     case 'about':
       return <AboutPanel />;
   }

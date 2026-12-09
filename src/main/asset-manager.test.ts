@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { AssetManager } from './asset-manager';
@@ -19,10 +19,35 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await removeTempDataDir(dir).catch(() => {});
 });
 
 describe('AssetManager', () => {
+  it('continues listing when an enumerated file disappears and preserves its missing reference', async () => {
+    const assetDir = join(dir, '.iris/default/issue/测试 文档.assets');
+    await fs.mkdir(assetDir);
+    await fs.writeFile(join(assetDir, 'a.png'), png);
+    await fs.writeFile(join(assetDir, 'b.png'), png);
+    await fs.writeFile(join(dir, docPath), '![removed](./测试%20文档.assets/a.png)');
+    const stat = fs.stat.bind(fs);
+    let removed = false;
+    vi.spyOn(fs, 'stat').mockImplementation(async (...args: Parameters<typeof fs.stat>) => {
+      if (String(args[0]) === join(assetDir, 'a.png') && !removed) {
+        removed = true;
+        await fs.unlink(join(assetDir, 'a.png'));
+      }
+      return stat(...args);
+    });
+
+    const inventory = await assets.list(dir, docPath);
+    expect(removed).toBe(true);
+    expect(inventory.assets).toEqual([
+      expect.objectContaining({ name: 'a.png', exists: false, referenceCount: 1 }),
+      expect.objectContaining({ name: 'b.png', exists: true }),
+    ]);
+  });
+
   it('reads an imported image from its persisted encoded Markdown URL after reopening', async () => {
     const imported = await assets.import(dir, {
       docPath, name: '图片.png', mimeType: 'image/png', bytes: png,

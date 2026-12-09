@@ -1403,6 +1403,13 @@ export class IrisAgentSessionManager extends EventEmitter {
         : []);
   }
 
+  /** Open sessions retain their document context even while idle. Maintenance
+   * skips these anchors until the user closes the session. Read-only query. */
+  async openDocumentPaths(scope: ProjectScope): Promise<string[]> {
+    const store = await this.ensureStore(scope.root);
+    return store.list().flatMap((session) => session.anchor.kind === 'document' ? [session.anchor.path] : []);
+  }
+
   async archiveLinkedSession(scope: ProjectScope, target: DocumentSessionTarget, assertCurrent: () => void): Promise<boolean> {
     return this.runSessionCommand(target.id, async () => {
       assertCurrent();

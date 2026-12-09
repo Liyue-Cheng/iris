@@ -255,7 +255,10 @@ function DocRow({ doc }: { doc: IrisDoc }): JSX.Element {
         aria-label={doc.path}
       >
         <StatusDot docPath={doc.path} />
-        <span className="truncate">{docDisplayTitle(doc)}</span>
+        <Tooltip>
+          <TooltipTrigger asChild><span className="truncate">{docDisplayTitle(doc)}</span></TooltipTrigger>
+          <TooltipContent>{doc.path}</TooltipContent>
+        </Tooltip>
         {doc.frontmatterBroken && (
           <FileWarning className="ml-auto h-3.5 w-3.5 shrink-0 text-destructive/80" />
         )}

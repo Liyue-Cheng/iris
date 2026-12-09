@@ -13,28 +13,17 @@
  */
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Moon, Sun, MoonStar, Palette, Minus, Square, Copy, X, Cog } from 'lucide-react';
-import type { DeepPartial, Settings, ThemeId } from '@shared/types';
+import { Minus, Square, Copy, X, Cog } from 'lucide-react';
 import { CHANNELS, EVENTS } from '@shared/protocol';
 import { cn } from '@renderer/lib/utils';
 import { openSettings } from '@renderer/components/settings/SettingsDialog';
 import { openHealthDialog } from '@renderer/components/ui/health-dialog';
-import { pipeline } from '@renderer/cpu';
 import { usePaneStyle, useSettings } from '@renderer/stores/settings-store';
 import { useProject } from '@renderer/stores/project-store';
 import { Button } from '@renderer/components/ui/button';
 import { HealthIndicator } from '@renderer/components/ui/health-indicator';
 import { IrisMark } from '@renderer/components/layout/IrisMark';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@renderer/components/ui/dropdown-menu';
-import { DEFAULT_THEME, THEME_GROUPS } from '@shared/theme-catalog';
+import { FilenameMaintenanceButton } from '@renderer/components/settings/FilenameMaintenanceDialog';
 import { nativeTitleBarSpace, resolveTitleBarStyle } from '@shared/window-chrome';
 import {
   Tooltip,
@@ -42,23 +31,6 @@ import {
   TooltipTrigger,
 } from '@renderer/components/ui/tooltip';
 import { attemptAction, runUserAction } from '@renderer/lib/action-runtime';
-
-const THEME_LABELS: Record<ThemeId, { label: string; icon: typeof Moon }> = {
-  'rose-pine': { label: 'Rosé Pine', icon: Moon },
-  'rose-pine-dawn': { label: 'Rosé Pine Dawn', icon: Sun },
-  'rose-pine-moon': { label: 'Rosé Pine Moon', icon: MoonStar },
-  'saas-light': { label: 'SaaS Light', icon: Sun },
-  'saas-dark': { label: 'SaaS Dark', icon: Moon },
-  cutie: { label: 'Cutie', icon: Sun },
-  business: { label: 'Nord', icon: Moon },
-  'one-dark-pro': { label: 'One Dark Pro', icon: Moon },
-  dracula: { label: 'Dracula', icon: Moon },
-  'tokyo-night': { label: 'Tokyo Night', icon: Moon },
-  'catppuccin-mocha': { label: 'Catppuccin Mocha', icon: Moon },
-  'catppuccin-latte': { label: 'Catppuccin Latte', icon: Sun },
-  paper: { label: 'Paper', icon: Sun },
-  'drenched-blossoms': { label: 'Drenched Blossoms', icon: Sun },
-};
 
 export function ProjectCrumb(): JSX.Element | null {
   const { phase, scan } = useProject();
@@ -85,59 +57,15 @@ export function AppIdentity({ compact = false }: { compact?: boolean }): JSX.Ele
   );
 }
 
-/** Health indicator, theme picker and the settings shortcut — the global
+/** Health indicator, filename maintenance and the settings shortcut — the global
  *  actions that are not window verbs. */
 export function AppActions({ className }: { className?: string }): JSX.Element {
   const { t } = useTranslation();
-  const settings = useSettings();
-  const theme = settings?.appearance.theme ?? DEFAULT_THEME;
-
-  function switchTheme(next: string): void {
-    // Side effect → instruction. The store updates when the main process
-    // broadcasts evt:settings:changed; nothing is mutated locally.
-    const partial: DeepPartial<Settings> = { appearance: { theme: next as ThemeId } };
-    void runUserAction(
-      { title: t('errors.settingsPersistenceFailed'), dedupeKey: 'settings:theme' },
-      () => pipeline.dispatch('settings.update', partial),
-    );
-  }
 
   return (
     <div className={cn('app-region-no-drag flex shrink-0 items-center gap-1.5', className)}>
       <HealthIndicator onOpenAll={openHealthDialog} />
-      <DropdownMenu>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon">
-                <Palette />
-              </Button>
-            </DropdownMenuTrigger>
-          </TooltipTrigger>
-          <TooltipContent>{t('layout.theme')}</TooltipContent>
-        </Tooltip>
-        <DropdownMenuContent align="end" className="max-h-[70vh] overflow-y-auto">
-          <DropdownMenuRadioGroup value={theme} onValueChange={switchTheme}>
-            {THEME_GROUPS.map((group, gi) => (
-              <div key={group.tone} role="group" aria-label={t(`settings.${group.tone}`)}>
-                {gi > 0 && <DropdownMenuSeparator />}
-                <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
-                  {t(`settings.${group.tone}`)}
-                </DropdownMenuLabel>
-                {group.themes.map((id) => {
-                  const { label, icon: Icon } = THEME_LABELS[id];
-                  return (
-                    <DropdownMenuRadioItem key={id} value={id}>
-                      <Icon className="mr-2 h-4 w-4" />
-                      {label}
-                    </DropdownMenuRadioItem>
-                  );
-                })}
-              </div>
-            ))}
-          </DropdownMenuRadioGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <FilenameMaintenanceButton />
 
       <Tooltip>
         <TooltipTrigger asChild>
