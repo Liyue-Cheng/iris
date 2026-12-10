@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="#快速开始">快速开始</a> · <a href="https://github.com/Liyue-Cheng/iris/releases">下载</a> · <a href="./.iris/">Iris 自己的开发记录</a> · <a href="./.iris/default/status/产品判断.md">当前产品判断</a>
+  <a href="#快速开始">快速开始</a> · <a href="https://github.com/Liyue-Cheng/iris/releases">下载</a> · <a href="./.iris/">Iris 自己的开发记录</a> · <a href="./.iris/default/status/当前产品判断.md">当前产品判断</a>
 </p>
 
 Iris 是一个以意图为中心的开发环境。每一件要做成的事都有自己的位置：文档记录它，终端推进它，人在这里掌握所有事情的全局。
@@ -24,7 +24,7 @@ Iris 是一个以意图为中心的开发环境。每一件要做成的事都有
 
 Iris 不提供模型，也不取代 Claude Code、Codex 这些 Agent CLI。它们在 Iris 里运行，参与推进一件件具体的事；事情本身，以及围绕它积累下来的背景、判断和进展，留在项目里。
 
-> 当前源码版本：`0.1.16`。正式安装包面向 Windows x64，macOS 为实验性安装包，可下载版本以 [GitHub Releases](https://github.com/Liyue-Cheng/iris/releases) 为准。
+> 当前源码版本：`0.1.18`。正式安装包面向 Windows x64，macOS 为实验性安装包，可下载版本以 [GitHub Releases](https://github.com/Liyue-Cheng/iris/releases) 为准。
 
 ![Iris 主界面：左栏是按栏目组织的意图，中间是一份 issue，右侧是正在推进它的终端](docs/images/readme-overview.png)
 
@@ -228,7 +228,7 @@ issue 的状态有 `Todo`、`In Progress`、`In Review`、`Blocked`、`On Hold`�
 - [ ] 使用 Codex 和 Claude Code 分别验证修复
 ```
 
-**文档资产**。每份文档可以有一个同名的 `.assets/` 目录存放图片等文件，其中的 `links.txt` 用来登记与这份文档相关的外部文件或文件夹。删除文档时，文档和它的资产目录一起移入系统回收站；外部目标不会被删除。Iris 不会自动下载远程资源，也不会自动清理未引用的文件。
+**文档资产**。每份文档可以有一个同名的 `.assets/` 目录存放图片等文件，其中的 `links.txt` 用来登记与这份文档相关的外部文件或文件夹，相对路径以文档所在目录为基准（0.1.17 起；此前以项目根目录为基准）。删除文档时，文档和它的资产目录一起移入系统回收站；外部目标不会被删除。Iris 不会自动下载远程资源，也不会自动清理未引用的文件。
 
 **工作区外部关联**。工作区根可以有一个 `external.txt`，一行登记一个相关的外部文件或文件夹，空行和 `#` 注释会被忽略。左栏 External 区域可以用默认程序打开它们、在文件管理器中定位，或拖进编辑器和终端。
 

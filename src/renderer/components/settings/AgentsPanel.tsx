@@ -30,6 +30,7 @@ import {
   Notice,
   PanelHeader,
   RowAction,
+  Segmented,
   SettingGroup,
   StatusPill,
   errorText,
@@ -223,6 +224,20 @@ export function AgentsPanel({ setError }: { setError: SetError }): JSX.Element {
                     value={a.command}
                     placeholder={t('settings.plainTerminal')}
                     onCommit={(v) => patchAgent(a.id, { command: v })}
+                  />
+                </Field>
+                <Field
+                  label={t('settings.statusProtocol')}
+                  hint={t('settings.statusProtocolHint')}
+                  className="sm:col-span-2"
+                >
+                  <Segmented
+                    value={a.statusProtocol ?? 'activity'}
+                    options={[
+                      { value: 'osc7501', label: t('settings.statusProtocolOsc') },
+                      { value: 'activity', label: t('settings.statusProtocolActivity') },
+                    ]}
+                    onChange={(v) => patchAgent(a.id, { statusProtocol: v })}
                   />
                 </Field>
               </div>

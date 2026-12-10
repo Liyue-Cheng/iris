@@ -90,7 +90,7 @@ function fakeSettingsManager(): SettingsManager {
 }
 
 async function spawnEnvFor(
-  input: Pick<CreateSessionInput, 'docPath' | 'workspacePath'>,
+  input: Pick<CreateSessionInput, 'docPath' | 'workspacePath'> & Partial<Pick<CreateSessionInput, 'projectRoot'>>,
 ): Promise<Record<string, string>> {
   let capturedEnv: Record<string, string> | null = null;
   const spawnFn: PtySpawnFn = (_file, _args, options) => {
@@ -105,7 +105,7 @@ async function spawnEnvFor(
   manager.createSession({
     ...input,
     agentId: 'shell',
-    projectRoot: process.cwd(),
+    projectRoot: input.projectRoot ?? process.cwd(),
     projectGeneration: 1,
     cols: 80,
     rows: 24,
@@ -204,6 +204,7 @@ describe('session context environment', () => {
 
     expect(capturedArgs.some((arg) => arg.includes(command))).toBe(true);
     expect(capturedCwd).toBe(process.cwd());
+    expect(capturedEnv.IRIS_PROJECT_ROOT).toBe(process.cwd());
     expect(capturedEnv.FOCUS_DOC).toBeUndefined();
     expect(capturedEnv.IRIS_WORKSPACE_PATH).toBe('.iris/default');
     expect(session).toMatchObject({
@@ -216,25 +217,31 @@ describe('session context environment', () => {
     await manager.shutdown();
   });
 
-  it('injects only FOCUS_DOC for a document session', async () => {
+  it('injects the project root and focus without a hub workspace for a document session', async () => {
     vi.stubEnv('IRIS_WORKSPACE_PATH', '.iris/stale-workspace');
+    vi.stubEnv('IRIS_PROJECT_ROOT', join(tmpdir(), 'stale-iris-project'));
+    const projectRoot = join(process.cwd(), 'fixtures', 'sample-project');
 
     const env = await spawnEnvFor({
       docPath: '.iris/issue/example.md',
       workspacePath: '.iris/ignored-workspace',
+      projectRoot,
     });
 
     expect(env.FOCUS_DOC).toBe('.iris/issue/example.md');
+    expect(env.IRIS_PROJECT_ROOT).toBe(projectRoot);
     expect(env.IRIS_WORKSPACE_PATH).toBeUndefined();
   });
 
   it('injects the root workspace for a root hub session', async () => {
     vi.stubEnv('FOCUS_DOC', '.iris/issue/stale-focus.md');
+    vi.stubEnv('IRIS_PROJECT_ROOT', join(tmpdir(), 'stale-iris-project'));
 
     const env = await spawnEnvFor({ docPath: null });
 
     expect(env.FOCUS_DOC).toBeUndefined();
     expect(env.IRIS_WORKSPACE_PATH).toBe('.iris/default');
+    expect(env.IRIS_PROJECT_ROOT).toBe(process.cwd());
   });
 
   it('injects the actual nested workspace for a nested hub session', async () => {
@@ -245,6 +252,7 @@ describe('session context environment', () => {
 
     expect(env.FOCUS_DOC).toBeUndefined();
     expect(env.IRIS_WORKSPACE_PATH).toBe('.iris/areas/platform');
+    expect(env.IRIS_PROJECT_ROOT).toBe(process.cwd());
   });
 });
 
@@ -591,6 +599,7 @@ describe('focus-context PowerShell contract', () => {
 
       const run = (context: { focus?: string; workspace?: string }): string => {
         const env = { ...process.env };
+        delete env.IRIS_PROJECT_ROOT;
         delete env.FOCUS_DOC;
         delete env.IRIS_WORKSPACE_PATH;
         if (context.focus) env.FOCUS_DOC = context.focus;

@@ -555,3 +555,4 @@ export function WelcomeView(): JSX.Element {
     </main>
   );
 }
+

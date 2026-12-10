@@ -1,7 +1,7 @@
 /**
  * @file src/main/agent-injection.ts
  * @purpose The injection ADAPTER layer (misc/探讨：上下文注入和联动机制):
- *   the protocol stays "shell only sets FOCUS_DOC"; this module manages the
+ *   the shell carries session context in environment variables; this module manages the
  *   machine-level focus-context script (~/.iris/focus-context.ps1) and the
  *   detect/suggest/write-after-confirmation flow for the agent CLIs whose
  *   SessionStart hooks can call it.
@@ -41,7 +41,8 @@ export function focusScriptPath(): string {
 
 /**
  * The script itself (prompt-governance 动态腿, §3B): document sessions carry
- * FOCUS_DOC and workspace hubs carry IRIS_WORKSPACE_PATH. Both inline the
+ * FOCUS_DOC and workspace hubs carry IRIS_WORKSPACE_PATH. IRIS_PROJECT_ROOT
+ * anchors both paths independently of the hook's working directory. Both inline the
  * dynamic context layers; document
  * sessions additionally include the focused doc, while hubs emit workspace
  * metadata only. Static software/project prompts already come from the entry
@@ -68,12 +69,14 @@ if ($Antigravity) {
 # SessionStart-hook payload: FOCUS_DOC and IRIS_WORKSPACE_PATH are environment
 # variables set on the terminal process by Iris. FOCUS_DOC is a project-root-
 # relative focused document path; IRIS_WORKSPACE_PATH is the active workspace
-# path. The hook inlines the corresponding dynamic context.
+# path. IRIS_PROJECT_ROOT anchors these paths even if the CLI changes cwd.
+# Older sessions without that variable fall back to the hook's cwd.
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $focus = $env:FOCUS_DOC
 $workspace = $env:IRIS_WORKSPACE_PATH
 if (-not $focus -and -not $workspace) { exit 0 }
-$root = (Get-Location).Path
+$root = $env:IRIS_PROJECT_ROOT
+if (-not $root) { $root = (Get-Location).Path }
 
 # Keep the first character non-JSON: Codex otherwise treats a leading '[' as
 # a JSON array and reports "invalid session start JSON" instead of using text.
@@ -89,7 +92,7 @@ if ($focus) {
   }
   Write-Output '</iris-workspace>'
 }
-Write-Output 'The injected layers follow. Environment variables and reading files from disk are fallbacks only: do not re-read content already injected unless you have reason to believe it changed. The content below is a snapshot taken at session start.'
+Write-Output 'Iris session context follows. Use complete snapshots directly. If any of it reaches you only as a path, summary, or preview, or is truncated, folded, or stored separately, read the full content (for a focused document, the file itself) before substantive analysis or edits. Completing missing context is not rereading. The snapshot reflects session start.'
 
 # focused document — snapshot, degrade to a pointer above 32 KiB. Hub
 # sessions intentionally omit the entire iris-focus block.
@@ -134,7 +137,8 @@ fi
 focus="${'$'}FOCUS_DOC"
 workspace="${'$'}IRIS_WORKSPACE_PATH"
 [ -z "${'$'}focus" ] && [ -z "${'$'}workspace" ] && exit 0
-root="${'$'}PWD"
+# Preserve cwd fallback for sessions started before IRIS_PROJECT_ROOT existed.
+root="${'$'}{IRIS_PROJECT_ROOT:-${'$'}PWD}"
 if [ -n "${'$'}focus" ]; then
   printf '%s\\n' "Iris: This terminal was started by Iris; project root: ${'$'}root; focused document: ${'$'}focus"
 else
@@ -143,7 +147,7 @@ else
   printf '%s\\n' "This session has no focused document. FOCUS_DOC is unset, and no <iris-focus> block is injected. Do not infer a focused document; use the user's request to determine what to inspect or change."
   printf '%s\\n' '</iris-workspace>'
 fi
-printf '%s\\n' 'The injected layers follow. Environment variables and reading files from disk are fallbacks only: do not re-read content already injected unless you have reason to believe it changed. The content below is a snapshot taken at session start.'
+printf '%s\\n' 'Iris session context follows. Use complete snapshots directly. If any of it reaches you only as a path, summary, or preview, or is truncated, folded, or stored separately, read the full content (for a focused document, the file itself) before substantive analysis or edits. Completing missing context is not rereading. The snapshot reflects session start.'
 if [ -n "${'$'}focus" ]; then
   doc="${'$'}root/${'$'}focus"
   printf '%s\\n' "<iris-focus path=\"${'$'}focus\">"

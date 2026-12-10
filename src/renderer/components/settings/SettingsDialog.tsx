@@ -21,6 +21,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import {
+  Bell,
   Bot,
   FileText,
   FolderCog,
@@ -41,10 +42,12 @@ import { cn } from '@renderer/lib/utils';
 import { AppearancePanel, EditorPanel } from './AppearancePanel';
 import { AdvancedPanel, TerminalPanel } from './TerminalPanel';
 import { AgentsPanel } from './AgentsPanel';
+import { NotificationsPanel } from './NotificationsPanel';
 import { IrisAgentPanel } from './IrisAgentPanel';
 import { ProjectPanel } from './ProjectPanel';
 import { PromptsPanel } from './PromptsPanel';
 import { AboutPanel } from './AboutPanel';
+import { MaintenancePanel } from './FilenameMaintenanceDialog';
 
 export type SettingsCategoryId =
   | 'appearance'
@@ -52,9 +55,11 @@ export type SettingsCategoryId =
   | 'terminal'
   | 'agents'
   | 'iris-agent'
+  | 'notifications'
   | 'advanced'
   | 'project'
   | 'prompts'
+  | 'maintenance'
   | 'about';
 
 // ──────────────────────────────────────────────────────────────────
@@ -107,9 +112,11 @@ type NavLabelKey =
   | 'settings.terminal'
   | 'settings.agents'
   | 'settings.irisAgent'
+  | 'settings.notifications'
   | 'settings.advanced'
   | 'projectSettings.toolbarActions'
-  | 'settings.prompts';
+  | 'settings.prompts'
+  | 'maintenance.category';
 
 const NAV: Array<{
   scope: 'app' | 'project';
@@ -123,6 +130,7 @@ const NAV: Array<{
       { id: 'terminal', icon: SquareTerminal, labelKey: 'settings.terminal' },
       { id: 'agents', icon: Bot, labelKey: 'settings.agents' },
       { id: 'iris-agent', icon: KeyRound, labelKey: 'settings.irisAgent' },
+      { id: 'notifications', icon: Bell, labelKey: 'settings.notifications' },
       { id: 'advanced', icon: Wrench, labelKey: 'settings.advanced' },
     ],
   },
@@ -131,6 +139,7 @@ const NAV: Array<{
     items: [
       { id: 'project', icon: FolderCog, labelKey: 'projectSettings.toolbarActions' },
       { id: 'prompts', icon: ScrollText, labelKey: 'settings.prompts' },
+      { id: 'maintenance', icon: Wrench, labelKey: 'maintenance.category' },
     ],
   },
 ];
@@ -185,12 +194,16 @@ function CategoryPanel({
       return <AgentsPanel setError={setError} />;
     case 'iris-agent':
       return <IrisAgentPanel setError={setError} />;
+    case 'notifications':
+      return <NotificationsPanel setError={setError} />;
     case 'advanced':
       return <AdvancedPanel setError={setError} />;
     case 'project':
       return <ProjectPanel setError={setError} />;
     case 'prompts':
       return <PromptsPanel setError={setError} />;
+    case 'maintenance':
+      return <MaintenancePanel />;
     case 'about':
       return <AboutPanel />;
   }

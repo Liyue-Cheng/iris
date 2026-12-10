@@ -40,6 +40,11 @@ export const irisAgentStore = {
     return state;
   },
 
+  subscribe(listener: () => void): () => void {
+    subscribers.add(listener);
+    return () => subscribers.delete(listener);
+  },
+
   handleChanged(session: IrisAgentSessionInfo): void {
     const scope = projectScopeState.get();
     if (

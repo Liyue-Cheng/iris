@@ -6,6 +6,7 @@ import type { TerminalMirror } from './terminal-mirror';
 import type { TerminalFlowController } from './flow-controller';
 import type { TerminalFlightRecorder } from './flight-recorder';
 import type { TerminalProcessState } from '@shared/terminal/process-reducer';
+import type { ProgramStatusTracker } from './program-status';
 
 export interface SessionRecord {
   info: TerminalSessionInfo;
@@ -19,4 +20,6 @@ export interface SessionRecord {
   recorder: TerminalFlightRecorder;
   processState: TerminalProcessState;
   closePromise: Promise<void> | null;
+  /** OSC 7501 records, present only for commands configured to report. */
+  programStatusTracker?: ProgramStatusTracker;
 }

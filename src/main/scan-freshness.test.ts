@@ -135,6 +135,107 @@ describe('batch starvation (gap 6)', () => {
   });
 });
 
+describe('external document and companion changes', () => {
+  it('watches a later-created .iris and prompt entry but excludes unrelated project trees', async () => {
+    await fs.rm(join(root, '.iris'), { recursive: true, force: true });
+    await write('node_modules/package/index.js', 'module');
+    await write('.git/objects/object', 'git object');
+    await write('src/file.ts', 'source');
+    await write('.github/workflows/ci.yml', 'workflow');
+    manager = new ProjectManager();
+    const ready = watcherReady(manager);
+    await manager.open(root);
+    await ready;
+    const events = collect(manager);
+    const promptChanged = vi.fn();
+    manager.on('promptChanged', promptChanged);
+    await write('.github/copilot-instructions.md', 'project instructions');
+    await vi.waitFor(() => expect(promptChanged).toHaveBeenCalled());
+    expect(events).toHaveLength(0);
+    const path = '.iris/default/issue/created-later.md';
+    await write(path);
+    await vi.waitFor(() => expect(events.some((event) => event.changes.some((change) =>
+      change.path === path && change.kind === 'add',
+    ))).toBe(true));
+    const internals = manager as unknown as { watcher: { getWatched(): Record<string, string[]> } };
+    const watched = internals.watcher.getWatched();
+    expect(watched[join(root, 'node_modules')]).toBeUndefined();
+    expect(watched[join(root, '.git')]).toBeUndefined();
+    expect(watched[join(root, 'src')]).toBeUndefined();
+    expect(watched[join(root, '.github/workflows')]).toBeUndefined();
+    expect(watched[join(root, '.github')]).toEqual(['copilot-instructions.md']);
+  });
+
+  it('reports equal-size atomic replacements and subsequent writes to the replaced file', async () => {
+    const path = '.iris/default/issue/atomic.md';
+    const abs = await write(path, body('Done'));
+    manager = new ProjectManager();
+    const ready = watcherReady(manager);
+    await manager.open(root);
+    await ready;
+    const events = collect(manager);
+    await fs.writeFile(`${abs}.tmp`, body('Todo'));
+    await fs.rename(`${abs}.tmp`, abs);
+    await vi.waitFor(() => expect(events.some((event) => event.changes.some((change) =>
+      change.path === path && (change.kind === 'change' || change.kind === 'add'),
+    ))).toBe(true));
+    expect((await manager.readDoc(path)).frontmatter?.status).toBe('Todo');
+    events.length = 0;
+    await fs.writeFile(abs, body('Done'));
+    await vi.waitFor(() => expect(events.some((event) => event.changes.some((change) =>
+      change.path === path && change.kind === 'change',
+    ))).toBe(true));
+    expect((await manager.readDoc(path)).frontmatter?.status).toBe('Done');
+  });
+
+  it('reports a new companion directory and its files without reopening the project', async () => {
+    const docPath = '.iris/default/issue/assets.md';
+    const assetPath = '.iris/default/issue/assets.assets/new.txt';
+    await write(docPath);
+    manager = new ProjectManager();
+    const ready = watcherReady(manager);
+    await manager.open(root);
+    await ready;
+    const events = collect(manager);
+    await write(assetPath, 'external asset');
+    await vi.waitFor(() => expect(events.some((event) => event.changes.some((change) =>
+      change.path === assetPath && change.kind === 'add',
+    ))).toBe(true));
+    expect((await manager.listAssets(docPath)).assets.map((asset) => asset.path)).toContain(assetPath);
+    events.length = 0;
+    await fs.unlink(join(root, assetPath));
+    await vi.waitFor(() => expect(events.some((event) => event.changes.some((change) =>
+      change.path === assetPath && change.kind === 'unlink',
+    ))).toBe(true));
+    expect((await manager.listAssets(docPath)).assets).toHaveLength(0);
+  });
+
+  it('continues watching when the .iris directory is deleted and recreated', async () => {
+    await write('.iris/default/issue/before.md');
+    manager = new ProjectManager();
+    const ready = watcherReady(manager);
+    await manager.open(root);
+    await ready;
+    const events = collect(manager);
+    await fs.rm(join(root, '.iris'), { recursive: true, force: true });
+    await vi.waitFor(() => expect(events.some((event) => event.changes.some((change) =>
+      change.path === '.iris' && change.kind === 'unlinkDir',
+    ))).toBe(true));
+    events.length = 0;
+    const path = '.iris/default/issue/after.md';
+    await write(path);
+    await vi.waitFor(() => expect(events.some((event) => event.changes.some((change) =>
+      change.path === path && change.kind === 'add',
+    ))).toBe(true), { timeout: 3_000 });
+    events.length = 0;
+    await write(path, body('Done'));
+    await vi.waitFor(() => expect(events.some((event) => event.changes.some((change) =>
+      change.path === path && change.kind === 'change',
+    ))).toBe(true));
+    expect(docs(await manager.scan()).map((doc) => doc.status)).toEqual(['Done']);
+  });
+});
+
 describe('parse cache safety (gap 5)', () => {
   it('sees an equal-size rewrite whose mtime was restored', async () => {
     const file = await write('.iris/default/issue/cache.md', body('Done'));

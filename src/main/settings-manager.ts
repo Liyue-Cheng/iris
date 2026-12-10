@@ -96,6 +96,14 @@ export const DEFAULT_SETTINGS: Settings = {
   agents: AGENT_PRESETS.filter((preset) =>
     ['claude', 'codex', 'antigravity', 'deepseek-harness', 'shell'].includes(preset.id),
   ).map((preset) => ({ ...preset })),
+  notifications: {
+    enabled: true,
+    onAttention: true,
+    onError: true,
+    onDone: true,
+    doneMinSeconds: 30,
+    flashTaskbar: true,
+  },
   advanced: {
     activeIdleThresholdSeconds: 2,
     terminalRenderer: 'auto',
@@ -150,6 +158,32 @@ export class SettingsManager extends EventEmitter {
         return { ...agent, label: 'Antigravity', command: 'agy' };
       });
     }
+    // The shared Codex server does not inherit each terminal's Iris context.
+    // Upgrade only the untouched preset; custom commands remain user-owned.
+    let migratedCodex = false;
+    if (Array.isArray(merged.agents)) {
+      merged.agents = merged.agents.map((agent) => {
+        if (agent?.id !== 'codex' || agent.label !== 'codex' || agent.command !== 'codex') {
+          return agent;
+        }
+        migratedCodex = true;
+        return { ...agent, command: 'codex --no-daemon' };
+      });
+    }
+    // Files written before the status protocol existed have no choice stored.
+    // Default the two CLIs known to speak OSC 7501 to it; everything else
+    // keeps the output heuristic (the safe default for an unknown command).
+    let migratedStatusProtocol = false;
+    if (Array.isArray(merged.agents)) {
+      merged.agents = merged.agents.map((agent) => {
+        if (!agent || typeof agent !== 'object' || agent.statusProtocol !== undefined) return agent;
+        migratedStatusProtocol = true;
+        return {
+          ...agent,
+          statusProtocol: agent.id === 'claude' || agent.id === 'codex' ? 'osc7501' : 'activity',
+        };
+      });
+    }
     // Removed or unrecognized themes always fall back to the current default.
     const unknownTheme = !VALID_THEMES.includes(merged.appearance.theme);
     if (unknownTheme) merged.appearance.theme = DEFAULT_THEME;
@@ -164,7 +198,10 @@ export class SettingsManager extends EventEmitter {
     }
     validateSettings(merged);
     this.settings = merged;
-    if ((hadLegacyAgentFields || migratedGemini || unknownTheme || legacyUiFont) && result.source === 'main') {
+    if (
+      (hadLegacyAgentFields || migratedGemini || migratedCodex || migratedStatusProtocol || unknownTheme || legacyUiFont) &&
+      result.source === 'main'
+    ) {
       this.store.set(structuredClone(merged));
     }
     return result.source;
@@ -274,6 +311,7 @@ export function normalizeAgentSettings(settings: Settings): Settings {
       label: source.label,
       command: source.command,
     };
+    if (source.statusProtocol !== undefined) launcher.statusProtocol = source.statusProtocol;
     return launcher;
   });
   return { ...settings, agents };
@@ -360,11 +398,15 @@ export function validateSettings(s: Settings): void {
       { field: 'appearance.theme', got: s.appearance.theme, allowed: VALID_THEMES },
     );
   }
-  if (!['cards', 'layered'].includes(s.appearance.paneStyle)) {
+  if (!['cards', 'layered', 'columns'].includes(s.appearance.paneStyle)) {
     throw new SettingsError(
       'InvalidSettings',
-      `appearance.paneStyle="${s.appearance.paneStyle}" must be cards or layered`,
-      { field: 'appearance.paneStyle', got: s.appearance.paneStyle, allowed: ['cards', 'layered'] },
+      `appearance.paneStyle="${s.appearance.paneStyle}" must be cards, layered or columns`,
+      {
+        field: 'appearance.paneStyle',
+        got: s.appearance.paneStyle,
+        allowed: ['cards', 'layered', 'columns'],
+      },
     );
   }
   const size = s.appearance.terminalFontSize;
@@ -560,6 +602,16 @@ export function validateSettings(s: Settings): void {
     if (typeof a.command !== 'string') {
       throw new SettingsError('InvalidSettings', `agent "${a.id}" command must be a string`);
     }
+    if (
+      a.statusProtocol !== undefined &&
+      a.statusProtocol !== 'osc7501' &&
+      a.statusProtocol !== 'activity'
+    ) {
+      throw new SettingsError(
+        'InvalidSettings',
+        `agent "${a.id}" statusProtocol must be osc7501 or activity`,
+      );
+    }
   }
   const ids = new Set<string>();
   for (const a of s.agents) {
@@ -567,6 +619,22 @@ export function validateSettings(s: Settings): void {
       throw new SettingsError('InvalidSettings', `duplicate agent id "${a.id}"`);
     }
     ids.add(a.id);
+  }
+  const notifications = s.notifications;
+  if (!notifications || typeof notifications !== 'object' || Array.isArray(notifications)) {
+    throw new SettingsError('InvalidSettings', 'notifications must be an object');
+  }
+  for (const key of ['enabled', 'onAttention', 'onError', 'onDone', 'flashTaskbar'] as const) {
+    if (typeof notifications[key] !== 'boolean') {
+      throw new SettingsError('InvalidSettings', `notifications.${key} must be a boolean`);
+    }
+  }
+  const doneMin = notifications.doneMinSeconds;
+  if (typeof doneMin !== 'number' || !Number.isFinite(doneMin) || doneMin < 0 || doneMin > 3600) {
+    throw new SettingsError(
+      'InvalidSettings',
+      `notifications.doneMinSeconds=${doneMin} out of range [0, 3600]`,
+    );
   }
   const threshold = s.advanced.activeIdleThresholdSeconds;
   if (typeof threshold !== 'number' || !Number.isFinite(threshold) || threshold < 0.1 || threshold > 60) {

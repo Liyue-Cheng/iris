@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { IrisAgentSessionInfo, TerminalSessionInfo } from '@shared/types';
+import type { IrisAgentSessionInfo, ProgramStatusSnapshot, TerminalSessionInfo } from '@shared/types';
 import {
-  aggregateProjectionState,
+  aggregateSessionBadge,
   irisAgentSessionProjection,
   projectSessions,
   sessionProjectionAnchorKey,
@@ -12,6 +12,11 @@ const terminal = (overrides: Partial<TerminalSessionInfo> = {}): TerminalSession
   id: 't1', docPath: 'issue/a.md', workspacePath: null, agentId: 'shell',
   displayName: 'Shell', terminalTitle: null, projectRoot: 'C:/p', projectGeneration: 1,
   cols: 80, rows: 24, pid: 1, state: 'idle', createdAt: 1, ...overrides,
+});
+
+const report = (state: ProgramStatusSnapshot['state']): ProgramStatusSnapshot => ({
+  state,
+  updatedAt: 10,
 });
 
 const agent = (overrides: Partial<IrisAgentSessionInfo> = {}): IrisAgentSessionInfo => ({
@@ -33,7 +38,84 @@ describe('session projection', () => {
   it('merges domain sessions in creation order and gives active priority', () => {
     const views = projectSessions([terminal({ state: 'active' })], [agent()]);
     expect(views.map((view) => view.key)).toEqual(['terminal:t1', 'iris-agent:a1']);
-    expect(aggregateProjectionState(views, 'issue/a.md')).toBe('active');
+    expect(aggregateSessionBadge(views, 'issue/a.md')).toBe('working');
+  });
+
+  it('keeps the old idle dot and draws nothing for an exited session', () => {
+    expect(aggregateSessionBadge(projectSessions([terminal({ state: 'idle' })], []), 'issue/a.md')).toBe('idle');
+    expect(aggregateSessionBadge(projectSessions([terminal({ state: 'exited' })], []), 'issue/a.md')).toBeNull();
+  });
+
+  it('paints the reported state instead of the output heuristic', () => {
+    const blocked = projectSessions(
+      [terminal({ state: 'active', programStatus: report('blocked') })],
+      [],
+    );
+    expect(aggregateSessionBadge(blocked, 'issue/a.md')).toBe('blocked');
+
+    const working = projectSessions(
+      [terminal({ state: 'idle', programStatus: report('working') })],
+      [],
+    );
+    expect(aggregateSessionBadge(working, 'issue/a.md')).toBe('working');
+
+    const failed = projectSessions(
+      [terminal({ state: 'exited', programStatus: report('error') })],
+      [],
+    );
+    expect(aggregateSessionBadge(failed, 'issue/a.md')).toBe('error');
+  });
+
+  it('keeps a finished result after the terminal exits', () => {
+    const views = projectSessions(
+      [terminal({ state: 'exited', programStatus: report('done') })],
+      [],
+    );
+    expect(views[0]?.badge).toBe('done');
+    expect(aggregateSessionBadge(views, 'issue/a.md')).toBe('done');
+  });
+
+  it('stops consulting the heuristic once any terminal on the document reported', () => {
+    // An idle agent beside a busy shell: the report owns the document, so the
+    // shell's output no longer paints the row blue.
+    const views = projectSessions(
+      [
+        terminal({ id: 't1', state: 'idle', programStatus: report('idle') }),
+        terminal({ id: 't2', state: 'active' }),
+      ],
+      [],
+    );
+    expect(aggregateSessionBadge(views, 'issue/a.md')).toBe('idle');
+
+    // With no report at all, the heuristic still applies (a silent or broken
+    // reporter degrades to the old behavior instead of a blank row).
+    const heuristic = projectSessions(
+      [terminal({ id: 't1', state: 'idle' }), terminal({ id: 't2', state: 'active' })],
+      [],
+    );
+    expect(aggregateSessionBadge(heuristic, 'issue/a.md')).toBe('working');
+  });
+
+  it('ranks reported records blocked > error > working > done', () => {
+    const views = projectSessions(
+      [
+        terminal({ id: 't1', state: 'idle', programStatus: report('done') }),
+        terminal({ id: 't2', state: 'idle', programStatus: report('working') }),
+        terminal({ id: 't3', state: 'idle', programStatus: report('error') }),
+        terminal({ id: 't4', state: 'idle', programStatus: report('blocked') }),
+      ],
+      [],
+    );
+    expect(aggregateSessionBadge(views, 'issue/a.md')).toBe('blocked');
+  });
+
+  it('does not aggregate sessions anchored elsewhere', () => {
+    const views = projectSessions(
+      [terminal({ id: 't1', docPath: 'issue/b.md', state: 'active' })],
+      [],
+    );
+    expect(aggregateSessionBadge(views, 'issue/a.md')).toBeNull();
+    expect(aggregateSessionBadge(views, 'issue/b.md')).toBe('working');
   });
 
   it('projects an orphaned document session under its fallback workspace', () => {

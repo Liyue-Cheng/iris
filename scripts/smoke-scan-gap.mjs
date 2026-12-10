@@ -198,7 +198,7 @@ app.on('browser-window-created', (_e, win) => {
   const { default: chokidar } = await import('chokidar');
   const original = chokidar.watch;
   chokidar.watch = function (paths, options) {
-    if (!injected && Array.isArray(paths) && paths.includes(join(project, '.iris'))) {
+    if (!injected && (paths === project || (Array.isArray(paths) && paths.includes(join(project, '.iris'))))) {
       injected = true;
       write(rel('startup-gap'), body('startup-gap'));
     }

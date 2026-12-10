@@ -18,6 +18,30 @@ import { parseDocPath } from '@shared/layout';
 import { projectScopeRead } from './project-resources';
 
 export const docISA: Record<string, InstructionDefinition> = {
+  'filenames.preview': {
+    meta: {
+      description: 'Preview document filenames and affected references',
+      category: 'task',
+      priority: 5,
+      resourceIdentifier: () => [projectScopeRead(), 'filename-maintenance'],
+      schedulingStrategy: 'read-write',
+      timeout: 120000,
+    },
+    executor: 'ipc',
+    config: { channel: CHANNELS.FILENAMES_PREVIEW, projectScoped: true },
+  },
+  'filenames.apply': {
+    meta: {
+      description: 'Apply selected filename proposals and rewrite references',
+      category: 'task',
+      priority: 5,
+      resourceIdentifier: () => [projectScopeRead(), 'filename-maintenance'],
+      schedulingStrategy: 'read-write',
+      timeout: 120000,
+    },
+    executor: 'ipc',
+    config: { channel: CHANNELS.FILENAMES_APPLY, projectScoped: true },
+  },
   'doc.save': {
     meta: {
       description: 'Compare-and-swap a document (atomic tmp+rename in main)',

@@ -23,12 +23,15 @@ let documentCheck = null;
 const htmlCheck = process.argv[3] === '--html-preview';
 const sectionDragCheck = process.argv[3] === '--section-drag';
 const readingCheck = process.argv[3] === '--reading-position';
+const watcherCheck = process.argv[3] === '--file-watcher';
 // Opt into the normal Electron graphics path for desktop paint regressions.
 const systemGpu = process.argv.slice(4).includes('--system-gpu');
 const probeNames = {
   '--html-preview': 'smoke-html-preview.cjs',
   '--section-drag': 'smoke-section-drag.cjs',
   '--reading-position': 'smoke-reading-position.cjs',
+  '--filename-maintenance': 'smoke-filename-maintenance.cjs',
+  '--file-watcher': 'smoke-file-watcher.cjs',
 };
 const probePath = Object.hasOwn(probeNames, process.argv[3])
   ? join(projectRoot, 'scripts', probeNames[process.argv[3]]) : null;
@@ -131,7 +134,7 @@ app.on('child-process-gone', (_event, details) => finish(1, JSON.stringify(detai
 BrowserWindow.prototype.show = function () {};
 app.on('browser-window-created', (_event, win) => {
   const contents = win.webContents;
-  if (${readingCheck}) {
+  if (${readingCheck || watcherCheck}) {
     // A never-presented Chromium surface can suspend animation frames on Windows.
     // This transparent, non-activating window still performs actual layout.
     win.setSkipTaskbar(true);

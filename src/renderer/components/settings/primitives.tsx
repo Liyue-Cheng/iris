@@ -20,6 +20,7 @@ import { pipeline } from '@renderer/cpu';
 import { Input } from '@renderer/components/ui/input';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip';
 import { cn } from '@renderer/lib/utils';
+import { translate } from '@renderer/i18n';
 
 export type SetError = (message: string | null) => void;
 
@@ -32,8 +33,18 @@ export async function updateSettings(
   try {
     await pipeline.dispatch('settings.update', partial);
   } catch (err) {
-    setError(err instanceof Error ? err.message : String(err));
+    setError(settingsErrorText(err));
   }
+}
+
+/** Main's validation failures carry internal field names and ranges
+ *  ("[SettingsManager] InvalidSettings: …"); show a plain sentence instead.
+ *  The control snaps back to the stored value on the next broadcast. */
+function settingsErrorText(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err);
+  return /\[SettingsManager\] InvalidSettings\b/.test(message)
+    ? translate('settings.invalidSettingValue')
+    : message;
 }
 
 export function errorText(err: unknown): string {
@@ -450,8 +461,11 @@ export function NumberCommitInput({
         max={max}
         step={step}
         onBlur={(e) => {
-          const v = Number.parseFloat(e.target.value);
-          if (Number.isFinite(v) && v !== value) onCommit(v);
+          const parsed = Number.parseFloat(e.target.value);
+          // Clamp here so an out-of-range entry never reaches main's validator.
+          const v = Number.isFinite(parsed) ? Math.min(max, Math.max(min, parsed)) : value;
+          e.target.value = String(v);
+          if (v !== value) onCommit(v);
         }}
         onKeyDown={(e) => {
           if (e.key === 'Enter') e.currentTarget.blur();

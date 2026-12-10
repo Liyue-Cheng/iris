@@ -210,7 +210,7 @@ export function RightPane(): JSX.Element {
                       className="flex min-w-0 flex-1 items-center gap-1.5 rounded-sm px-1.5 py-1 text-left text-[13px] hover:bg-muted/60"
                     >
                       {shownItem.kind === 'terminal' ? (
-                        <SessionDot state={shownItem.indicator} />
+                        <SessionDot badge={shownItem.badge} />
                       ) : (
                         <Bot className="h-3.5 w-3.5 shrink-0 text-primary" />
                       )}
@@ -268,7 +268,7 @@ export function RightPane(): JSX.Element {
                         className="flex items-center gap-1.5"
                       >
                         {item.kind === 'terminal' ? (
-                          <SessionDot state={item.indicator} />
+                          <SessionDot badge={item.badge} />
                         ) : (
                           <Bot className="h-3.5 w-3.5 shrink-0 text-primary" />
                         )}

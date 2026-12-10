@@ -41,7 +41,7 @@ vi.mock('@renderer/lib/session-projection', () => {
   return {
   useSessionProjections: () => projections,
   useSessionProjectionState: () => ({ projections, terminalSessions: [], agentSessions: [] }),
-  aggregateProjectionState: () => null,
+  aggregateSessionBadge: () => null,
   sessionProjectionAnchorKey: (anchor: { kind: string; path: string }) =>
     anchor.kind === 'document' ? anchor.path : `ws:${anchor.path}`,
   };

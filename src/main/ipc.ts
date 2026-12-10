@@ -836,6 +836,7 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
         workspacePath: string;
         type: import('@shared/types').DocType;
         title: string;
+        locale?: import('@shared/types').AppLocale;
         format?: import('@shared/html-doc').DocFormat;
         sectionPath?: string;
       } & ProjectScopedPayload,
@@ -873,6 +874,51 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
       return result;
     },
   );
+
+  async function filenameSessionPaths(root: string): Promise<Set<string>> {
+    const paths = new Set<string>();
+    for (const window of allContexts()) {
+      const scope = window.projectScope;
+      if (!scope || scope.root !== root) continue;
+      for (const session of sessionsForScope(window, scope)) {
+        if (session.docPath && session.state !== 'exited') paths.add(session.docPath);
+      }
+      for (const path of await window.agentSessionManager.openDocumentPaths(scope)) paths.add(path);
+    }
+    return paths;
+  }
+
+  ipcMain.handle(CHANNELS.FILENAMES_PREVIEW, async (event, payload: ProjectScopedPayload & { id?: string; selected?: string[] }) => {
+    const ctx = requireContext(event);
+    const scope = requireProjectScope(ctx, payload, CHANNELS.FILENAMES_PREVIEW);
+    if (payload.id && payload.selected) {
+      const preview = await ctx.projectManager.previewFilenameSelection(payload.id, payload.selected);
+      requireProjectScope(ctx, payload, CHANNELS.FILENAMES_PREVIEW);
+      return preview;
+    }
+    const live = await filenameSessionPaths(scope.root);
+    requireProjectScope(ctx, payload, CHANNELS.FILENAMES_PREVIEW);
+    const preview = await ctx.projectManager.previewFilenames(live);
+    const git = await ctx.gitManager.status();
+    requireProjectScope(ctx, payload, CHANNELS.FILENAMES_PREVIEW);
+    preview.git = !git.available || git.stale ? 'unavailable'
+      : Object.values(git.groups).some((group) => group.length > 0) ? 'dirty' : 'clean';
+    return preview;
+  });
+
+  ipcMain.handle(CHANNELS.FILENAMES_APPLY, async (event, payload: ProjectScopedPayload & { id: string; selected: string[] }) => {
+    const ctx = requireContext(event);
+    const scope = requireProjectScope(ctx, payload, CHANNELS.FILENAMES_APPLY);
+    const live = await filenameSessionPaths(scope.root);
+    requireProjectScope(ctx, payload, CHANNELS.FILENAMES_APPLY);
+    const result = await ctx.projectManager.applyFilenames(payload.id, payload.selected, live);
+    for (const window of allContexts()) {
+      if (window.projectScope?.root === scope.root) {
+        window.terminalSessionManager.retargetDocuments(result.moves, window.projectScope);
+      }
+    }
+    return result;
+  });
 
   ipcMain.handle(
     CHANNELS.SECTION_CREATE,

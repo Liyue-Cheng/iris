@@ -2,9 +2,7 @@
 /**
  * Issue 2026-12-02 新建文档扫描不到的潜在问题 — follow-up finding 9: a correct
  * snapshot can still show no row for a document. Searching must reach into
- * folded peer workspaces (types and sections already opened while
- * filtering), the selected document must say why it has no row when a rule
- * hides it, and the filter must not follow the user into another project.
+ * folded peer workspaces and keep the filter local to the project.
  */
 import { act, createElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -39,7 +37,7 @@ vi.mock('@renderer/stores/session-view-store', () => ({
 vi.mock('@renderer/lib/session-projection', () => ({
   useSessionProjections: () => [],
   useSessionProjectionState: () => ({ projections: [], terminalSessions: [], agentSessions: [] }),
-  aggregateProjectionState: () => null,
+  aggregateSessionBadge: () => null,
   sessionProjectionAnchorKey: () => null,
 }));
 vi.mock('./session-actions', () => ({ openWorkspaceSession: vi.fn() }));
@@ -111,24 +109,24 @@ describe('search reaches folded workspaces', () => {
   });
 });
 
-describe('a selected document hidden by a rule says so', () => {
-  it('explains a filter-hidden selection and clears the filter on request', async () => {
+describe('selected document filter notice', () => {
+  it('filters out the selected row without a notice and restores it when the filter is cleared', async () => {
     project.view = { kind: 'doc', path: '.iris/default/issue/alpha.md' };
+    await render();
     await act(async () => lensPrefs.setFilter('needle'));
-    expect(notice()?.textContent).toContain('layout.selectedHiddenByFilter');
-    const clear = [...host.querySelectorAll('button')].find((button) => button.textContent === 'layout.clearFilter')!;
-    await act(async () => clear.click());
-    expect(lensPrefs.get().filter).toBe('');
+    expect(rowFor('.iris/default/issue/alpha.md')).toBeNull();
     expect(notice()).toBeNull();
+    await act(async () => lensPrefs.setFilter(''));
     expect(rowFor('.iris/default/issue/alpha.md')).not.toBeNull();
   });
 
-  it('explains a status-hidden selection (no clear button: the filter is not the cause)', async () => {
+  it('omits the notice when status hides the selection, even with a text filter', async () => {
     project.view = { kind: 'doc', path: '.iris/default/issue/closed.md' };
     await render();
     expect(rowFor('.iris/default/issue/closed.md')).toBeNull();
-    expect(notice()?.textContent).toContain('layout.selectedHiddenByStatus');
-    expect(notice()?.textContent).not.toContain('layout.clearFilter');
+    expect(notice()).toBeNull();
+    await act(async () => lensPrefs.setFilter('needle'));
+    expect(notice()).toBeNull();
   });
 
   it('shows nothing for a visible selection', async () => {

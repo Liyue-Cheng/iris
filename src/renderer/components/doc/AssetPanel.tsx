@@ -12,7 +12,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import type { AssetEntry, AssetInventory, AssociatedPathEntry, ProjectScope } from '@shared/types';
+import type { AssetEntry, AssetInventory, AssociatedPathEntry, FsIrisChangedEvent, ProjectScope } from '@shared/types';
 import { EVENTS } from '@shared/protocol';
 import { cn } from '@renderer/lib/utils';
 import { Button } from '@renderer/components/ui/button';
@@ -21,8 +21,11 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui
 import { writeClipboardText } from '@renderer/lib/clipboard';
 import { projectScopeState, sameProjectScope } from '@renderer/stores/project-scope-state';
 import { openProjectItem, revealProjectItem } from '@renderer/lib/shell-actions';
+import { assetInventoryAffected } from '@renderer/lib/asset-invalidation';
+import { subscribeProjectionReconcile } from '@renderer/lib/projection-reconcile';
 import {
   addAssociatedPath,
+  ASSET_REFRESH_RETRY_MS,
   importAsset,
   listAssets,
   markdownForAsset,
@@ -58,6 +61,7 @@ function AssetPanelContent({
   const fileInput = useRef<HTMLInputElement | null>(null);
   const lifetime = useRef({ active: false, epoch: 0 });
   const refreshRequest = useRef(0);
+  const refreshStartedAt = useRef<number | null>(null);
   const mutationPending = useRef(false);
 
   useEffect(() => {
@@ -75,42 +79,47 @@ function AssetPanelContent({
       sameProjectScope(scope, projectScopeState.get());
   }, [scope]);
 
-  const refresh = useCallback(async (): Promise<void> => {
+  const refresh = useCallback(async (background = false): Promise<void> => {
     const owned = ownRequest();
+    // Periodic recovery must not continually supersede a slow inventory read.
     if (!owned()) return;
+    if (background && refreshStartedAt.current !== null &&
+      Date.now() - refreshStartedAt.current < ASSET_REFRESH_RETRY_MS) return;
     const request = ++refreshRequest.current;
     const isCurrent = (): boolean => owned() && request === refreshRequest.current;
-    setLoading(true);
-    setError(null);
+    refreshStartedAt.current = Date.now();
+    if (!background) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const next = await listAssets(docPath);
-      if (isCurrent()) setInventory(next);
+      if (isCurrent()) {
+        setInventory(next);
+        setError(null);
+      }
     } catch (err) {
       if (isCurrent()) setError(err instanceof Error ? err.message : String(err));
     } finally {
-      if (isCurrent()) setLoading(false);
+      if (isCurrent()) {
+        refreshStartedAt.current = null;
+        setLoading(false);
+      }
     }
   }, [docPath, ownRequest]);
 
   useEffect(() => {
-    if (open) void refresh();
-  }, [open, refresh]);
-
-  useEffect(() => {
     if (!open) return;
-    return window.api.on<{ changes: Array<{ path: string }> }>(EVENTS.FS_IRIS_CHANGED, (event) => {
-      const directory = inventory?.directoryPath;
-      if (
-        event.changes.some(
-          (change) =>
-            change.path === docPath ||
-            (directory !== undefined && change.path.startsWith(`${directory}/`)),
-        )
-      ) {
-        void refresh();
-      }
+    const off = window.api.on<FsIrisChangedEvent>(EVENTS.FS_IRIS_CHANGED, (event) => {
+      if (assetInventoryAffected(event, docPath, scope)) void refresh();
     });
-  }, [docPath, inventory?.directoryPath, open, refresh]);
+    const offReconcile = subscribeProjectionReconcile(() => { void refresh(true); });
+    void refresh();
+    return () => {
+      off();
+      offReconcile();
+    };
+  }, [docPath, scope, open, refresh]);
 
   const importFiles = async (files: FileList | null): Promise<void> => {
     if (!files || files.length === 0 || mutationPending.current) return;
@@ -247,6 +256,9 @@ function AssetPanelContent({
               <>
                 <div className="border-b bg-muted/30 px-5 py-2 text-xs font-medium text-muted-foreground">
                   {t('editor.associatedAssets')}
+                  <span className="ml-1.5 font-normal text-muted-foreground/70">
+                    · {t('editor.associatedBase')}
+                  </span>
                 </div>
                 {associated.map((entry) => (
                   <AssociatedRow

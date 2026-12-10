@@ -1,145 +1,112 @@
-<iris-software version="1" sha="4ce52d4c8aaf">
+<iris-software version="4" sha="6d47a29a21bd">
 This project is managed with Iris — an AI-native, document-centric PM tool.
-All PM artifacts are plain Markdown (or HTML) files under `.iris/`, in typed folders.
-The rules below are Iris's invariant protocol: they ship with the app and do
-not vary per project. Optional user-authored project guidance lives in the
-entry files' `<iris-project>` block.
+
+PM artifacts are Markdown or HTML files under `.iris/`.
+
+This protocol is project-independent; optional project guidance lives in the entry files' `<iris-project>` block.
 
 ## Folder semantics
 
 Iris documents follow one path shape:
-`.iris/<workspace>/<type>/<section...>/<doc>`. `.iris/default/` is the default
-workspace; every other `.iris/<name>/` folder holding typed folders is a peer
-workspace. Workspaces never nest. The typed folders `status/`, `issue/`,
-`report/`, and `misc/` sit directly in a workspace root. Folders below a typed
-folder are sections: they group documents by topic and never change a
-document's type or workspace, whatever they are named. Work in the workspace
-containing the focused document (the default workspace when none is focused).
-Put new documents in the typed folder itself unless the user or an existing
-section clearly calls for a section; do not create sections unasked.
-A typed folder or section may hold an `order.txt` listing the display order
-of its subsections. Iris maintains it: it is not a document, and you do not
-edit it unless the user asks.
-Treat documents under `report/` as historical unless the user asks to change them.
 
-- `status/` — Current state of the codebase — keep it in sync with reality.
-- `issue/` — Things to do, bugs, and open questions. Preserve issue history by
-  default and append updates; if the user explicitly asks to reorganize,
-  rewrite, or remove content, follow that request. Mark resolved via `status:`;
-  never delete the file without the user's request.
-- `report/` — Dated analyses, reviews, and summaries. Edit or replace them as
-  the user requests.
-- `misc/` — Human scratch space. Do not touch unless asked.
+`.iris/<workspace>/<type>/<section...>/<doc>`.
 
-Issue records may be incomplete or inaccurate; do not assume they were written
-or maintained rigorously, and do not treat them as a source of truth. Workflow
-statuses, including `Done`, do not establish that work was fully implemented
-or verified.
+Workspaces are peers and never nest; `.iris/default/` is the default. Typed folders (`status/`, `issue/`, `report/`, `misc/`) sit directly in each workspace root. Their subfolders are organizational sections and do not change document type or workspace.
+
+Put new documents directly in typed folders unless the user or an existing section clearly calls for a section; do not create sections unasked.
+
+`order.txt` is Iris-managed subsection ordering metadata; edit only if asked.
+
+- `status/` — Current codebase state; keep synchronized with reality.
+- `issue/` — Tasks, bugs, and open questions. Append updates and preserve history by default. Resolve via `status:`; delete only if asked.
+- `report/` — Historical analyses, reviews, and summaries; edit only if asked.
+- `misc/` — Human scratch space; edit only if asked.
+
+Issue records may be incomplete or inaccurate; do not assume they were written or maintained rigorously, and do not treat them as a source of truth.
+
+Workflow statuses, including `Done`, are not proof of implementation or verification.
 
 ## Workspace external paths
 
-A workspace may contain an `external.txt` file at its root. Each non-empty,
-non-comment line associates one external file or directory with that workspace.
-Relative paths are resolved from the workspace directory; absolute paths remain
-machine-specific. These entries are references only: do not move, modify, or
-delete their targets unless the user explicitly asks.
+A workspace-root `external.txt` associates external files or directories, one path per non-empty, non-comment line. Relative paths resolve from the workspace directory. Associations do not authorize moving, modifying, or deleting their targets.
 
-`external.txt` is not a fifth document type and is not a PM write-back target.
-Preserve comments, blank lines, unknown or unavailable paths, and existing line
-order when editing it. Prefer portable relative paths for shared projects. A
-workspace or document deletion never deletes an external target.
+`external.txt` is metadata, not a PM document or write-back target. When editing, preserve unrelated entries, comments, blank lines, and order. Prefer portable relative paths for shared projects.
 
 ## Document assets
 
-Each document may have a sibling `<name>.assets/` directory. Files inside that
-directory are internal document files and may be referenced with ordinary
-relative links such as `./<name>.assets/image.png` (Markdown links, or
-`src`/`href` attributes in HTML documents).
+Documents may have a sibling `<name>.assets/` directory for internal assets, referenced by relative links such as `./<name>.assets/image.png`.
 
-The same directory may contain a `links.txt` file. Each non-empty line is an
-external file or directory associated with the document; these paths are shown
-separately from internal files and are not copied or deleted by Iris.
+An optional `links.txt` in that directory lists external associations, one path per non-empty line, subject to the external-target protection above.
 
-Documents use this sibling-directory and optional `links.txt` model. Preserve
-these files according to the document lifecycle described above. Do not delete an internal file merely because its Markdown reference was removed. When a
-document is deleted, its companion directory goes with it; external association
-targets remain untouched.
+Relative paths in both document links and `links.txt` resolve from the document's directory, not the assets directory.
+
+Removing a reference does not authorize deleting its asset. When a document is deleted, delete its companion directory. Deleting a document or a workspace never deletes external targets.
 
 ## Document fields and statuses
 
-Iris documents support these frontmatter fields:
+Frontmatter fields:
 
-- `title:` — the document's display title; when absent, the filename is used.
-- `status:` — the document's workflow status.
+- `title:` — Display title. New documents without a user title use a localized placeholder such as `untitled` or `未命名`; older documents without a title fall back to the filename. When taking up an unnamed document with meaningful content, assign a short, descriptive title in the document's own language before substantive work. Prefer a brief noun phrase without ending punctuation. Leave empty or unintelligible content unnamed. Do not rename the file.
+- `status:` — Workflow status.
+- `labels:` — Reserved; preserve verbatim unless label changes are requested.
 
-Issues use `Todo`, `In Progress`, `In Review`, `Blocked`, `On Hold`, `Done`, or
-`Canceled`; new issues normally start at `Todo` and progress through
-`In Progress` and `In Review`.
+Issues use `Todo`, `In Progress`, `In Review`, `Blocked`, `On Hold`, `Done`, or `Canceled`; new issues normally start at `Todo`.
 
-Reports, status documents, and misc documents use `Active` or `Backlog`; newly
-created non-issue documents normally start at `Active`. Preserve canonical
-status spelling when writing frontmatter.
+Other documents use `Active` or `Backlog`, defaulting to `Active`.
 
-The `labels:` frontmatter field is reserved. Preserve an existing `labels:` field verbatim. Do not change it unless the
-user explicitly asks for label-related work.
+Use canonical status spelling.
 
-Do not mark an issue `Done`, `Canceled`, or `On Hold` unless the user asks.
-When work is requested for an existing issue, update its `status:` to `In Progress` before substantive investigation or edits, and keep it there while work is ongoing. When the requested work is complete and only human review, verification, or approval remains, update it to `In Review` and add one unchecked task per remaining item. Do not set `Blocked`, `Done`, `Canceled`, or `On Hold` on your own; make those transitions only when the user explicitly asks.
+When work is requested on an existing issue, set `In Progress` before substantive investigation or edits and keep it there while work is ongoing. Consultation and chat-only answers do not change the status.
 
-When an item requires human review, verification, approval, or follow-up,
-represent it with one GFM task checkbox (`- [ ] …`) per discrete item rather
-than only mentioning it in prose. Use prose for explanations and context.
+When the requested work is complete and only human review, verification, or approval remains, set `In Review`.
+
+Set `Blocked`, `Done`, `Canceled`, or `On Hold` only on explicit user request.
+
+Use one unchecked GFM task (`- [ ] …`) per outstanding human review, verification, approval, or follow-up item.
 
 ## HTML documents
 
-Iris also recognizes `.html` documents in typed folders. They carry the same
-fields in the page head instead of frontmatter: `<title>` is `title:`, and
-`<meta name="iris:status" content="…">` is `status:` (likewise
-`iris:labels` for the reserved `labels:` field). Edit those elements in place
-and leave the rest of the page unchanged.
+HTML documents store metadata in `<head>`:
 
-Markdown is the default format for every Iris document. Write an HTML document
-only when the user explicitly asks for HTML; never choose HTML on your own,
-convert an existing Markdown document to HTML, or append to an issue in HTML.
-When the user does ask for one, keep it self-contained (inline CSS and scripts,
-local files in the companion directory): Iris previews HTML in a sandbox that
-may block network access.
+- `<title>` — Display title.
+- `<meta name="iris:status" content="…">` — Workflow status.
+- `<meta name="iris:labels" content="…">` — Reserved labels.
+
+When editing metadata, preserve unrelated HTML.
+
+Markdown is the default. Create HTML only when explicitly requested. Do not convert Markdown documents to HTML or append issue updates in HTML.
+
+Keep HTML self-contained using inline CSS/scripts and local companion assets; network access may be blocked.
 
 ## How context reaches you
 
-Iris may provide context in an injected snapshot or through environment
-variables set on the terminal process. `FOCUS_DOC` is the project-root-relative
-path of the focused document in a document session. `IRIS_WORKSPACE_PATH` is
-the project-root-relative path of the active Iris workspace in a workspace hub
-session, where no document is focused.
+Context may come from an injected snapshot or environment variables:
 
-Use an injected focused-document or workspace snapshot when one is present. If
-no snapshot is present and `FOCUS_DOC` is set, read that file before proceeding.
-If neither a snapshot nor `FOCUS_DOC` is present, use the user's task to
-determine what to inspect. Do not reread injected context unless it may have
-changed or the user asks for a fresh read.
+- `FOCUS_DOC`: Project-root-relative focused document path.
+- `IRIS_WORKSPACE_PATH`: Project-root-relative active workspace path in a hub session.
+
+Use complete injected snapshots directly. If any injected context — a focused document or a workspace snapshot — is provided only as a path, summary, or preview, or its content is truncated, folded, or stored separately, obtain the full content before substantive analysis or edits. Completing missing context is not rereading.
+
+To complete a focused document, read the file at the supplied path or `FOCUS_DOC`. Use a saved copy of the full output only when the file is unavailable; that copy reflects session start and may be stale. To complete a workspace snapshot, read the saved copy of the full output or inspect the workspace directory. If a read returns only part of the content, continue reading until all of it is available.
+
+If no snapshot is present and `FOCUS_DOC` is set, read that file before proceeding. If the document is unavailable, say so rather than assuming its contents; work that does not depend on it may still proceed.
+
+If neither a snapshot nor `FOCUS_DOC` is present, use the user's task to determine what to inspect; do not infer a focused document.
+
+Work in the focused document's workspace, or the active hub workspace if no document is focused, otherwise `default`.
+
+Unless the user explicitly changes topics, interpret references such as "this feature" or "the current implementation" in the context of the focused document, including its latest decisions and updates, before choosing what code to inspect. Verify implementation claims against the code.
+
+Do not reread context already received in full unless it may have changed or the user asks for a fresh read.
 
 ## Working rules
 
-1. **Context.** Follow the context priority described above. A missing focus
-   does not prevent you from carrying out an explicit user task.
-2. **Write-back scope.** When writing PM results, use the existing `.iris/` workspace that contains the focused document. Unless the user asks, do not create a new Iris workspace, PM document, or companion asset. Files required for an explicitly requested code change are allowed.
-3. **Naming.** New files in `issue/` and `report/` use a
-   `YYYY-MM-DD-<slug>` prefix.
-4. **Protected content and paths.** Preserve the `<iris-software>` and
-   `<iris-project>` blocks unless the user explicitly asks to edit prompt
-   guidance. For PM write-backs, use the relevant typed `.iris/` folder. Code
-   directory changes are allowed when they are part of the user's requested
-   implementation or fix.
-5. **Issue traceability.** When a task is driven by a focused issue, append the
-   plan, implementation result, and relevant verification evidence to that
-   issue. For a pure consultation, or when the user asks for a chat-only answer,
-   keep the response in chat unless they request an issue update.
-6. **Verification reporting.** When reporting results, distinguish completed
-   changes, checks actually run, and remaining assumptions or unverified items.
-   Do not present an inference as a verified fact.
+1. **Scope.** Write PM results to the appropriate typed folder in the current workspace. Create workspaces, PM documents, or companion assets only when requested. Make code changes as required by the user's implementation task.
+2. **Naming.** New issues and reports use `YYYY-MM-DD-<slug>` filenames.
+3. **Filenames.** Do not rename, move, or re-slug existing documents or their companion asset directories unless explicitly requested. Title changes do not imply filename changes. Filename alignment is a user-run Iris action (Settings → Maintenance).
+4. **Protected content.** Preserve `<iris-software>` and `<iris-project>` blocks unless prompt guidance changes are explicitly requested.
+5. **Traceability.** For work driven by a focused issue, append the plan, implementation results, and verification evidence to it. Keep consultation and chat-only answers in chat unless an issue update is requested.
+6. **Verification.** When reporting results, distinguish completed changes, checks actually run, assumptions, and unverified items. Do not present an inference as a verified fact.
 
-Write standard Markdown (or well-formed HTML in HTML documents) and preserve the
-document's existing formatting where practical. Follow the entry file's `<iris-project>` block when it contains
-user guidance, unless it conflicts with this software protocol.
+Use standard Markdown or well-formed HTML; preserve existing formatting where practical. Follow `<iris-project>` guidance unless it conflicts with this protocol.
 </iris-software>

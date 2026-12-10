@@ -21,7 +21,8 @@
  *   alt-buffer TUIs, raw replay corrupts them.
  *
  * Iris-specific: session-context env injection — document sessions carry
- * FOCUS_DOC; workspace hubs carry IRIS_WORKSPACE_PATH. Dynamic context rides
+ * FOCUS_DOC; workspace hubs carry IRIS_WORKSPACE_PATH. Both carry their
+ * owning IRIS_PROJECT_ROOT so hooks can resolve paths from any cwd. Dynamic context rides
  * process env (lives and dies with the session); static contracts ride the
  * prompt entry files. Two lifetimes, two pipes.
  */
@@ -63,6 +64,11 @@ import { ReplayCoordinator } from './terminal/replay-coordinator';
 import type { SessionRecord } from './terminal/session-record';
 import { DEFAULT_WORKSPACE_PATH, workspaceOf } from '@shared/layout';
 import { observePtyErrors } from './terminal/pty-errors';
+import {
+  ProgramStatusTracker,
+  parseProgramStatusPayload,
+  programStatusReply,
+} from './terminal/program-status';
 
 const SPAWN_ENV_SKIP = ['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL'];
 
@@ -266,6 +272,9 @@ export class TerminalSessionManager extends EventEmitter {
 
     const env = buildSpawnEnv(this.spawnEnvSource(), SPAWN_ENV_SKIP);
     injectTerminalHintEnv(env, { programName: 'Iris' });
+    // Hooks may run outside the initial cwd. Always bind context to this
+    // session's project, overwriting any root inherited from the parent.
+    env.IRIS_PROJECT_ROOT = input.projectRoot;
     // Document focus and hub scope are mutually exclusive. Clear the other
     // variable explicitly so a child cannot inherit stale Iris context from
     // the Electron process. Bare launch: opening is not running.
@@ -324,6 +333,9 @@ export class TerminalSessionManager extends EventEmitter {
       // BETA-008 semantics: idle until a real (non-quiet-window) byte
       // arrives — a freshly opened session is "waiting", not "working".
       state: 'idle',
+      // No record yet: the output heuristic owns the indicator until the
+      // program actually reports (if it ever does).
+      programStatus: null,
       createdAt: Date.now(),
     };
 
@@ -430,6 +442,19 @@ export class TerminalSessionManager extends EventEmitter {
       // session's title live and surviving switches (Marina TIT-1).
       managed.mirror.onTitleChange((title) => this.handleTitle(managed, title)),
     );
+
+    // OSC 7501: only commands configured to report get the parser. With the
+    // setting off the program never learns the terminal supports the protocol
+    // (probes stay unanswered) and any report it sends anyway is ignored.
+    if (agent.statusProtocol === 'osc7501') {
+      const tracker = new ProgramStatusTracker();
+      managed.programStatusTracker = tracker;
+      managed.disposables.push(
+        managed.mirror.registerOscHandler(7501, (data) => this.handleProgramStatus(managed, tracker, data)),
+        managed.mirror.registerOscHandler(133, (data) => this.handlePromptMark(managed, tracker, data)),
+      );
+      managed.recorder.record('program-status-enabled', { agentId: agent.id });
+    }
 
     info.revision = ++this.revision;
     this.emit('sessionCreated', { ...info });
@@ -968,11 +993,18 @@ export class TerminalSessionManager extends EventEmitter {
     managed.activity.dispose();
     managed.pty = null;
 
+    // The program is gone: live records die with it, settled results survive
+    // (OSC 7501 lifetime rule). The same emit carries the patch so the renderer
+    // never sees "exited" with a stale working/blocked dot.
+    managed.programStatusTracker?.dropLive();
     this.emitStateChanged(managed, {
       state: 'exited',
       exitCode,
       exitedAt: managed.info.exitedAt,
       pid: -1,
+      ...(managed.programStatusTracker
+        ? { programStatus: managed.programStatusTracker.snapshot() }
+        : {}),
     });
   }
 
@@ -1160,6 +1192,55 @@ export class TerminalSessionManager extends EventEmitter {
     if (cleaned === managed.info.terminalTitle) return;
     managed.info.terminalTitle = cleaned;
     this.emitStateChanged(managed, { terminalTitle: cleaned });
+  }
+
+  /**
+   * One OSC 7501 payload. The probe is answered so the program starts
+   * reporting; reports replace records whole and are published only when the
+   * shown record actually changes.
+   */
+  private handleProgramStatus(
+    managed: SessionRecord,
+    tracker: ProgramStatusTracker,
+    data: string,
+  ): boolean {
+    const message = parseProgramStatusPayload(data);
+    if (message.type === 'query') {
+      if (managed.processState === 'running' && managed.pty) {
+        try {
+          managed.pty.write(programStatusReply());
+          managed.recorder.record('protocol-reply', { count: 1 });
+        } catch (error) {
+          logger.warn('session', `program status reply failed sid=${managed.info.id}`, error);
+        }
+      }
+      return true;
+    }
+    if (message.type === 'invalid') return true;
+    tracker.apply(message);
+    this.publishProgramStatus(managed, tracker);
+    return true;
+  }
+
+  /** OSC 133 A = a new shell prompt: live records die with the command. */
+  private handlePromptMark(
+    managed: SessionRecord,
+    tracker: ProgramStatusTracker,
+    data: string,
+  ): boolean {
+    if (data.startsWith('A')) {
+      tracker.dropLive();
+      this.publishProgramStatus(managed, tracker);
+    }
+    // Not ours: other OSC 133 consumers keep seeing the mark.
+    return false;
+  }
+
+  private publishProgramStatus(managed: SessionRecord, tracker: ProgramStatusTracker): void {
+    const next = tracker.snapshot();
+    const previous = managed.info.programStatus ?? null;
+    if (JSON.stringify(previous) === JSON.stringify(next)) return;
+    this.emitStateChanged(managed, { programStatus: next });
   }
 
   private emitStateChanged(managed: SessionRecord, patch: Partial<TerminalSessionInfo>): void {

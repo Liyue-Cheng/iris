@@ -15,10 +15,22 @@
  * so the global tree and terminal do not compete with its list and editor.
  *
  * Visual style is a setting (appearance.paneStyle, issue 2026-10-22-优化界面):
- * 'cards' draws three equal rounded cards on the bg-card backdrop; 'layered'
- * puts every view on one base sheet (bg-shell, shared with the title bar) —
- * tree / document / list columns split by a hairline, and only the detail
- * column (the terminal, or the document beside a collection list) raised.
+ *   - 'cards'   draws three equal rounded cards on the bg-card backdrop;
+ *   - 'layered' puts every view on one base sheet (bg-shell, shared with the
+ *     title bar) — tree / document / list columns split by a hairline, and
+ *     only the detail column (the terminal, or the document beside a
+ *     collection list) raised;
+ *   - 'columns' (issue 2026-12-09-实现新的布局方式) keeps the title row but
+ *     splits it across the columns: the leftmost column leads with the app
+ *     identity + project crumb, the rightmost ends with the global actions and
+ *     caption buttons, and the middle column has no title segment — its
+ *     document header is the first row. All three columns are flush and
+ *     full-height with one always-visible 1px seam in each gap, so the seams
+ *     run through the title row to the window's top edge. The left/right
+ *     columns therefore keep their own header rows as the SECOND row.
+ *
+ * The class decisions live in lib/pane-layout.ts, not in this file, so each
+ * style stays independently testable.
  */
 import type { ReactNode } from 'react';
 import { ArrowLeft } from 'lucide-react';
@@ -31,6 +43,7 @@ import {
 import { LeftPane } from '@renderer/components/layout/LeftPane';
 import { MiddlePane } from '@renderer/components/layout/MiddlePane';
 import { RightPane } from '@renderer/components/layout/RightPane';
+import { LeftTitleSegment, RightTitleSegment } from '@renderer/components/layout/TitleBar';
 import { DocView } from '@renderer/components/doc/DocView';
 import { Button } from '@renderer/components/ui/button';
 import {
@@ -39,6 +52,14 @@ import {
   TooltipTrigger,
 } from '@renderer/components/ui/tooltip';
 import { cn } from '@renderer/lib/utils';
+import {
+  backdropClass,
+  paneFrameInnerClass,
+  paneFrameOuterClass,
+  seamProps,
+  type PaneColumnEdge,
+  type PaneRole,
+} from '@renderer/lib/pane-layout';
 import { projectStore, useProject, type MiddleView } from '@renderer/stores/project-store';
 import { usePaneStyle } from '@renderer/stores/settings-store';
 import type { PaneStyle } from '@shared/types';
@@ -66,53 +87,70 @@ function PaneViewport({
  *  - 'layered': 'flat' columns sit directly on the shared base sheet; the
  *    'raised' column is inset from the window edges on top / right / bottom,
  *    flush toward the resize lane on the left.
- *  Both styles and both roles render the SAME element tree — only classes
+ *  - 'columns': one flat background surface, flush to every edge.
+ *  All styles and both roles render the SAME element tree — only classes
  *  change — so toggling the setting or a column's role never remounts a live
  *  terminal inside. */
 function PaneFrame({
   paneStyle,
   role,
+  edge,
   cardClassName = 'rounded-lg',
   children,
 }: {
   paneStyle: PaneStyle;
-  role: 'flat' | 'raised';
+  role: PaneRole;
+  edge?: PaneColumnEdge | undefined;
   cardClassName?: string;
   children: ReactNode;
 }): JSX.Element {
-  const layered = paneStyle === 'layered';
-  const raised = layered && role === 'raised';
   return (
-    <div className={cn('h-full min-h-0 min-w-0', raised && 'py-1.5 pr-1.5')}>
-      <div
-        className={cn(
-          'h-full min-h-0 min-w-0 overflow-hidden',
-          !layered && cn(cardClassName, 'bg-background shadow-sm'),
-          raised && 'iris-raised-pane',
-          // Flat columns sit on the base sheet: re-scope hover / selection /
-          // inset-surface tokens to it (global.css .iris-on-shell).
-          layered && !raised && 'iris-on-shell',
-        )}
-      >
+    <div className={paneFrameOuterClass(paneStyle, role)}>
+      <div className={paneFrameInnerClass(paneStyle, role, cardClassName, edge)}>
         {children}
       </div>
     </div>
   );
 }
 
-/** Backdrop behind the columns: the card gutter, or the layered base sheet. */
-function backdropClass(paneStyle: PaneStyle): string {
-  return paneStyle === 'layered' ? 'bg-shell' : 'bg-card';
+/** One column: its frame plus — in the 'columns' style — the title-row
+ *  segment this column owns (leftmost = identity, rightmost = caption
+ *  buttons; the middle column gets none). The wrapper and both segment slots
+ *  render on every style — the slots return null outside 'columns' — so
+ *  toggling the setting never remounts live content inside. */
+function PaneColumn({
+  paneStyle,
+  role,
+  edge,
+  cardClassName = 'rounded-lg',
+  children,
+}: {
+  paneStyle: PaneStyle;
+  role: PaneRole;
+  edge?: PaneColumnEdge;
+  cardClassName?: string;
+  children: ReactNode;
+}): JSX.Element {
+  return (
+    <PaneFrame paneStyle={paneStyle} role={role} edge={edge} cardClassName={cardClassName}>
+      <div className="flex h-full min-h-0 min-w-0 flex-col">
+        {edge === 'left' && <LeftTitleSegment />}
+        {edge === 'right' && <RightTitleSegment />}
+        <div className="min-h-0 min-w-0 flex-1">{children}</div>
+      </div>
+    </PaneFrame>
+  );
 }
 
 /** Resize handle between two columns. In the layered style two flat columns
  *  share the base sheet and need a visible hairline; next to a raised column
  *  there is no divider at all — the raised frame's left border IS the handle
  *  (issue 2026-11-30-取消分层模式右边的分割线). Between cards the gutter
- *  separates them and the default hover hairline stays. */
+ *  separates them and the default hover hairline stays. The columns style
+ *  keeps one always-visible hairline in every gap. */
 function Seam({ paneStyle, bothFlat }: { paneStyle: PaneStyle; bothFlat: boolean }): JSX.Element {
-  const layered = paneStyle === 'layered';
-  return <ResizableHandle edge={layered && !bothFlat} className={layered && bothFlat ? 'after:bg-border' : ''} />;
+  const { edge, className } = seamProps(paneStyle, bothFlat);
+  return <ResizableHandle edge={edge} className={className} />;
 }
 
 /** The right area — its content depends on the view, but the left pane's
@@ -132,12 +170,13 @@ function RightArea({
   view: MiddleView;
   paneStyle: PaneStyle;
 }): JSX.Element {
-  // The todo manager stays flat on the sheet like any other list.
+  // The todo manager stays flat on the sheet like any other list. It is the
+  // right-hand column of its view, so it carries the caption buttons.
   if (view.kind === 'todos') {
     return (
-      <PaneFrame paneStyle={paneStyle} role="flat">
+      <PaneColumn paneStyle={paneStyle} role="flat" edge="right">
         <MiddlePane />
-      </PaneFrame>
+      </PaneColumn>
     );
   }
 
@@ -156,17 +195,17 @@ function RightArea({
       {isDoc && (
         <>
           <ResizablePanel id="doc-editor" order={1} defaultSize={64} minSize={30} className="p-0">
-            <PaneFrame paneStyle={paneStyle} role="flat">
+            <PaneColumn paneStyle={paneStyle} role="flat" edge="middle">
               <MiddlePane />
-            </PaneFrame>
+            </PaneColumn>
           </ResizablePanel>
           <Seam paneStyle={paneStyle} bothFlat={false} />
         </>
       )}
       <ResizablePanel id="doc-terminal" order={2} defaultSize={isDoc ? 36 : 100} minSize={24} className="p-0">
-        <PaneFrame paneStyle={paneStyle} role="raised">
+        <PaneColumn paneStyle={paneStyle} role="raised" edge="right">
           <RightPane />
-        </PaneFrame>
+        </PaneColumn>
       </ResizablePanel>
     </ResizablePanelGroup>
   );
@@ -204,7 +243,7 @@ function DocumentCollectionShell({ paneStyle }: { paneStyle: PaneStyle }): JSX.E
       className={cn('min-w-0 overflow-hidden', backdropClass(paneStyle))}
     >
       <ResizablePanel id="collection-list" order={1} defaultSize={40} minSize={28} maxSize={58} className="overflow-hidden">
-        <PaneFrame paneStyle={paneStyle} role="flat" cardClassName="rounded-xl">
+        <PaneColumn paneStyle={paneStyle} role="flat" edge="left" cardClassName="rounded-xl">
           <PaneViewport className="relative pr-1">
             <MiddlePane />
             <Tooltip>
@@ -223,15 +262,15 @@ function DocumentCollectionShell({ paneStyle }: { paneStyle: PaneStyle }): JSX.E
               <TooltipContent side="right">{t('collection.backToMain')}</TooltipContent>
             </Tooltip>
           </PaneViewport>
-        </PaneFrame>
+        </PaneColumn>
       </ResizablePanel>
       <Seam paneStyle={paneStyle} bothFlat={false} />
       <ResizablePanel id="collection-document" order={2} defaultSize={60} minSize={38} className="overflow-hidden">
-        <PaneFrame paneStyle={paneStyle} role="raised" cardClassName="rounded-xl">
+        <PaneColumn paneStyle={paneStyle} role="raised" edge="right" cardClassName="rounded-xl">
           <PaneViewport>
             <DocView />
           </PaneViewport>
-        </PaneFrame>
+        </PaneColumn>
       </ResizablePanel>
     </ResizablePanelGroup>
   );
@@ -255,9 +294,9 @@ export function ThreePane(): JSX.Element {
   return (
     <ResizablePanelGroup direction="horizontal" autoSaveId="iris-shell" className={backdropClass(paneStyle)}>
       <ResizablePanel id="shell-left" order={1} defaultSize={25} minSize={12} maxSize={40} className="p-0">
-        <PaneFrame paneStyle={paneStyle} role="flat">
+        <PaneColumn paneStyle={paneStyle} role="flat" edge="left">
           <LeftPane />
-        </PaneFrame>
+        </PaneColumn>
       </ResizablePanel>
       <Seam paneStyle={paneStyle} bothFlat={leftSeamFlat} />
       <ResizablePanel id="shell-right" order={2} defaultSize={75} minSize={30} className="p-0">

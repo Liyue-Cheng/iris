@@ -36,10 +36,13 @@ import { splitFrontmatter } from '@shared/markdown-utils';
 import { docFormatOf, stripDocExtension } from '@shared/html-doc';
 import { cn } from '@renderer/lib/utils';
 import { editorStore, type EditorSession } from '@renderer/stores/editor-store';
-import { useSettings } from '@renderer/stores/settings-store';
+import { usePaneStyle, useSettings } from '@renderer/stores/settings-store';
+import { dragRegionClass } from '@renderer/lib/pane-layout';
 import { setDocStatus } from '@renderer/lib/issue-actions';
 import { StatusBadge } from '@renderer/components/ui/status-badge';
 import { Button } from '@renderer/components/ui/button';
+import { CountBadge } from '@renderer/components/ui/count-badge';
+import { useAssetCount } from '@renderer/lib/use-asset-count';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -178,7 +181,13 @@ export function TypedHeader({
   interactive?: boolean;
 }): JSX.Element {
   const { t } = useTranslation();
+  // Columns style: the middle column has no title segment, so this row IS the
+  // window's first row and drags the frameless window. Only the empty space
+  // around the controls drags — the title field, the status editor and every
+  // button opt out with app-region-no-drag so click-to-edit still works.
+  const drag = dragRegionClass(usePaneStyle());
   const [assetsOpen, setAssetsOpen] = useState(false);
+  const assetCount = useAssetCount(session.path, interactive);
   const type = typeOfPath(session.path);
   const title = editorStore.getFrontmatterField('title', session) ?? '';
   const status = editorStore.getFrontmatterField('status', session) ?? '';
@@ -212,27 +221,36 @@ export function TypedHeader({
   return (
     <div className="shrink-0 bg-card/30 px-2.5">
       <div className={column}>
-        {/* Row 1 — h-11, aligned with the left/right pane headers. */}
-        <div className="flex h-11 items-center gap-2">
+        {/* Row 1 — h-11, aligned with the left/right pane headers. In the
+            columns style it is the window's first row for this column. */}
+        <div className={cn('flex h-11 items-center gap-2', drag)}>
           <Tooltip>
             {/* span wrapper: FieldInput doesn't forward refs, Radix asChild needs one.
                 -ml-1.5 cancels the input's px-1.5 so the title glyph is flush at the
                 column's left edge (= body text), while the hover bg keeps its inset. */}
             <TooltipTrigger asChild>
-              <span className="-ml-1.5 flex min-w-0 flex-1">
+              {/* The title hugs its own text (field-sizing) and stops at 60% of
+                  the row, so the rest of the header stays draggable — a
+                  full-width input would swallow nearly the whole drag region. */}
+              <span className="app-region-no-drag -ml-1.5 flex min-w-0 max-w-[60%] shrink">
                 <FieldInput
                   value={title}
                   placeholder={stripDocExtension(session.path.split('/').pop() ?? '')}
                   disabled={!fmEditable}
                   onCommit={(v) => void editorStore.setFrontmatterField('title', v)}
-                  className="min-w-0 flex-1 px-1.5 text-lg font-semibold"
+                  className="w-auto min-w-[4rem] max-w-full px-1.5 text-lg font-semibold [field-sizing:content]"
                 />
               </span>
             </TooltipTrigger>
             <TooltipContent>{session.path}</TooltipContent>
           </Tooltip>
 
-          <StatusEditor type={type} path={session.path} value={status} disabled={!fmEditable} interactive={interactive} />
+          {/* Empty space between the title and the controls drags the window. */}
+          <div aria-hidden="true" className="h-full min-w-2 flex-1" />
+
+          <span className="app-region-no-drag flex shrink-0">
+            <StatusEditor type={type} path={session.path} value={status} disabled={!fmEditable} interactive={interactive} />
+          </span>
 
           {!fmEditable && (
             <span className="flex shrink-0 items-center gap-1 rounded bg-destructive/15 px-1.5 py-0.5 text-xs text-destructive">
@@ -282,7 +300,7 @@ export function TypedHeader({
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="h-6 w-6 shrink-0"
+                  className="app-region-no-drag h-6 w-6 shrink-0"
                   aria-label={t('editor.openInDefaultView')}
                   onClick={onOpenInDefaultView}
                 >
@@ -298,7 +316,7 @@ export function TypedHeader({
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-6 w-6 shrink-0"
+                className="app-region-no-drag relative h-6 w-6 shrink-0"
                 onClick={() => {
                   void editorStore
                     .save('before-external-action')
@@ -306,9 +324,14 @@ export function TypedHeader({
                 }}
               >
                 <Paperclip className="!size-3.5" />
+                <CountBadge count={assetCount} />
               </Button>
             </TooltipTrigger>
-            <TooltipContent>{t('editor.assets')}</TooltipContent>
+            <TooltipContent>
+              {assetCount === null
+                ? t('editor.assets')
+                : `${t('editor.assets')} · ${t('editor.assetCount', { count: assetCount })}`}
+            </TooltipContent>
           </Tooltip>
 
           <Tooltip>
@@ -316,7 +339,7 @@ export function TypedHeader({
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-6 w-6 shrink-0"
+                className="app-region-no-drag h-6 w-6 shrink-0"
                 onClick={() => editorStore.toggleMode()}
               >
                 {rendered ? (

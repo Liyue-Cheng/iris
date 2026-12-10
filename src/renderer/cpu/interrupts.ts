@@ -23,7 +23,6 @@ import type {
 } from '@shared/types';
 import { pipeline } from './index';
 import { projectStore } from '@renderer/stores/project-store';
-import { editorStore, readDocFromDisk } from '@renderer/stores/editor-store';
 import { acceptSessionClosure, acceptSessionRecord, applySessionChange, sessionStore } from '@renderer/stores/session-store';
 import { hydrateIrisAgentSessions, irisAgentStore } from '@renderer/stores/iris-agent-store';
 import { projectScopeState, sameProjectScope } from '@renderer/stores/project-scope-state';
@@ -33,6 +32,7 @@ import { healthStore } from '@renderer/stores/health-store';
 import { refreshPromptProjectionHealth } from '@renderer/lib/project-actions';
 import { PROJECT_SETTINGS_PATH } from '@shared/layout';
 import { startBrowserScanReconciler } from '@renderer/lib/scan-reconciler';
+import { subscribeProjectionReconcile } from '@renderer/lib/projection-reconcile';
 
 export function wireInterrupts(): void {
   window.api.on<ServiceHealthChangedEvent>(EVENTS.SERVICE_HEALTH_CHANGED, (event) => {
@@ -125,26 +125,16 @@ export function wireInterrupts(): void {
       if (data.resync || data.changes.some((change) => change.path === PROJECT_SETTINGS_PATH)) {
         void projectSettingsStore.refresh();
       }
-      // Editor projection: dedup + conflict policy live inside the store
-      // (state compare against lastWritten — deterministic, no heuristics).
-      const open = editorStore.get();
-      if (!open) return;
-      if (data.resync) {
-        // A resync reports no paths; the open document may have changed
-        // while nothing was watching. Identical content is a no-op.
-        void editorStore.handleDiskChange(open.path, () => readDocFromDisk(open.path));
-        return;
-      }
-      // An atomic replacement can emit unlink/add. Keep the current editor
-      // until the rescan confirms a deletion or the fresh read returns new text.
-      if (data.changes.some((change) => change.path === open.path)) {
-        void editorStore.handleDiskChange(open.path, () => readDocFromDisk(open.path));
-      }
     },
   });
 
   // Safety net: catch anything the watcher path missed on focus and
   // periodically (issue 2026-12-02 新建文档扫描不到的潜在问题).
+  subscribeProjectionReconcile(() => {
+    void projectStore.refreshCurrentDocument().catch((error) => {
+      console.warn('[document-refresh] periodic reconciliation failed', error);
+    });
+  });
   startBrowserScanReconciler(
     (options) => projectStore.rescan(options),
     () => projectStore.get().phase === 'ready',

@@ -6,6 +6,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 export interface AtomicWriteOptions {
   encoding?: BufferEncoding;
   beforeReplace?: () => Promise<void>;
+  /** Read-only conflict check, repeated before every replacement attempt. */
+  validateBeforeReplace?: () => Promise<void>;
 }
 
 /** Build a unique same-directory path whose final extension identifies it as temporary. */
@@ -52,6 +54,7 @@ export async function writeFileAtomic(
     // Windows readers and virus scanners can briefly deny replacement. Keep
     // the old file intact and retry the rename, never delete it as a fallback.
     for (let attempt = 0; ; attempt += 1) {
+      await options.validateBeforeReplace?.();
       try {
         await fs.rename(temp, target);
         break;
