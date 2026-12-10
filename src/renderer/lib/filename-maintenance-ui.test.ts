@@ -337,4 +337,40 @@ describe('filename selection preview', () => {
     expect(mocks.followMoved).toHaveBeenCalledWith(mocks.scope, []);
     expect(mocks.settleOp).toHaveBeenCalledWith('move-1', 'success');
   });
+
+  it('requires a full refresh after rejected application and revalidates retained choices without selecting new rows', async () => {
+    await ready();
+    await click(checkbox(paths[1]));
+    await act(async () => requestAt(1).resolve(preview()));
+    await finishPainting();
+    await click(apply());
+    await act(async () => requestAt(2).reject(new Error('Files changed. Refresh the preview before applying.')));
+    expect(selected()).toEqual([paths[0], paths[2]]);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Refresh the preview');
+    expect(apply().disabled).toBe(true);
+    expect(checkbox(paths[0]).disabled).toBe(true);
+    expect(button('maintenance.refresh').disabled).toBe(false);
+    await click(checkbox(paths[1]));
+    await click(apply());
+    expect(requests).toHaveLength(3);
+    expect(mocks.settleOp).toHaveBeenCalledWith('move-1', 'failure');
+
+    await click(button('maintenance.refresh'));
+    expect(requestAt(3).payload).not.toHaveProperty('id');
+    expect(requestAt(3).payload).not.toHaveProperty('selected');
+    const refreshed = preview('new-plan', 'all-candidates.md');
+    const newPath = '.iris/default/status/new.md';
+    refreshed.proposals.push({ ...refreshed.proposals[0]!, from: newPath, to: newPath.replace('.md', '-renamed.md') });
+    await act(async () => requestAt(3).resolve(refreshed));
+    expect(apply().disabled).toBe(true);
+    expect(requestAt(4).payload).toMatchObject({ id: 'new-plan', selected: [paths[0], paths[2]] });
+    expect(host.textContent).not.toContain('all-candidates.md');
+    await act(async () => requestAt(4).resolve({ ...refreshed, files: [] }));
+    expect(selected()).toEqual([paths[0], paths[2]]);
+    expect(checkbox(newPath).checked).toBe(false);
+    expect(apply().disabled).toBe(false);
+    expectInteractive();
+    await click(apply());
+    expect(requestAt(5).payload).toMatchObject({ id: 'new-plan', selected: [paths[0], paths[2]] });
+  });
 });

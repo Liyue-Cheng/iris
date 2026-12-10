@@ -1177,7 +1177,7 @@ export class ProjectManager extends EventEmitter {
         throw new ProjectError('InvalidPayload', 'Refresh the filename preview before applying.');
       }
       this.filenamePlan = null;
-      const result = await applyFilenames(plan, selected, live, renameDirRobust);
+      const result = await applyFilenames(plan, selected, live);
       clearScanCache(root);
       return result;
     });

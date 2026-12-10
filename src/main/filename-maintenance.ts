@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import { IRIS_DIR, parseDocPath } from '@shared/layout';
 import { isIrisDocFileName, readHtmlDocMetadata } from '@shared/html-doc';
+import { AppError } from '@shared/app-error';
 import {
   filenameBase, isAlignedFilename,
   type FilenamePreview, type FilenameProposal, type FilenameApplyResult,
@@ -13,13 +14,16 @@ import { readDocumentText } from './document-read';
 import { writeFileAtomic } from './atomic-write';
 import { renameNoReplace, mkdirNoReplace } from './no-replace-rename';
 import { mappedPath, rewriteFilenameReferences, type PathRename } from './filename-references';
+import { mainT } from './i18n';
 
 interface SourceFile { path: string; raw: string; associationBase: string | undefined }
+type EntryKind = 'file' | 'directory' | 'link' | 'other';
 export interface FilenamePlan {
   root: string;
   preview: FilenamePreview;
   sources: SourceFile[];
   companions: Set<string>;
+  entries: ReadonlyMap<string, EntryKind>;
 }
 
 export const companionPath = (path: string): string => path.replace(/\.(md|html?)$/i, '.assets');
@@ -104,16 +108,17 @@ export async function filenameSelectionPreview(plan: FilenamePlan, selected: rea
   })) };
 }
 
-export async function previewFilenames(root: string, live: ReadonlySet<string>): Promise<FilenamePlan> {
-  const entries: string[] = [];
+async function scanFilenameTree(root: string) {
+  const entries = new Map<string, EntryKind>();
   const files: string[] = [];
   const unscanned: string[] = [];
   const companions = new Set<string>();
   async function walk(dir: string): Promise<void> {
+    if (!(await fs.lstat(join(root, dir))).isDirectory()) throw previewChanged(dir);
     for (const item of await fs.readdir(join(root, dir), { withFileTypes: true })) {
       const path = `${dir}/${item.name}`;
-      entries.push(path);
-      if (entries.length > 100_000) throw new Error('Filename preview exceeds 100,000 entries.');
+      entries.set(path, item.isSymbolicLink() ? 'link' : item.isDirectory() ? 'directory' : item.isFile() ? 'file' : 'other');
+      if (entries.size > 100_000) throw new Error('Filename preview exceeds 100,000 entries.');
       if (item.isSymbolicLink()) { unscanned.push(path); continue; }
       if (item.isDirectory()) {
         if (item.name.toLowerCase().endsWith('.assets')) companions.add(path);
@@ -122,6 +127,61 @@ export async function previewFilenames(root: string, live: ReadonlySet<string>):
     }
   }
   await walk(IRIS_DIR);
+  return { entries, files, unscanned, companions };
+}
+
+function previewChanged(path: string): AppError {
+  return new AppError('project', 'FilenamePreviewChanged', mainT('maintenance.previewChanged', { path }), { details: { path } });
+}
+
+async function requireContent(root: string, path: string, expected: string): Promise<void> {
+  const absolute = join(root, path);
+  // Refuse a replaced symlink/directory rather than following it to a new target.
+  const stat = await fs.lstat(absolute).catch(() => null);
+  if (!stat?.isFile() || await readDocumentText(absolute).catch(() => null) !== expected) throw previewChanged(path);
+}
+
+async function requireTree(root: string, expected: ReadonlyMap<string, EntryKind>): Promise<void> {
+  let actual: Awaited<ReturnType<typeof scanFilenameTree>>;
+  try { actual = await scanFilenameTree(root); }
+  catch { throw previewChanged(IRIS_DIR); }
+  for (const [path, kind] of expected) {
+    if (actual.entries.get(path) !== kind) throw previewChanged(path);
+  }
+  for (const path of actual.entries.keys()) {
+    if (!expected.has(path)) throw previewChanged(path);
+  }
+}
+
+/** Compare the whole read set, including previously unrelated reference sources.
+ * A second inventory catches additions/removals while the text was being read.
+ * External writers do not take Iris's lock: this is validation, not an OS transaction. */
+async function requireSnapshot(root: string, entries: ReadonlyMap<string, EntryKind>, sources: readonly SourceFile[]): Promise<void> {
+  await requireTree(root, entries);
+  for (const source of sources) await requireContent(root, source.path, source.raw);
+  await requireTree(root, entries);
+}
+
+/** Also used to recover a partially moved companion. Never merge by replacing
+ * an existing file; an external collision remains on disk for manual recovery. */
+async function moveCompanionNoReplace(from: string, to: string): Promise<void> {
+  if (!(await fs.lstat(from)).isDirectory()) throw new Error(`Companion source is not a directory: ${from}`);
+  const target = await fs.lstat(to).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  });
+  if (target === null) await mkdirNoReplace(to);
+  else if (!target.isDirectory()) throw new Error(`Companion target is not a directory: ${to}`);
+  for (const item of await fs.readdir(from, { withFileTypes: true })) {
+    const source = join(from, item.name), destination = join(to, item.name);
+    if (item.isDirectory()) await moveCompanionNoReplace(source, destination);
+    else await renameNoReplace(source, destination);
+  }
+  await fs.rmdir(from);
+}
+
+export async function previewFilenames(root: string, live: ReadonlySet<string>): Promise<FilenamePlan> {
+  const { entries, files, unscanned, companions } = await scanFilenameTree(root);
   const sources: SourceFile[] = [];
   const docs: Array<{ path: string; title: string }> = [];
   let bytes = 0;
@@ -149,9 +209,9 @@ export async function previewFilenames(root: string, live: ReadonlySet<string>):
       docs.push({ path, title: typeof title === 'string' ? title : '' });
     }
   }
-  const proposals = planFilenames(docs, entries, live, root.length);
+  const proposals = planFilenames(docs, [...entries.keys()], live, root.length);
   const plan: FilenamePlan = {
-    root, sources, companions,
+    root, sources, companions, entries,
     preview: { id: randomUUID(), proposals, files: [], unscanned, git: 'unavailable' },
   };
   // Opening and refreshing the dialog must service native input too, not just
@@ -164,7 +224,7 @@ export async function previewFilenames(root: string, live: ReadonlySet<string>):
  * preview targets; the renderer supplies IDs/selection, never arbitrary paths. */
 export async function applyFilenames(
   plan: FilenamePlan, selected: readonly string[], live: ReadonlySet<string>,
-  moveDirectory: (from: string, to: string) => Promise<void> = fs.rename,
+  moveDirectory: (from: string, to: string) => Promise<void> = moveCompanionNoReplace,
 ): Promise<FilenameApplyResult> {
   const selection = new Set(selected);
   const chosen = plan.preview.proposals.filter((p) => !p.reason && selection.has(p.from) && !live.has(p.from));
@@ -173,14 +233,7 @@ export async function applyFilenames(
     const rewritten = rewriteFilenameReferences(source.raw, source.path, moves, source.associationBase, plan.root);
     return rewritten.references.length ? [{ ...source, ...rewritten, target: mappedPath(source.path, moves).path }] : [];
   });
-  // Cheap stale-preview rejection: a refreshed preview is preferable to writing
-  // old content. User still owns the timing of other editors/agents.
-  const touched = new Set([...chosen.map((p) => p.from), ...writes.map((w) => w.path)]);
-  for (const source of plan.sources) {
-    if (touched.has(source.path) && await readDocumentText(join(plan.root, source.path)) !== source.raw) {
-      throw new Error(`Preview changed; refresh before applying: ${source.path}`);
-    }
-  }
+  const originalContents = new Map(plan.sources.map((source) => [source.path, source.raw]));
   for (const move of chosen) {
     const stem = move.to.replace(/\.(md|html?)$/i, '');
     for (const ext of ['.md', '.html', '.htm', '.assets']) {
@@ -192,11 +245,14 @@ export async function applyFilenames(
       }
     }
   }
+  // No mutation before every source and the complete tree agree with the preview.
+  await requireSnapshot(plan.root, plan.entries, plan.sources);
   const undo: Array<() => Promise<void>> = [];
   try {
     for (const move of chosen) {
       const from = join(plan.root, move.from);
       const to = join(plan.root, move.to);
+      await requireContent(plan.root, move.from, originalContents.get(move.from)!);
       await renameNoReplace(from, to);
       undo.push(async () => { await renameNoReplace(to, from); });
       const assetsFrom = existingCompanion(move.from, plan.companions);
@@ -212,17 +268,29 @@ export async function applyFilenames(
             try { await fs.access(source); await fs.rmdir(target); return; }
             catch (err) { if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err; }
           }
-          await moveDirectory(target, source);
+          await moveCompanionNoReplace(target, source);
         });
         await moveDirectory(source, target);
       }
     }
     for (const write of writes) {
       const absolute = join(plan.root, write.target);
-      await writeFileAtomic(absolute, write.content);
-      undo.push(() => writeFileAtomic(absolute, write.raw));
+      await writeFileAtomic(absolute, write.content, {
+        validateBeforeReplace: () => requireContent(plan.root, write.target, write.raw),
+      });
+      undo.push(() => writeFileAtomic(absolute, write.raw, {
+        validateBeforeReplace: () => requireContent(plan.root, write.target, write.content),
+      }));
     }
-    // Verify the supported reference surface and the new document identities.
+    // Include files created during application. Existing text must match exactly,
+    // not merely be free of old references; otherwise a concurrent edit is missed.
+    const written = new Map(writes.map((write) => [write.path, write.content]));
+    const expectedSources = plan.sources.map((source) => ({ ...source,
+      path: mappedPath(source.path, moves).path, raw: written.get(source.path) ?? source.raw,
+    }));
+    const expectedEntries = new Map([...plan.entries].map(([path, kind]) => [mappedPath(path, moves).path, kind]));
+    await requireSnapshot(plan.root, expectedEntries, expectedSources);
+    // Retain the semantic reference check as well as byte-for-byte verification.
     for (const source of plan.sources) {
       const target = mappedPath(source.path, moves).path;
       const actual = await readDocumentText(join(plan.root, target));
@@ -237,7 +305,7 @@ export async function applyFilenames(
     for (const rollback of undo.reverse()) {
       try { await rollback(); } catch (err) { failures.push(err); }
     }
-    if (failures.length) throw new AggregateError([error, ...failures], 'Filename maintenance failed; rollback was incomplete. Check the affected files.');
+    if (failures.length) throw new AggregateError([error, ...failures], mainT('maintenance.rollbackIncomplete'));
     throw error;
   }
   return {

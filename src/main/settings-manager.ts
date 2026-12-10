@@ -150,6 +150,18 @@ export class SettingsManager extends EventEmitter {
         return { ...agent, label: 'Antigravity', command: 'agy' };
       });
     }
+    // The shared Codex server does not inherit each terminal's Iris context.
+    // Upgrade only the untouched preset; custom commands remain user-owned.
+    let migratedCodex = false;
+    if (Array.isArray(merged.agents)) {
+      merged.agents = merged.agents.map((agent) => {
+        if (agent?.id !== 'codex' || agent.label !== 'codex' || agent.command !== 'codex') {
+          return agent;
+        }
+        migratedCodex = true;
+        return { ...agent, command: 'codex --no-daemon' };
+      });
+    }
     // Files written before the status protocol existed have no choice stored.
     // Default the two CLIs known to speak OSC 7501 to it; everything else
     // keeps the output heuristic (the safe default for an unknown command).
@@ -179,7 +191,7 @@ export class SettingsManager extends EventEmitter {
     validateSettings(merged);
     this.settings = merged;
     if (
-      (hadLegacyAgentFields || migratedGemini || migratedStatusProtocol || unknownTheme || legacyUiFont) &&
+      (hadLegacyAgentFields || migratedGemini || migratedCodex || migratedStatusProtocol || unknownTheme || legacyUiFont) &&
       result.source === 'main'
     ) {
       this.store.set(structuredClone(merged));

@@ -126,6 +126,49 @@ describe('agent launcher settings', () => {
     expect(store.set).not.toHaveBeenCalled();
   });
 
+  it('migrates the untouched Codex launcher to a session-local server and persists once', async () => {
+    expect(AGENT_PRESETS.find((agent) => agent.id === 'codex')?.command).toBe('codex --no-daemon');
+    const legacy = structuredClone(DEFAULT_SETTINGS);
+    legacy.agents = legacy.agents.map((agent) => ({
+      ...agent,
+      command: agent.id === 'codex' ? 'codex' : agent.command,
+      statusProtocol: agent.statusProtocol ?? 'activity',
+    }));
+    const store = {
+      load: vi.fn(async () => ({ value: legacy, source: 'main' as const })),
+      set: vi.fn(),
+    } as unknown as JsonStore<Settings>;
+    const manager = new SettingsManager(store);
+    await manager.initialize();
+    const expected = legacy.agents.map((agent) => agent.id === 'codex'
+      ? { ...agent, command: 'codex --no-daemon' }
+      : agent);
+    expect(manager.get().agents).toEqual(expected);
+    expect(store.set).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agents: expected }));
+    legacy.agents = expected;
+    vi.mocked(store.set).mockClear();
+    await manager.initialize();
+    expect(store.set).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ id: 'codex', label: 'My Codex', command: 'codex', statusProtocol: 'osc7501' }],
+    [{ id: 'codex', label: 'codex', command: 'codex --profile work', statusProtocol: 'osc7501' }],
+    [{ id: 'codex', label: 'codex', command: 'codex --no-daemon', statusProtocol: 'osc7501' }],
+    [{ id: 'custom', label: 'codex', command: 'codex', statusProtocol: 'activity' }],
+    [{ id: 'shell', label: 'terminal', command: '', statusProtocol: 'activity' }],
+  ])('preserves customized or removed Codex launchers: %j', async (...agents) => {
+    const saved = { ...structuredClone(DEFAULT_SETTINGS), agents };
+    const store = {
+      load: vi.fn(async () => ({ value: saved, source: 'main' as const })),
+      set: vi.fn(),
+    } as unknown as JsonStore<Settings>;
+    const manager = new SettingsManager(store);
+    await manager.initialize();
+    expect(manager.get().agents).toEqual(agents);
+    expect(store.set).not.toHaveBeenCalled();
+  });
+
   it.each([
     [{ id: 'gemini', label: 'My Gemini', command: 'gemini' }],
     [{ id: 'gemini', label: 'gemini', command: 'gemini --model custom' }],
@@ -170,10 +213,10 @@ describe('agent launcher settings', () => {
     await expect(manager.initialize()).resolves.toBe('main');
 
     expect(manager.get().agents).toEqual([
-      { id: 'codex', label: 'codex', command: 'codex', statusProtocol: 'osc7501' },
+      { id: 'codex', label: 'codex', command: 'codex --no-daemon', statusProtocol: 'osc7501' },
     ]);
     expect(set).toHaveBeenCalledWith(expect.objectContaining({
-      agents: [{ id: 'codex', label: 'codex', command: 'codex', statusProtocol: 'osc7501' }],
+      agents: [{ id: 'codex', label: 'codex', command: 'codex --no-daemon', statusProtocol: 'osc7501' }],
     }));
   });
 });

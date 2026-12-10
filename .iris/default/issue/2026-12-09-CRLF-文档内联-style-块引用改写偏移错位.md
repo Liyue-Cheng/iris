@@ -1,6 +1,6 @@
 ---
 title: CRLF 文档内联 style 块引用改写偏移错位
-status: In Review
+status: Done
 ---
 ## 问题描述
 
@@ -8,7 +8,7 @@ status: In Review
 
 ## 复现方式
 
-在当前工作区中，[Markdown 渲染兼容性测试.md](../misc/Markdown%20渲染兼容性测试.md) 采用 `CRLF` 换行，其第 17.3 节包含多行 `<style>` 块。使用 [filename-references.ts](../../../src/main/filename-references.ts) 的 `rewriteFilenameReferences` 对其执行改写（模拟 `Markdown 渲染兼容性测试.md` / `.assets` 与 `2026-12-09-未命名.md` 重命名）时，实测结果如下：
+在当前工作区中，[Markdown 渲染兼容性测试.md](../misc/Markdown-%E6%B8%B2%E6%9F%93%E5%85%BC%E5%AE%B9%E6%80%A7%E6%B5%8B%E8%AF%95.md) 采用 `CRLF` 换行，其第 17.3 节包含多行 `<style>` 块。使用 [filename-references.ts](../../../src/main/filename-references.ts) 的 `rewriteFilenameReferences` 对其执行改写（模拟 `Markdown 渲染兼容性测试.md` / `.assets` 与 `2026-12-09-未命名.md` 重命名）时，实测结果如下：
 
 * `<style>` 第 2 行（`@import`）：原串被错切为 `"./Markdown%20渲染兼容性测试.assets/theme.cs`（前移 1 字符）
 * `<style>` 第 4 行（`background: url(...)`）：原串被错切为 `l("./Markdown%20渲染兼容性测试.assets/bg.`（前移 3 字符）
@@ -49,7 +49,7 @@ if (node.tagName === 'style') {
 
 * [x] 修复 `<style>` 节点传参并复查其他偏移计算路径
 * [x] 补充 `CRLF` 多行 `<style>` 引用改写单元测试并通过 `npm test`
-* [ ] 在应用中对 [Markdown 渲染兼容性测试.md](../misc/Markdown%20渲染兼容性测试.md) 打开「整理文件名与引用」预览，确认第 17.3 节 `<style>` 块 diff 无错位
+* [ ] 在应用中对 [Markdown 渲染兼容性测试.md](../misc/Markdown-%E6%B8%B2%E6%9F%93%E5%85%BC%E5%AE%B9%E6%80%A7%E6%B5%8B%E8%AF%95.md) 打开「整理文件名与引用」预览，确认第 17.3 节 `<style>` 块 diff 无错位
 
 ## 修复计划（2026-12-09）
 
@@ -72,6 +72,6 @@ if (node.tagName === 'style') {
 * `npm test -- src/main/filename-maintenance.test.ts`：34 项通过。
 * `npm test`：193 个测试文件通过，1697 项通过、1 项跳过。
 * `npm run typecheck`：通过，包括 TypeScript、异步边界、action scope 与布局检查。
-* 只读载入真实 [Markdown 渲染兼容性测试.md](../misc/Markdown%20渲染兼容性测试.md)，在内存中模拟重命名：第 17.3 节的三个 CSS 引用均精确改写，完整 `<style>` 块与预期一致，CRLF 数量不变。未改写该测试文档或实际执行文件改名。
+* 只读载入真实 [Markdown 渲染兼容性测试.md](../misc/Markdown-%E6%B8%B2%E6%9F%93%E5%85%BC%E5%AE%B9%E6%80%A7%E6%B5%8B%E8%AF%95.md)，在内存中模拟重命名：第 17.3 节的三个 CSS 引用均精确改写，完整 `<style>` 块与预期一致，CRLF 数量不变。未改写该测试文档或实际执行文件改名。
 
 代码与自动验证已完成，状态转为 `In Review`。应用内「整理文件名与引用」预览尚未执行，上方对应验收任务保持未勾选。

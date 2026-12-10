@@ -29,7 +29,7 @@ describe('i18n protocol boundary', () => {
     ]);
     expect(REPORT_STATUSES).toEqual(['Active', 'Backlog']);
     expect(WRITABLE_FRONTMATTER_KEYS).toEqual(['title:', 'status:']);
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('`labels:` frontmatter field is reserved');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('`labels:` — Reserved');
     expect(PROTOCOL_TAGS).toEqual([
       '<iris-software>',
       '<iris-project>',

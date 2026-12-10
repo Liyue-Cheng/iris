@@ -72,9 +72,9 @@ status: Active
 | 当前文档重复标题二         | [跳转到第二个重复标题](#重复标题-2)                                                       | 使用稳定的去重 slug 定位到下方第二个“重复标题”。              |
 | 当前文档显式锚点          | [跳转到显式锚点](#iris-explicit-anchor)                                            | 若 Iris 支持 `{#id}`，定位到下方显式锚点标题；否则保持稳定降级。   |
 | 当前文档不存在的 fragment | [跳转到不存在的标题](#不存在的标题)                                                        | 不离开当前文档，并给出无目标反馈或保持当前位置。                  |
-| 相对路径回到当前文档        | [通过相对路径跳转到表格](./Markdown%20渲染兼容性测试.md#7-表格)                                 | 解析为当前文档并定位到“7. 表格”。                       |
-| 跨文档无 fragment     | [打开 Markdown 文内链接 issue](../issue/2026-08-06-markdown文内链接不能定位跳转.md)         | 打开目标 Markdown 文档。                         |
-| 跨文档带 fragment     | [打开 issue 的分析补充](../issue/2026-08-06-markdown文内链接不能定位跳转.md#2026-08-06-分析补充) | 打开目标文档，并在编辑器 ready 后定位到“2026-08-06 分析补充”。 |
+| 相对路径回到当前文档        | [通过相对路径跳转到表格](./Markdown-%E6%B8%B2%E6%9F%93%E5%85%BC%E5%AE%B9%E6%80%A7%E6%B5%8B%E8%AF%95.md#7-表格)                                 | 解析为当前文档并定位到“7. 表格”。                       |
+| 跨文档无 fragment     | [打开 Markdown 文内链接 issue](../issue/2026-08-06-Markdown-文内链接不能定位跳转.md)         | 打开目标 Markdown 文档。                         |
+| 跨文档带 fragment     | [打开 issue 的分析补充](../issue/2026-08-06-Markdown-文内链接不能定位跳转.md#2026-08-06-分析补充) | 打开目标文档，并在编辑器 ready 后定位到“2026-08-06 分析补充”。 |
 | 外部 HTTPS          | [在系统浏览器打开 Example](https://example.com/iris#navigation-test)                | 交给系统浏览器，Iris 当前窗口保持不变。                    |
 | 越出项目根             | [拒绝项目外相对路径](../../../../outside.md#target)                                     | 拒绝导航，不读取项目外文件。                            |
 | 绝对路径              | [拒绝绝对路径](C:/Windows/System32/drivers/etc/hosts)                             | 拒绝导航，不读取本机绝对路径。                           |
@@ -478,20 +478,20 @@ HTML 实体：& < > " © ☃。
 本节配合 [手工测试清单](../issue/2026-12-09-手工测试.md#二文件名与引用整理) 设计，集中覆盖 `0.1.18`「整理文件名与引用」涉及的各类引用形态与边界保护场景。
 
 > 使用提示：
-> 1. 本文档当前文件名含空格，与标题对应的目标文件名 `Markdown-渲染兼容性测试.md` 天然不一致；同工作区的 [2026-12-09-未命名](../issue/2026-12-09-未命名.md) 也处于标题与文件名未对齐状态。**无需先改标题**，直接点击「整理文件名与引用」即可在预览 diff 中核对本节所有引用改写。
+> 1. 本文档当前文件名含空格，与标题对应的目标文件名 `Markdown-渲染兼容性测试.md` 天然不一致；同工作区的 [2026-12-09-未命名](../issue/2026-12-09-业务逻辑与可拓展功能分析.md) 也处于标题与文件名未对齐状态。**无需先改标题**，直接点击「整理文件名与引用」即可在预览 diff 中核对本节所有引用改写。
 > 2. 若需测试**括号转义**，可临时将本文档标题改为 `Markdown 渲染兼容性测试 (v2)` 后刷新预览，观察 Markdown 中的 `\(v2\)` 与 CSS 中的 `%28v2%29` 转义。
 > 3. 若需测试 **`.assets/` 同伴目录随文档移动** 及内部引用联动，请先通过文档头部附件面板往本文档导入至少一张图片（生成同伴 `.assets/` 目录）后再打开预览。
 > 4. 若在所见即所得模式下编辑并保存本文档，Milkdown 可能会将引用式链接标准化为行内链接；测试引用式链接改写时建议在源码模式下检查或直接从干净副本触发整理。
 
 ### 17.1 Markdown 普通链接、图片与引用式链接
 
-* 普通相对自引用（尖括号保留空格）：[尖括号自引用](<./Markdown 渲染兼容性测试.md>)
-* 普通相对自引用（百分号编码空格）：[百分号编码自引用](./Markdown%20渲染兼容性测试.md)
-* 带查询参数、锚点与标题的自引用：[带 query 与 fragment](./Markdown%20渲染兼容性测试.md?mode=test#17-0118-文件名与引用整理测试样例 "自引用提示")
-* 嵌套方括号标签的自引用：[外层 [嵌套标签] 自引用](./Markdown%20渲染兼容性测试.md#7-表格)
-* 中文全百分号编码自引用：[中文全编码自引用](./Markdown%20%E6%B8%B2%E6%9F%93%E5%85%BC%E5%AE%B9%E6%80%A7%E6%B5%8B%E8%AF%95.md#17-0118-文件名与引用整理测试样例)
+* 普通相对自引用（尖括号保留空格）：[尖括号自引用](<./Markdown-渲染兼容性测试.md>)
+* 普通相对自引用（百分号编码空格）：[百分号编码自引用](./Markdown-%E6%B8%B2%E6%9F%93%E5%85%BC%E5%AE%B9%E6%80%A7%E6%B5%8B%E8%AF%95.md)
+* 带查询参数、锚点与标题的自引用：[带 query 与 fragment](./Markdown-%E6%B8%B2%E6%9F%93%E5%85%BC%E5%AE%B9%E6%80%A7%E6%B5%8B%E8%AF%95.md?mode=test#17-0118-文件名与引用整理测试样例 "自引用提示")
+* 嵌套方括号标签的自引用：[外层 [嵌套标签] 自引用](./Markdown-%E6%B8%B2%E6%9F%93%E5%85%BC%E5%AE%B9%E6%80%A7%E6%B5%8B%E8%AF%95.md#7-表格)
+* 中文全百分号编码自引用：[中文全编码自引用](./Markdown-%E6%B8%B2%E6%9F%93%E5%85%BC%E5%AE%B9%E6%80%A7%E6%B5%8B%E8%AF%95.md#17-0118-文件名与引用整理测试样例)
 * 同工作区其他文档（含待改名 issue）：
-  * [待改名 issue：2026-12-09-未命名](../issue/2026-12-09-未命名.md)
+  * [待改名 issue：2026-12-09-未命名](../issue/2026-12-09-业务逻辑与可拓展功能分析.md)
   * [当前手工测试清单](../issue/2026-12-09-手工测试.md#二文件名与引用整理)
   * [文档资产路径迁移说明](../report/2026-12-08-文档资产路径迁移说明.md)
   * [状态文档：开发与构建](../status/开发与构建.md)
@@ -512,20 +512,20 @@ HTML 实体：& < > " © ☃。
 
 ![跨文档真实资产图片](../issue/2026-12-09-实现新的布局方式.assets/columns.png)
 
-[ref-self]: ./Markdown%20渲染兼容性测试.md#17-0118-文件名与引用整理测试样例 "引用式自引用标题"
-[ref-self-encoded]: ./Markdown%20%E6%B8%B2%E6%9F%93%E5%85%BC%E5%AE%B9%E6%80%A7%E6%B5%8B%E8%AF%95.md?from=ref#7-表格
-[ref-unnamed-issue]: ../issue/2026-12-09-未命名.md
+[ref-self]: ./Markdown-%E6%B8%B2%E6%9F%93%E5%85%BC%E5%AE%B9%E6%80%A7%E6%B5%8B%E8%AF%95.md#17-0118-文件名与引用整理测试样例 "引用式自引用标题"
+[ref-self-encoded]: ./Markdown-%E6%B8%B2%E6%9F%93%E5%85%BC%E5%AE%B9%E6%80%A7%E6%B5%8B%E8%AF%95.md?from=ref#7-表格
+[ref-unnamed-issue]: ../issue/2026-12-09-业务逻辑与可拓展功能分析.md
 [ref-cross-ws]: ../../iris-agent/misc/agent开发探讨.md
 
 ### 17.2 正文中的裸项目相对路径
 
 模拟从左栏拖拽文档落入编辑器，或在正文、行内代码中直接书写的项目相对路径：
 
-* POSIX 裸路径：.iris/default/misc/Markdown 渲染兼容性测试.md
-* 带 `./` 前缀裸路径：./.iris/default/misc/Markdown 渲染兼容性测试.md
-* Windows 反斜杠裸路径：.iris\default\misc\Markdown 渲染兼容性测试.md
-* 带锚点裸路径：.iris/default/misc/Markdown 渲染兼容性测试.md#17-0118-文件名与引用整理测试样例
-* 行内代码与中文标点：参见 `.iris/default/misc/Markdown 渲染兼容性测试.md`、`.iris/default/issue/2026-12-09-未命名.md` 与 `.iris/default/issue/2026-12-09-手工测试.md`。
+* POSIX 裸路径：.iris/default/misc/Markdown-渲染兼容性测试.md
+* 带 `./` 前缀裸路径：.iris/default/misc/Markdown-渲染兼容性测试.md
+* Windows 反斜杠裸路径：.iris\default\misc\Markdown-渲染兼容性测试.md
+* 带锚点裸路径：.iris/default/misc/Markdown-渲染兼容性测试.md#17-0118-文件名与引用整理测试样例
+* 行内代码与中文标点：参见 `.iris/default/misc/Markdown-渲染兼容性测试.md`、`.iris/default/issue/2026-12-09-业务逻辑与可拓展功能分析.md` 与 `.iris/default/issue/2026-12-09-手工测试.md`。
 * 跨工作区裸路径：.iris/iris-agent/misc/agent开发探讨.md 与 .iris/private/misc/社交媒体运营指南.md
 * 同伴目录裸路径（导入图片生成 `.assets/` 后生效）：.iris/default/misc/Markdown 渲染兼容性测试.assets/sample.png
 
@@ -534,15 +534,15 @@ HTML 实体：& < > " © ☃。
 以下内联 HTML、SVG 与 `<style>` 块用于验证 `href`、`src`、`srcset`、`data`、`poster`、`xlink:href`、行内 `style` 以及 CSS `url()` / `@import` 的源码级定向改写：
 
 <div class="iris-ref-test" style="background-image: url('./Markdown%20渲染兼容性测试.assets/bg.png')">
-  <a href="./Markdown%20渲染兼容性测试.md?from=html&amp;step=1#17-0118-文件名与引用整理测试样例">HTML href 自引用</a>
-  <a href="../issue/2026-12-09-未命名.md">HTML href 待改名 issue</a>
+  <a href="./Markdown-%E6%B8%B2%E6%9F%93%E5%85%BC%E5%AE%B9%E6%80%A7%E6%B5%8B%E8%AF%95.md?from=html&amp;step=1#17-0118-文件名与引用整理测试样例">HTML href 自引用</a>
+  <a href="../issue/2026-12-09-业务逻辑与可拓展功能分析.md">HTML href 待改名 issue</a>
   <img src="./Markdown%20渲染兼容性测试.assets/thumb.png" srcset="./Markdown%20渲染兼容性测试.assets/thumb.png 1x, ./Markdown%20渲染兼容性测试.assets/thumb@2x.png 2x" alt="HTML img src 与 srcset">
-  <object data="./Markdown%20渲染兼容性测试.md" type="text/markdown"></object>
+  <object data="./Markdown-%E6%B8%B2%E6%9F%93%E5%85%BC%E5%AE%B9%E6%80%A7%E6%B5%8B%E8%AF%95.md" type="text/markdown"></object>
   <video poster="./Markdown%20渲染兼容性测试.assets/poster.png"></video>
 </div>
 
 <svg width="24" height="24" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
-  <a href="./Markdown%20渲染兼容性测试.md"><use href="./Markdown%20渲染兼容性测试.assets/icons.svg#mark"></use></a>
+  <a href="./Markdown-%E6%B8%B2%E6%9F%93%E5%85%BC%E5%AE%B9%E6%80%A7%E6%B5%8B%E8%AF%95.md"><use href="./Markdown%20渲染兼容性测试.assets/icons.svg#mark"></use></a>
   <image xlink:href="./Markdown%20渲染兼容性测试.assets/badge.png" width="16" height="16"></image>
 </svg>
 
@@ -550,7 +550,7 @@ HTML 实体：& < > " © ☃。
   @import "./Markdown%20渲染兼容性测试.assets/theme.css";
   /* CSS 注释中的 url('./Markdown%20渲染兼容性测试.md') 不应被改写 */
   .iris-ref-test { background: url("./Markdown%20渲染兼容性测试.assets/bg.png"); }
-  .iris-ref-link { list-style-image: url('../issue/2026-12-09-未命名.md'); }
+  .iris-ref-link { list-style-image: url('../issue/2026-12-09-业务逻辑与可拓展功能分析.md'); }
 </style>
 
 ### 17.4 边界保护样例（整理时应保持原样）

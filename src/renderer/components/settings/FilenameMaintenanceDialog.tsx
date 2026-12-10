@@ -70,6 +70,7 @@ function MaintenanceContent({ current }: { current: Request }): JSX.Element {
   const [settlingVersion, setSettlingVersion] = useState<number | null>(null);
   const [showWorking, setShowWorking] = useState(false);
   const [previewValid, setPreviewValid] = useState(false);
+  const [refreshRequired, setRefreshRequired] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<FilenameApplyResult | null>(null);
   const active = useRef(true);
@@ -81,7 +82,7 @@ function MaintenanceContent({ current }: { current: Request }): JSX.Element {
   const isCurrent = (): boolean => active.current && request === current && projectStore.isActionCurrent(scope);
 
   async function refresh(selection?: string[]): Promise<void> {
-    if (busyRef.current || !isCurrent() || (selection !== undefined && !previewRef.current)) return;
+    if (busyRef.current || !isCurrent() || (selection !== undefined && (!previewRef.current || refreshRequired))) return;
     busyRef.current = true;
     const version = ++revision.current;
     const isLatest = (): boolean => isCurrent() && version === revision.current;
@@ -92,16 +93,28 @@ function MaintenanceContent({ current }: { current: Request }): JSX.Element {
     try {
       if (selection === undefined && !(await editorStore.flushBeforeSwitch('view-switch'))) return;
       if (!isLatest()) return;
-      const next = await pipeline.dispatch('filenames.preview', {
+      let next = await pipeline.dispatch('filenames.preview', {
         expectedScope: scope,
         ...(selection !== undefined ? { id: previewRef.current!.id, selected: selection } : {}),
       }) as FilenamePreview;
       if (!isLatest()) return;
+      const eligible = next.proposals.filter((p) => !p.reason).map((p) => p.from);
+      const nextSelected = selection ?? (previewRef.current && !result
+        ? eligible.filter((path) => selected.includes(path)) : eligible);
+      // A fresh scan defaults to all candidates on the server. Recompute the
+      // retained subset before showing a verified preview; new rows stay unchecked.
+      if (selection === undefined && nextSelected.length !== eligible.length) {
+        next = await pipeline.dispatch('filenames.preview', {
+          expectedScope: scope, id: next.id, selected: nextSelected,
+        }) as FilenamePreview;
+        if (!isLatest()) return;
+      }
       previewRef.current = next;
       setPreview(next);
-      setSelected(selection ?? next.proposals.filter((p) => !p.reason).map((p) => p.from));
+      setSelected(nextSelected);
       verifiedRevision.current = version;
       setPreviewValid(true);
+      setRefreshRequired(false);
       setResult(null);
       if (selection !== undefined) {
         // Commit the new check/dash while every box is still disabled. The
@@ -180,7 +193,11 @@ function MaintenanceContent({ current }: { current: Request }): JSX.Element {
       if (isCurrent()) { setResult(receipt); setSelected([]); }
     } catch (err) {
       if (op) projectStore.settleOp(op, 'failure');
-      if (isCurrent()) { setError(err instanceof Error ? err.message : String(err)); setPreview(null); }
+      if (isCurrent()) {
+        setError(err instanceof Error ? err.message : String(err));
+        setPreviewValid(false);
+        setRefreshRequired(true);
+      }
     } finally { if (isCurrent()) { busyRef.current = false; setBusy(false); } }
   }
 
@@ -210,14 +227,14 @@ function MaintenanceContent({ current }: { current: Request }): JSX.Element {
         {candidates.length === 0 ? <p>{t('maintenance.empty')}</p> : <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead><tr className="border-b">
-              <th className="p-2"><Checkbox aria-label={t('maintenance.selectAll')} disabled={busy}
+              <th className="p-2"><Checkbox aria-label={t('maintenance.selectAll')} disabled={busy || refreshRequired}
                 checked={selected.length === 0 ? false : selected.length === candidates.length ? true : 'indeterminate'}
                 onCheckedChange={(checked) => void refresh(checked ? candidates.map((p) => p.from) : [])} /></th>
               <th className="p-2">{t('maintenance.oldName')}</th><th className="p-2">{t('project.title')}</th>
               <th className="p-2">{t('maintenance.newName')}</th><th className="p-2">{t('maintenance.references')}</th>
             </tr></thead>
             <tbody>{candidates.map((p) => <tr key={p.from} className="border-b align-top">
-              <td className="p-2"><Checkbox aria-label={p.from} checked={selected.includes(p.from)} disabled={busy}
+              <td className="p-2"><Checkbox aria-label={p.from} checked={selected.includes(p.from)} disabled={busy || refreshRequired}
                 onCheckedChange={(checked) => void refresh(checked ? [...selected, p.from] : selected.filter((path) => path !== p.from))} /></td>
               <td className="max-w-xs break-all p-2">{p.from}</td><td className="max-w-48 break-words p-2">{p.title}</td>
               <td className="max-w-xs break-all p-2">{p.to}

@@ -170,7 +170,9 @@ export interface AgentConfig {
  */
 export const AGENT_PRESETS: readonly AgentConfig[] = [
   { id: 'claude', label: 'claude', command: 'claude', statusProtocol: 'osc7501' },
-  { id: 'codex', label: 'codex', command: 'codex', statusProtocol: 'osc7501' },
+  // A shared Codex daemon keeps its own environment, losing this terminal's
+  // FOCUS_DOC / workspace. Keep the server local to the Iris session.
+  { id: 'codex', label: 'codex', command: 'codex --no-daemon', statusProtocol: 'osc7501' },
   { id: 'antigravity', label: 'Antigravity', command: 'agy' },
   { id: 'deepseek-harness', label: 'DeepSeek Harness', command: 'dsh --profile tui' },
   { id: 'qwen', label: 'qwen', command: 'qwen' },

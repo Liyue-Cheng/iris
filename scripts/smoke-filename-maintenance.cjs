@@ -399,6 +399,29 @@ exports.verify = async (contents, fixture) => {
 
   await evaluate(() => document.querySelector('input[aria-label=".iris/default/status/second.md"]').click());
   await assertSelection(1, true);
+  // An external writer adds an inbound link after preview. Applying must fail
+  // before moving anything, and refreshing must retain the unchecked second row.
+  const lateReader = '.iris/peer/status/late-reader.md';
+  const lateContent = `---\ntitle: late-reader\nstatus: Active\n---\n${fixture.old}\n`;
+  writeFileSync(join(fixture.projectRoot, lateReader), lateContent);
+  await evaluate(() => [...document.querySelectorAll('[role="dialog"] button')]
+    .find((button) => /^(Apply 1 changes|应用 1 项变更)$/.test(button.textContent.trim())).click());
+  await waitFor(() => evaluate(() => /Files changed.*Refresh the preview|文件已变化.*刷新预览/.test(
+    document.querySelector('[role="dialog"] [role="alert"]')?.textContent ?? '')), 'stale preview rejection');
+  assert.ok(existsSync(join(fixture.projectRoot, fixture.old)));
+  assert.ok(!existsSync(join(fixture.projectRoot, fixture.next)));
+  assert.ok(existsSync(join(fixture.projectRoot, fixture.old.replace('.md', '.assets/picture.svg'))));
+  assert.equal(readFileSync(join(fixture.projectRoot, lateReader), 'utf8'), lateContent);
+  assert.equal(await evaluate((path) => {
+    const dialog = document.querySelector('[role="dialog"]');
+    const input = dialog.querySelector(`input[aria-label="${path}"]`);
+    const apply = [...dialog.querySelectorAll('button')].find((button) => /^(Apply|应用)/.test(button.textContent.trim()));
+    return input.checked && input.disabled && apply.disabled;
+  }, fixture.old), true);
+  await evaluate(() => [...document.querySelectorAll('[role="dialog"] button')]
+    .find((button) => /^(Refresh preview|刷新预览)$/.test(button.textContent.trim())).click());
+  await assertSelection(1, true);
+  assert.equal(await evaluate(() => document.querySelector('[role="dialog"] [role="alert"]') === null), true);
   await evaluate(() => {
     const button = [...document.querySelectorAll('[role="dialog"] button')].find((b) => /^(Apply 1 changes|应用 1 项变更)$/.test(b.textContent.trim()));
     if (!button || button.disabled) throw new Error('Apply button missing');
@@ -409,6 +432,7 @@ exports.verify = async (contents, fixture) => {
   assert.ok(!existsSync(join(fixture.projectRoot, fixture.old)));
   assert.ok(existsSync(join(fixture.projectRoot, fixture.next.replace('.md', '.assets/picture.svg'))));
   assert.match(readFileSync(join(fixture.projectRoot, '.iris/peer/status/reader.md'), 'utf8'), /New-title\.md/);
+  assert.match(readFileSync(join(fixture.projectRoot, lateReader), 'utf8'), /New-title\.md/);
   assert.ok(existsSync(join(fixture.projectRoot, '.iris/default/status/second.md')));
   await evaluate(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
   await waitFor(() => evaluate((path) => {
@@ -421,5 +445,5 @@ exports.verify = async (contents, fixture) => {
   await evaluate(() => [...document.querySelectorAll('[role="dialog"] button')].find((b) => /^(Organize filenames and references|整理文件名与引用)$/.test(b.textContent.trim())).click());
   await waitFor(() => evaluate(() => !!document.querySelector('input[aria-label=".iris/default/status/second.md"]')), 'shared dialog from settings');
   assert.equal(await evaluate((path) => !!document.querySelector(`input[aria-label="${path}"]`), fixture.next), false);
-  return { emptyTitle: placeholder, checkboxLayoutStates: geometry.length, checkboxKeyboardAndHover: true, renamed: 1, uncheckedPreserved: true, crossWorkspaceReference: true, companionMoved: true, navigationFollowed: true, settingsEntry: true };
+  return { emptyTitle: placeholder, checkboxLayoutStates: geometry.length, checkboxKeyboardAndHover: true, renamed: 1, uncheckedPreserved: true, stalePreviewRejected: true, refreshRetainedSelection: true, newReferenceRewritten: true, crossWorkspaceReference: true, companionMoved: true, navigationFollowed: true, settingsEntry: true };
 };

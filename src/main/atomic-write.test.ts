@@ -111,6 +111,23 @@ describe('atomic file paths', () => {
     expect((await fs.readdir(root)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
   });
 
+  it.runIf(process.platform === 'win32')('revalidates after a replacement lock instead of overwriting an external edit during retry', async () => {
+    const target = join(root, 'reference.md');
+    await fs.writeFile(target, 'original');
+    const rename = vi.spyOn(fs, 'rename').mockImplementationOnce(async () => {
+      await fs.writeFile(target, 'external edit');
+      throw Object.assign(new Error('locked'), { code: 'EPERM' });
+    });
+    const validateBeforeReplace = vi.fn(async () => {
+      if (await fs.readFile(target, 'utf8') !== 'original') throw new Error('content changed');
+    });
+    await expect(writeFileAtomic(target, 'rewritten', { validateBeforeReplace })).rejects.toThrow('content changed');
+    expect(validateBeforeReplace).toHaveBeenCalledTimes(2);
+    expect(rename).toHaveBeenCalledTimes(1);
+    expect(await fs.readFile(target, 'utf8')).toBe('external edit');
+    expect((await fs.readdir(root)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+  });
+
   it('preserves a backup that can recover a corrupted user settings file', async () => {
     const target = join(root, 'settings.json');
     await fs.writeFile(target, JSON.stringify({ value: 'durable' }), 'utf8');

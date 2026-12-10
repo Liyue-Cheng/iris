@@ -21,7 +21,8 @@
  *   alt-buffer TUIs, raw replay corrupts them.
  *
  * Iris-specific: session-context env injection — document sessions carry
- * FOCUS_DOC; workspace hubs carry IRIS_WORKSPACE_PATH. Dynamic context rides
+ * FOCUS_DOC; workspace hubs carry IRIS_WORKSPACE_PATH. Both carry their
+ * owning IRIS_PROJECT_ROOT so hooks can resolve paths from any cwd. Dynamic context rides
  * process env (lives and dies with the session); static contracts ride the
  * prompt entry files. Two lifetimes, two pipes.
  */
@@ -271,6 +272,9 @@ export class TerminalSessionManager extends EventEmitter {
 
     const env = buildSpawnEnv(this.spawnEnvSource(), SPAWN_ENV_SKIP);
     injectTerminalHintEnv(env, { programName: 'Iris' });
+    // Hooks may run outside the initial cwd. Always bind context to this
+    // session's project, overwriting any root inherited from the parent.
+    env.IRIS_PROJECT_ROOT = input.projectRoot;
     // Document focus and hub scope are mutually exclusive. Clear the other
     // variable explicitly so a child cannot inherit stale Iris context from
     // the Electron process. Bare launch: opening is not running.

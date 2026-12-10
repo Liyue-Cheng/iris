@@ -169,30 +169,45 @@ describe('software prompt invariants', () => {
     for (const status of [...ISSUE_STATUSES, ...REPORT_STATUSES]) {
       expect(SOFTWARE_PROMPT_TEMPLATE).toContain(`\`${status}\``);
     }
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('GFM task checkbox');
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('Write standard Markdown');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('one unchecked GFM task');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('Use standard Markdown');
     expect(SOFTWARE_PROMPT_TEMPLATE).toContain('<name>.assets/');
     expect(SOFTWARE_PROMPT_TEMPLATE).toContain('`links.txt`');
     expect(SOFTWARE_PROMPT_TEMPLATE).toContain('`external.txt`');
-    // The path-base rule (protocol v2): each relative path is anchored on the
+    // The path-base rule (protocol v2, reworded in v4): each relative path is anchored on the
     // file it belongs to, never on the project root. Losing these sentences
     // would bring back the ambiguity this text exists to remove.
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('Relative paths resolve from the directory of the file they belong to');
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain("A `links.txt` line resolves from the document's directory");
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('A workspace `external.txt` line resolves from that workspace directory');
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('not a fifth document type');
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('Relative paths are resolved from the workspace directory');
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('never deletes an external target');
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('Do not delete an internal file merely because');
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('When writing PM results');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain("Relative paths in both document links and `links.txt` resolve from the document's directory, not the assets directory");
+        expect(SOFTWARE_PROMPT_TEMPLATE).toContain('A workspace-root `external.txt`');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('not a PM document or write-back target');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('Relative paths resolve from the workspace directory');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('never deletes external targets');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('Removing a reference does not authorize deleting its asset');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('Write PM results');
     expect(SOFTWARE_PROMPT_TEMPLATE).not.toContain('Never create a new file');
     expect(SOFTWARE_PROMPT_TEMPLATE).toContain('entry file');
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('Preserve an existing `labels:` field verbatim.');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('`labels:` — Reserved; preserve verbatim');
     expect(SOFTWARE_PROMPT_TEMPLATE).not.toContain('feeds the filter chips');
     expect(SOFTWARE_PROMPT_TEMPLATE).not.toContain('iris-user');
     expect(SOFTWARE_PROMPT_TEMPLATE).not.toContain('~/.iris/CONVENTIONS.md');
     expect(SOFTWARE_PROMPT_TEMPLATE).not.toContain('reflects:');
     expect(SOFTWARE_PROMPT_TEMPLATE).not.toContain('git HEAD');
+  });
+
+  it('requires complete context before substantive work (protocol v4)', () => {
+    // Issue 不阅读issue: a CLI may hand the model only a preview of the hook
+    // output. The protocol must not let a partial snapshot count as read.
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('Use complete injected snapshots directly');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('truncated, folded, or stored separately');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('obtain the full content before substantive analysis or edits');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('Completing missing context is not rereading');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('continue reading until all of it is available');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('do not infer a focused document');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('including its latest decisions and updates');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('Do not reread context already received in full');
+    expect(SOFTWARE_PROMPT_TEMPLATE).not.toContain('Do not reread injected context');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('Consultation and chat-only answers do not change the status');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('Do not present an inference as a verified fact');
   });
 
   it('keeps new-document skeletons aligned with the prompt', () => {
