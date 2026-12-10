@@ -18,7 +18,7 @@ Iris gives each thing you want to accomplish a place of its own. A document reco
 
 Bring the agent CLIs you already use, such as Claude Code or Codex. They run inside Iris. The background, decisions, and progress stay with the project, and you can continue reading and editing code in your usual editor.
 
-> Current source version: `0.1.18`. Windows x64 is the primary release target. macOS packages are experimental. See [GitHub Releases](https://github.com/Liyue-Cheng/iris/releases) for available downloads.
+> Current source version: `0.1.18`. Release packages target Windows x64 only. macOS packages are on hold pending testing on real hardware. See [GitHub Releases](https://github.com/Liyue-Cheng/iris/releases) for available downloads.
 
 ![Iris with the project tree, an open issue, and its terminal](docs/images/readme-overview.png)
 
@@ -89,7 +89,7 @@ The repository’s [`.iris/` directory](./.iris/) contains the actual developmen
 
 ## Quick start
 
-1. Download a build from [GitHub Releases](https://github.com/Liyue-Cheng/iris/releases). Windows 10/11 x64 has a setup executable and a portable executable. Experimental macOS builds are available as DMG and ZIP for Apple Silicon and Intel. There is no Linux installer. The Windows builds are unsigned, and the macOS builds have no Developer ID signature or Apple notarization.
+1. Download a build from [GitHub Releases](https://github.com/Liyue-Cheng/iris/releases). Windows 10/11 x64 has a setup executable and a portable executable. The Windows builds are unsigned. macOS packages are on hold pending testing on real hardware; source builds remain experimental. There is no Linux installer.
 2. Open Iris, choose **Open Project Folder**, and select a local repository. For a new project, choose **Initialize Iris Protocol**. Iris creates the document folders and writes instructions for agents in `AGENTS.md`.
 3. To use an agent, install its CLI, sign in as needed, and check its command under **Settings → Agent Launchers**. You can also use a plain terminal. The Git panel requires Git on your `PATH`.
 4. Create an issue and write a few sentences about what you want to accomplish.
@@ -151,7 +151,7 @@ The default launchers include Claude Code, Codex, Antigravity (`agy`), DeepSeek 
 
 ### Application updates
 
-Check for stable releases and read the release notes in **Settings → About**. By default Iris checks after startup and every six hours. You choose when to download. In the Windows installer build, download the update and choose **Quit and install**. Iris saves the documents in all windows and asks about running sessions first. For Windows portable and macOS builds, download the matching package from [Releases](https://github.com/Liyue-Cheng/iris/releases), quit Iris, and replace the old copy. On Linux, rebuild from the corresponding source version.
+Check for stable releases and read the release notes in **Settings → About**. By default Iris checks after startup and every six hours. You choose when to download. In the Windows installer build, download the update and choose **Quit and install**. Iris saves the documents in all windows and asks about running sessions first. For Windows portable builds, download the matching package from [Releases](https://github.com/Liyue-Cheng/iris/releases), quit Iris, and replace the old copy. macOS packages are on hold. On macOS and Linux, rebuild from the corresponding source version.
 
 ## Data, privacy, and project status
 

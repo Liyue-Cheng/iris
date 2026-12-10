@@ -24,7 +24,7 @@ Iris 是一个以意图为中心的开发环境。每一件要做成的事都有
 
 Iris 不提供模型，也不取代 Claude Code、Codex 这些 Agent CLI。它们在 Iris 里运行，参与推进一件件具体的事；事情本身，以及围绕它积累下来的背景、判断和进展，留在项目里。
 
-> 当前源码版本：`0.1.18`。正式安装包面向 Windows x64，macOS 为实验性安装包，可下载版本以 [GitHub Releases](https://github.com/Liyue-Cheng/iris/releases) 为准。
+> 当前源码版本：`0.1.18`。正式安装包仅面向 Windows x64。macOS 暂停发布，尚未完成真机测试；可下载版本以 [GitHub Releases](https://github.com/Liyue-Cheng/iris/releases) 为准。
 
 ![Iris 主界面：左栏是按栏目组织的意图，中间是一份 issue，右侧是正在推进它的终端](docs/images/readme-overview.png)
 
@@ -162,7 +162,7 @@ Iris 的开发并不省心，返工很多，有的方案被整体推翻，有的
 在 [GitHub Releases](https://github.com/Liyue-Cheng/iris/releases) 下载：
 
 - **Windows x64**：`Iris-<version>-setup.exe` 安装版，或 `Iris-<version>-portable.exe` 便携版。需要 Windows 10 或 11。
-- **macOS**（实验性）：Apple Silicon 与 Intel 的 dmg/zip，未使用开发者证书签名，也未经 Apple 公证。
+- **macOS**：暂停发布安装包，尚未完成真机测试；源码构建仅供实验。
 - **Linux**：当前没有安装包，可以从源码构建。
 
 Iris 目前没有代码签名，Windows SmartScreen 可能提示“未知发布者”，运行前请确认文件来自本仓库的 Releases 页面。要让 Agent 参与，先安装并登录你打算使用的 CLI。也可以直接用普通终端。使用 Git 面板需要能从 `PATH` 运行 Git。
@@ -279,7 +279,7 @@ Iris 不解析 Agent 的终端输出来判断工作是否完成，只观察磁�
 
 在 **设置 → 关于** 可以检查正式版本、查看更新说明。默认在启动后和每 6 小时检查一次，可在同一页关闭后台检查。发现更新后由你决定何时下载。
 
-Windows 安装版可以选择「下载更新」，完成后点击「退出并安装」。Iris 会先保存所有窗口的文档，再确认运行中的会话。Windows 便携版和 macOS 用户可以从 [Releases](https://github.com/Liyue-Cheng/iris/releases) 下载对应产物，退出旧版后替换。Linux 源码用户可以切换到相应版本重新构建。
+Windows 安装版可以选择「下载更新」，完成后点击「退出并安装」。Iris 会先保存所有窗口的文档，再确认运行中的会话。Windows 便携版用户可以从 [Releases](https://github.com/Liyue-Cheng/iris/releases) 下载对应产物，退出旧版后替换。macOS 暂停发布安装包；macOS 和 Linux 源码用户可以切换到相应版本重新构建。
 
 ## 当前状态与限制
 
@@ -290,7 +290,7 @@ Iris 处于 `0.x` 阶段，交互和目录约定仍会调整。当前的产品�
 - 不提供通用的代码编辑器；阅读和修改代码可以继续用你习惯的编辑器。
 - 不是完整的 Git 客户端。
 - 窗口关闭后不保留 PTY 会话；暂不支持自定义文档类型。
-- Windows x64 为正式支持平台，macOS 为实验性，Linux 暂无安装包。
+- Windows x64 为正式支持平台；macOS 尚未完成真机测试，暂停发布安装包；Linux 暂无安装包。
 
 欢迎通过 [GitHub Issues](https://github.com/Liyue-Cheng/iris/issues) 提交 bug 和设计讨论。
 

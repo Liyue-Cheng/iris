@@ -8,8 +8,6 @@ import { fileURLToPath } from 'node:url';
 const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
 const groups = {
   windows: [`Iris-${version}-setup.exe`, `Iris-${version}-setup.exe.blockmap`, `Iris-${version}-portable.exe`, 'latest.yml'],
-  'macos-arm64': [`Iris-${version}-arm64.dmg`, `Iris-${version}-arm64.zip`],
-  'macos-x64': [`Iris-${version}-x64.dmg`, `Iris-${version}-x64.zip`],
 };
 const [mode, argument] = process.argv.slice(2);
 const fingerprint = (directory, name) => {

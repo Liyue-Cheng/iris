@@ -47,13 +47,8 @@ jobs:
     uses: ./.github/workflows/windows-package.yml
     with:
       ref: ${{ needs.resolve.outputs.sha }}
-  macos:
-    needs: [resolve, verify]
-    uses: ./.github/workflows/macos-package.yml
-    with:
-      ref: ${{ needs.resolve.outputs.sha }}
   collect:
-    needs: [resolve, windows, macos]
+    needs: [resolve, windows]
     uses: ./.github/workflows/collect-release.yml
     with:
       ref: ${{ needs.resolve.outputs.sha }}
@@ -80,10 +75,12 @@ jobs:
           EXPECTED_SHA: ${{ needs.resolve.outputs.sha }}
         run: |
           test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$EXPECTED_SHA"
-          # Refuse to overwrite an existing release or its update manifest.
+          # Preserve prepared notes on an empty draft; never replace published assets.
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "::error::Release already exists; inspect it before retrying."
-            exit 1
+            gh release view "$TAG" --json isDraft,assets > existing-release.json
+            jq -e '.isDraft == true and (.assets | length) == 0' existing-release.json
+            gh release upload "$TAG" release-assets/*
+          else
+            gh release create "$TAG" release-assets/* --verify-tag --draft --title "Iris $TAG" --generate-notes
           fi
-          gh release create "$TAG" release-assets/* --verify-tag --draft --title "Iris $TAG" --generate-notes
-          gh release edit "$TAG" --draft=false
+          gh release edit "$TAG" --draft=false --latest

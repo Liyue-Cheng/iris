@@ -12,9 +12,7 @@ const sha = 'a'.repeat(40);
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'iris-release-check-'));
   writeFileSync(join(root, 'package.json'), JSON.stringify({ version: '1.2.3' }));
-  const targets = { windows: ['Iris-1.2.3-setup.exe', 'Iris-1.2.3-setup.exe.blockmap', 'Iris-1.2.3-portable.exe', 'latest.yml'],
-    'macos-arm64': ['Iris-1.2.3-arm64.dmg', 'Iris-1.2.3-arm64.zip'],
-    'macos-x64': ['Iris-1.2.3-x64.dmg', 'Iris-1.2.3-x64.zip'] };
+  const targets = { windows: ['Iris-1.2.3-setup.exe', 'Iris-1.2.3-setup.exe.blockmap', 'Iris-1.2.3-portable.exe', 'latest.yml'] };
   const installer = Buffer.from('installer');
   const hash = createHash('sha512').update(installer).digest('base64');
   const manifest = { version: '1.2.3', files: [{ url: 'Iris-1.2.3-setup.exe', size: installer.length, sha512: hash }],
@@ -30,18 +28,19 @@ function fixture() {
   return { root };
 }
 
-for (const scenario of ['complete', 'missing', 'tampered', 'wrong-sha', 'mixed-run', 'extra', 'bad-update-manifest']) {
+for (const scenario of ['complete', 'missing', 'tampered', 'wrong-sha', 'mixed-run', 'extra', 'macos-artifact', 'bad-update-manifest']) {
   test(`release collector: ${scenario}`, () => {
     const { root } = fixture();
     const cwd = mkdtempSync(join(tmpdir(), 'iris-release-cwd-'));
     try {
       writeFileSync(join(cwd, 'package.json'), readFileSync(join(root, 'package.json')));
       rmSync(join(root, 'package.json'));
-      if (scenario === 'missing') rmSync(join(root, 'Iris-1.2.3-arm64.zip'));
+      if (scenario === 'missing') rmSync(join(root, 'Iris-1.2.3-portable.exe'));
       if (scenario === 'tampered') writeFileSync(join(root, 'Iris-1.2.3-setup.exe'), 'changed');
       if (scenario === 'extra') writeFileSync(join(root, 'old-installer.exe'), 'stale');
+      if (scenario === 'macos-artifact') writeFileSync(join(root, 'Iris-1.2.3-arm64.dmg'), 'out of release scope');
       if (scenario === 'mixed-run') {
-        const path = join(root, 'provenance-macos-x64.json');
+        const path = join(root, 'provenance-windows.json');
         const record = JSON.parse(readFileSync(path)); record.run = '41';
         writeFileSync(path, JSON.stringify(record));
       }

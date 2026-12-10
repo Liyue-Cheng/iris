@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       package:
-        description: Also build and smoke-test release packages (never publish)
+        description: Also build and smoke-test Windows release packages (never publish)
         type: boolean
         default: false
   workflow_call:
@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, ubuntu-22.04, macos-15]
+        os: [windows-2022, ubuntu-22.04]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -82,15 +82,9 @@ jobs:
     uses: ./.github/workflows/windows-package.yml
     with:
       ref: ${{ github.sha }}
-  macos-package:
-    if: github.event_name == 'workflow_dispatch' && inputs.package == true
-    needs: gate
-    uses: ./.github/workflows/macos-package.yml
-    with:
-      ref: ${{ github.sha }}
   collect-release:
     if: github.event_name == 'workflow_dispatch' && inputs.package == true
-    needs: [windows-package, macos-package]
+    needs: windows-package
     uses: ./.github/workflows/collect-release.yml
     with:
       ref: ${{ github.sha }}
