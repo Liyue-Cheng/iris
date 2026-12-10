@@ -218,6 +218,7 @@ export class ProgramStatusTracker {
     const app = this.appFor(bestKey);
     if (app !== undefined) snapshot.app = app;
     if (bestKey !== ROOT) snapshot.id = bestKey;
+    if (best.msg !== undefined) snapshot.msg = best.msg;
     return snapshot;
   }
 

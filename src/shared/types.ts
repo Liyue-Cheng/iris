@@ -126,6 +126,23 @@ export interface Settings {
    * authentication and configuration of the chosen CLI.
    */
   agents: AgentConfig[];
+  /**
+   * System desktop notifications. Only explicit status signals qualify
+   * (OSC 7501 reports and Iris Agent states); the output-silence heuristic
+   * never raises one. Nothing is shown while the owning window is focused
+   * on the session in question.
+   */
+  notifications: {
+    enabled: boolean;
+    /** `blocked` (permission / question / auth) and Iris Agent waits. */
+    onAttention: boolean;
+    onError: boolean;
+    onDone: boolean;
+    /** A `done` notice needs at least this much observed work, in seconds [0, 3600]. */
+    doneMinSeconds: number;
+    /** Flash the taskbar button for attention notices while the window is unfocused. */
+    flashTaskbar: boolean;
+  };
   advanced: {
     /** active → idle silence threshold (Marina-tuned default 2s, min 0.1). */
     activeIdleThresholdSeconds: number;
@@ -785,7 +802,49 @@ export interface ProgramStatusSnapshot {
   app?: string;
   /** Record id; absent for the root record. */
   id?: string;
+  /** The record's own one-line detail (decoded `msg`), when it sent one. */
+  msg?: string;
   updatedAt: number;
+}
+
+/** Why a desktop notification is raised. */
+export type DesktopNotificationReason = 'attention' | 'error' | 'done';
+
+/** The session a notification leads back to when clicked. */
+export interface DesktopNotificationTarget {
+  kind: 'terminal' | 'iris-agent';
+  sessionId: string;
+  scope: ProjectScope;
+}
+
+/** Renderer → main: one candidate notification; main applies the policy. */
+export interface DesktopNotificationRequest {
+  reason: DesktopNotificationReason;
+  title: string;
+  body: string;
+  target: DesktopNotificationTarget;
+  /** The session is the one currently shown in this window. */
+  viewing: boolean;
+  /** Observed work before `done`, when known. */
+  durationMs?: number;
+}
+
+export type DesktopNotificationSkip =
+  | 'disabled'
+  | 'reason-disabled'
+  | 'too-short'
+  | 'viewing'
+  | 'throttled'
+  | 'unsupported';
+
+export interface DesktopNotificationShowResult {
+  shown: boolean;
+  skipped?: DesktopNotificationSkip;
+}
+
+export interface DesktopNotificationTestResult {
+  status: 'sent' | 'failed' | 'unsupported';
+  error?: string;
 }
 
 export interface TerminalSessionInfo {

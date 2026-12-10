@@ -14,7 +14,7 @@
  * index.ts (that is what fires our `second-instance` event), and we open the new
  * window here in the winning main process — VS Code's one-main-process model.
  */
-import { app, autoUpdater, BrowserWindow, dialog, screen, session as electronSession, shell } from 'electron';
+import { app, autoUpdater, BrowserWindow, dialog, Notification, screen, session as electronSession, shell } from 'electron';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -58,6 +58,8 @@ import { wireWindowClose } from './window-close';
 import { sendToWindow } from './window-send';
 import { createPlatformServices } from './platform';
 import { childEnvironment } from './platform/child-env';
+import { DesktopNotifier, parseNotificationRequest } from './desktop-notifier';
+import type { DesktopNotificationShowResult, DesktopNotificationTestResult } from '@shared/types';
 import { guardPreviewNavigation, installHtmlDocProtocol, revokeHtmlPreview } from './html-doc-protocol';
 import type { ServiceHealthChangedEvent } from '@shared/app-error';
 
@@ -612,7 +614,38 @@ app.whenReady().then(async () => {
     logger.error('agent', 'focus-context script auto-sync failed', err);
   }
 
+  // Windows routes toasts by AppUserModelId. Packaged builds use the appId the
+  // installer writes onto the Start Menu shortcut; dev runs use the exe path,
+  // which Windows accepts for an unregistered desktop app.
+  if (process.platform === 'win32') {
+    app.setAppUserModelId(app.isPackaged ? 'com.liyue-cheng.iris' : process.execPath);
+  }
+  const desktopNotifier = new DesktopNotifier({
+    settings: () => settingsManager.get().notifications,
+    isSupported: () => Notification.isSupported(),
+    create: (options) => new Notification(options),
+    send: (window, channel, payload) => { sendToWindow(window as BrowserWindow, channel, payload); },
+    log: (message, error) => logger.warn('notification', message, error),
+  });
+
   registerIpcHandlers(settingsManager);
+  registerIpcHandler(CHANNELS.NOTIFICATION_SHOW, (event, payload: unknown): DesktopNotificationShowResult => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    const request = parseNotificationRequest(payload);
+    if (!window || !request) return { shown: false, skipped: 'disabled' };
+    return desktopNotifier.show(window, request);
+  });
+  registerIpcHandler(
+    CHANNELS.NOTIFICATION_TEST,
+    async (event, payload: { title?: unknown; body?: unknown } | undefined): Promise<DesktopNotificationTestResult> => {
+      const window = BrowserWindow.fromWebContents(event.sender);
+      if (!window) return { status: 'failed', error: 'window unavailable' };
+      return desktopNotifier.test(window, {
+        title: typeof payload?.title === 'string' ? payload.title : 'Iris',
+        body: typeof payload?.body === 'string' ? payload.body : '',
+      });
+    },
+  );
   registerIpcHandler(CHANNELS.APP_UPDATE_GET, () => appUpdater.get());
   registerIpcHandler(CHANNELS.APP_UPDATE_CHECK, () => appUpdater.check());
   registerIpcHandler(CHANNELS.APP_UPDATE_DOWNLOAD, () => appUpdater.download());

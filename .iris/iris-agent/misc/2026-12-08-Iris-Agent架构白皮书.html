@@ -1,0 +1,1486 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Iris Agent 架构白皮书</title>
+<meta name="iris:status" content="Active">
+<style>
+/* 版式与配色参照 ABI-3.0《子片 FPGA 第一版设计报告》；只用系统字体，不加载任何网络资源。 */
+:root{
+  --bg:#fbf9f6; --paper:#ffffff; --ink:#2a2622; --ink-2:#4a433c; --muted:#7a7067; --rule:#e6dfd5;
+  --tint:#f4efe7; --accent:#9a5d10; --accent-soft:#f3e4c8;
+  --sw:#4f6a2a; --sw-soft:#e8eedb; --hw:#7a3b6e; --hw-soft:#f1e3ee; --warn:#9b3d24; --warn-soft:#f6e2da;
+  --tbd:#8a5a00; --tbd-soft:#fbecc8; --pro:#2f5f8a; --pro-soft:#dde9f4; --dis:#7d2f6a; --dis-soft:#f3dcec;
+  --cb:#2f5f8a; --pb:#1d7468; --pb-soft:#d7ede9; --tb:#4f6a2a;
+  --f-display:"Noto Serif SC","Source Han Serif SC","Songti SC","Microsoft YaHei",serif;
+  --f-body:"Microsoft YaHei","PingFang SC","Noto Sans SC","Source Han Sans SC",system-ui,sans-serif;
+  --f-mono:Consolas,"JetBrains Mono",Menlo,ui-monospace,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#1b1815; --paper:#232019; --ink:#ece5da; --ink-2:#d2c8ba; --muted:#a39888; --rule:#3a342c;
+  --tint:#2a261f; --accent:#e3a54f; --accent-soft:#3d2f1a;
+  --sw:#a9c47a; --sw-soft:#2a3220; --hw:#d9a0cb; --hw-soft:#38253a; --warn:#ee9a80; --warn-soft:#3d241c;
+  --tbd:#f0c069; --tbd-soft:#3b2e14; --pro:#8fb8e0; --pro-soft:#1f2c3a; --dis:#e7a3d6; --dis-soft:#3a2234;
+  --cb:#8fb8e0; --pb:#6cc7bb; --pb-soft:#183230; --tb:#a9c47a;
+  color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#1b1815; --paper:#232019; --ink:#ece5da; --ink-2:#d2c8ba; --muted:#a39888; --rule:#3a342c;
+  --tint:#2a261f; --accent:#e3a54f; --accent-soft:#3d2f1a;
+  --sw:#a9c47a; --sw-soft:#2a3220; --hw:#d9a0cb; --hw-soft:#38253a; --warn:#ee9a80; --warn-soft:#3d241c;
+  --tbd:#f0c069; --tbd-soft:#3b2e14; --pro:#8fb8e0; --pro-soft:#1f2c3a; --dis:#e7a3d6; --dis-soft:#3a2234;
+  --cb:#8fb8e0; --pb:#6cc7bb; --pb-soft:#183230; --tb:#a9c47a;
+  color-scheme:dark}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+@media (prefers-reduced-motion: reduce){html{scroll-behavior:auto}}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--f-body);font-size:15.5px;line-height:1.8}
+.page{padding-block:44px 88px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.layout{display:grid;grid-template-columns:minmax(0,1fr);gap:32px;max-width:920px;margin:0 auto}
+@media (min-width:1240px){.layout{grid-template-columns:200px minmax(0,960px);gap:48px;max-width:1208px}}
+main{min-width:0}
+.toc{font-size:.84rem;line-height:1.6;border:1px solid var(--rule);background:var(--paper);padding:14px 16px}
+.toc b{display:block;font-size:.72rem;letter-spacing:.14em;color:var(--muted);margin-bottom:6px}
+.toc ol{list-style:none;margin:0;padding:0;display:grid;gap:3px}
+.toc ol ol{padding-left:12px;margin-top:2px;font-size:.8rem}
+.toc a{color:var(--ink-2);text-decoration:none}
+.toc a:hover,.toc a:focus-visible{color:var(--accent)}
+@media (min-width:1240px){.toc{position:sticky;top:28px;align-self:start;border:0;background:transparent;padding:0;max-height:calc(100vh - 56px);overflow-y:auto}}
+h1,h2,h3,h4{font-family:var(--f-display);line-height:1.35;margin:0;color:var(--ink)}
+h1{font-size:2.3rem;font-weight:900;letter-spacing:.01em}
+h2{font-size:1.45rem;margin-top:64px;display:flex;align-items:baseline;gap:12px}
+h2::after{content:"";flex:1;height:1px;background:var(--rule);margin-left:4px;transform:translateY(-.35em)}
+h3{font-size:1.1rem;margin-top:36px;color:var(--ink-2)}
+h2 .n{font-family:var(--f-mono);color:var(--accent);font-size:1.1rem;font-weight:600}
+h3 .n{font-family:var(--f-mono);color:var(--accent);font-size:.92rem;font-weight:600;margin-right:8px}
+p{margin:12px 0}
+a{color:var(--accent);text-underline-offset:3px}
+code{font-family:var(--f-mono);font-size:.84em;background:var(--tint);padding:1px 5px;border-radius:3px}
+ul,ol{padding-left:1.4em}
+li{margin:4px 0}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.eyebrow{font-size:.76rem;letter-spacing:.16em;color:var(--accent);font-weight:700}
+.lede{font-size:1.06rem;color:var(--ink-2);margin-top:14px}
+.meta{display:flex;flex-wrap:wrap;gap:6px 22px;font-size:.84rem;color:var(--muted);margin-top:12px}
+.gist{margin-top:30px;background:var(--paper);border:1px solid var(--rule);border-top:3px solid var(--accent);padding:18px 24px}
+.gist b.h{display:block;font-family:var(--f-display);font-size:1.05rem;margin-bottom:4px}
+.gist ul{margin:6px 0 0}
+.tbd,.pro,.dec{display:inline-block;font-family:var(--f-body);font-size:.7rem;font-weight:700;letter-spacing:.06em;padding:0 6px;border-radius:2px;vertical-align:.12em;margin:0 2px;white-space:nowrap;line-height:1.7}
+.tbd{color:var(--tbd);background:var(--tbd-soft);border:1px solid var(--tbd)}
+.pro{color:var(--pro);background:var(--pro-soft);border:1px solid var(--pro)}
+.dec{color:var(--sw);background:var(--sw-soft);border:1px solid var(--sw)}
+.tw{overflow-x:auto;margin:18px 0;border-top:2px solid var(--ink);border-bottom:1px solid var(--ink)}
+table{border-collapse:collapse;width:100%;font-size:.87rem;line-height:1.65}
+th,td{padding:8px 12px;border-bottom:1px solid var(--rule);text-align:left;vertical-align:top}
+th{font-size:.78rem;letter-spacing:.06em;color:var(--muted);font-weight:700;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+td.f{font-family:var(--f-mono);font-size:.82rem;white-space:nowrap}
+tbody tr:hover td{background:var(--tint)}
+.callout{padding:12px 16px;margin:18px 0;border-left:3px solid var(--warn);background:var(--warn-soft);font-size:.94rem}
+.callout p{margin:4px 0}
+.note{padding:12px 16px;margin:18px 0;border-left:3px solid var(--accent);background:var(--paper);border-top:1px solid var(--rule);border-right:1px solid var(--rule);border-bottom:1px solid var(--rule);font-size:.93rem}
+.note p{margin:4px 0}
+ul.todo{list-style:none;padding-left:0}
+ul.todo li{display:flex;gap:10px;align-items:flex-start}
+ul.todo input{margin-top:7px;accent-color:var(--accent)}
+figure.dg{margin:22px 0;background:var(--paper);border:1px solid var(--rule);padding:16px;overflow-x:auto}
+figure.dg svg{display:block;margin:0 auto;max-width:100%;height:auto}
+figure.dg figcaption{font-size:.8rem;color:var(--muted);margin-top:10px}
+figure.dg figcaption b{color:var(--ink-2)}
+svg text{font-family:var(--f-body);fill:var(--ink)}
+svg .mono{font-family:var(--f-mono)}
+svg .mut{fill:var(--muted)}
+svg .bx{fill:var(--paper);stroke:var(--ink-2);stroke-width:1.2}
+svg .bx.ac{fill:var(--accent-soft);stroke:var(--accent)}
+svg .bx.sw{fill:var(--sw-soft);stroke:var(--sw)}
+svg .bx.hw{fill:var(--hw-soft);stroke:var(--hw)}
+svg .bx.pr{fill:var(--pro-soft);stroke:var(--pro)}
+svg .bx.ds{fill:var(--dis-soft);stroke:var(--dis)}
+svg .bx.pbx{fill:var(--pb-soft);stroke:var(--pb)}
+svg .bx.rs{fill:var(--tint);stroke:var(--rule)}
+svg .bx.er{fill:var(--warn-soft);stroke:var(--warn)}
+svg .bx.dsh{stroke-dasharray:5 3}
+svg .bx.thick{stroke-width:2}
+svg .ln{stroke:var(--ink-2);stroke-width:1.3;fill:none}
+svg .ln.dash{stroke-dasharray:4 3}
+svg .ln.bold{stroke-width:2.2}
+svg .ln.bus{stroke-width:4}
+svg .ln.cb{stroke:var(--cb)}
+svg .ln.pb{stroke:var(--pb)}
+svg .ln.tb{stroke:var(--tb)}
+svg .ln.hw{stroke:var(--hw)}
+svg .ln.mu{stroke:var(--muted)}
+svg .ln.er{stroke:var(--warn)}
+svg .axis{stroke:var(--ink-2);stroke-width:1.6;fill:none}
+svg .ah{fill:var(--ink-2)}
+svg .ahc{fill:var(--cb)}
+svg .ahp{fill:var(--pb)}
+svg .aht{fill:var(--tb)}
+svg .ahh{fill:var(--hw)}
+svg .ahm{fill:var(--muted)}
+svg .cb-t{fill:var(--cb)}
+svg .pb-t{fill:var(--pb)}
+svg .tb-t{fill:var(--tb)}
+svg .er-t{fill:var(--warn)}
+svg .dot{fill:var(--ink-2)}
+svg .dot.pb{fill:var(--pb)}
+svg .probe{fill:var(--muted)}
+footer{margin-top:64px;font-size:.8rem;color:var(--muted);border-top:1px solid var(--rule);padding-top:14px}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ah"/></marker>
+<marker id="arc" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ahc"/></marker>
+<marker id="arp" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ahp"/></marker>
+<marker id="art" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="aht"/></marker>
+<marker id="arh" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ahh"/></marker>
+<marker id="arm" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ahm"/></marker>
+</defs></svg>
+<div class="page">
+<div class="layout">
+
+<nav class="toc" aria-label="目录">
+  <b>目录</b>
+  <ol>
+    <li><a href="#read">0　阅读说明</a></li>
+    <li><a href="#bg">1　背景与目标</a></li>
+    <li><a href="#arch">2　总体架构</a></li>
+    <li><a href="#core">3　核与领域模型</a>
+      <ol>
+        <li><a href="#core-inner">3.1　内部结构</a></li>
+        <li><a href="#core-stance">3.2　设计立场总览</a></li>
+        <li><a href="#core-domain">3.3　价值与执行分开</a></li>
+        <li><a href="#core-intent">3.4　Intent 状态机</a></li>
+        <li><a href="#core-err">3.5　失败的不对称</a></li>
+        <li><a href="#core-model">3.6　模型不是身份</a></li>
+        <li><a href="#core-trace">3.7　Trace 与 Context</a></li>
+        <li><a href="#core-inject">3.8　注入层</a></li>
+        <li><a href="#core-topo">3.9　状态与拓扑</a></li>
+        <li><a href="#core-manual">3.10　流程面与人工操作面</a></li>
+        <li><a href="#core-sync">3.11　一致性</a></li>
+      </ol>
+    </li>
+    <li><a href="#ctl">4　控制总线</a></li>
+    <li><a href="#prm">5　提示总线</a></li>
+    <li><a href="#tool">6　工具总线与工具服务器</a></li>
+    <li><a href="#tap">7　抽头</a></li>
+    <li><a href="#model">8　模型层</a></li>
+    <li><a href="#content">9　内容表示</a></li>
+    <li><a href="#reason">10　推理块</a></li>
+    <li><a href="#cmp">11　Compaction</a></li>
+    <li><a href="#inv">12　不变量汇总</a></li>
+    <li><a href="#open">13　待定事项</a></li>
+    <li><a href="#app">附录</a></li>
+  </ol>
+</nav>
+
+<main>
+<div class="eyebrow">IRIS · AGENT · 架构白皮书</div>
+<h1>Iris Agent 架构白皮书</h1>
+<p class="lede">Iris Agent 是 Iris 内置的 Agent。本文描述重新整理后的目标架构：一个边界清楚的核，对外只有三条总线和一个只读的抽头；工具由同时接在提示总线和工具总线上的工具服务器提供；模型的访问在核内部完成，不再依赖 Pi。本文是草案，汇总了 2026-12-08 的架构讨论，供审阅。</p>
+<div class="meta">
+  <span>日期：2026-12-08</span>
+  <span>状态：草案，待审阅</span>
+  <span>读者：Iris Agent 的开发与评审</span>
+  <span>依据：<a href="../issue/2026-12-08-重新整理Agent架构.md">重新整理Agent架构</a>、<a href="../status/2026-09-06-Iris-Agent-领域模型与状态机.md">Iris Agent 领域模型与状态机</a>、<a href="../issue/2026-09-03-Iris-Agent-架构设计与本质建模.md">Iris Agent 架构设计与本质建模</a>、<a href="../issue/2026-09-13-Agent协议哲学.md">Agent协议哲学</a>、<a href="../issue/2026-09-13-harness核心架构说明.md">harness核心架构说明</a></span>
+</div>
+
+<div class="gist">
+<b class="h">要点</b>
+<ul>
+<li><b>核、三条总线、一个抽头。</b>总线、桥、抽头是描述边界的架构语言：规定什么可以跨过边界、由谁发起、各方能知道什么，不规定 TS 代码用什么机制实现。</li>
+<li><b>核内部沿用已有的领域模型，这是 Iris Agent 最有特色的部分。</b>Session、Intent、Turn、Invoke、Attempt 分层，Trace 经纯投影得到 Context。它的设计考量可以归结为八条立场：价值与执行分开、状态是正式声明、失败按层消化、模型不是身份、事实与投影分开、方法引用当前而材料锚定变化、状态与拓扑分开、流程面与人工操作面分开（<a href="#core">第 3 章</a>）。这次改的是边界，不是内部。</li>
+<li><b>三条总线各管一件事。</b>控制总线是外部影响核的唯一途径；提示总线以 hooks 的方式在生命周期的各个节点注入内容；工具总线只传"结构化输出出去、结果回来"。抽头只读。</li>
+<li><b>工具服务器同时接在提示总线和工具总线上。</b>在前者注入工具定义，在后者执行调用。按需暴露工具是它支持的能力，不是强制设计。MCP 等下游概念都接在它上面，核看不见。</li>
+<li><b>模型的访问在核内部，不再依赖 Pi。</b>配置由外部通过控制总线设定。协议适配、流式归一化、推理块回放、错误分类等原语自行实现。</li>
+<li><b>内容用有序的类型化块表示，推理块绑定到产生它的模型。</b>切换模型时每次都弹窗确认，确认后删除全部推理块，不做自动摘要。</li>
+<li><b>Compaction 在核内实现。</b>可由内部或外部触发，只在两次模型调用之间进行，结果绑定到 Trace 前缀。</li>
+<li><b>还有 12 项待定，</b>列在<a href="#open">第 13 章</a>。其中最需要先定的是注入层"引用当前版本"与"前缀稳定"之间的取舍（<a href="#core-inject">3.8</a>）。</li>
+</ul>
+</div>
+
+<h2 id="read"><span class="n">0</span>阅读说明</h2>
+
+<h3><span class="n">0.1</span>本文的语言</h3>
+<p>本文用硬件的语言描述架构：核、总线、桥、抽头。这是一种架构语言，用来说明边界在哪里、什么可以跨过边界、由谁发起、各方能知道什么。它不规定实现方式：TS 程序里的一条"总线"可以是一组方法、一个事件通道或别的东西，不一定实现成事务或寄存器。下表列出每个用语约束什么、不约束什么。</p>
+<div class="tw"><table>
+<thead><tr><th>用语</th><th>约束的是</th><th>不约束的是</th></tr></thead>
+<tbody>
+<tr><td>核</td><td>Intent、Trace 等内部概念只属于核，外部不能直接读写</td><td>核是一个类、一个 Worker 还是一个进程</td></tr>
+<tr><td>控制总线</td><td>外部能对核施加的影响只有一组明确的操作；操作是否合法由核判断</td><td>用方法调用、消息还是 IPC</td></tr>
+<tr><td>提示总线</td><td>给模型看的上下文只能从这里进入，在核定义的生命周期节点注入</td><td>注入内容怎样存放、怎样拼接</td></tr>
+<tr><td>工具总线</td><td>核与外部世界唯一的接触点：结构化输出出去，结果回来；核不知道工具的定义</td><td>调用怎样传递、怎样关联</td></tr>
+<tr><td>桥</td><td>一个模块同时接在两条总线上</td><td>它是对象、进程还是服务</td></tr>
+<tr><td>抽头</td><td>外部只能观察、不能修改；观察不拖慢核；引出哪些内部状态要明确划定</td><td>用 getter、订阅还是快照实现</td></tr>
+<tr><td>"像写寄存器"</td><td>由外部设定、核内部使用的配置</td><td>存储形式和生效机制</td></tr>
+<tr><td>"像 AXI 事务"</td><td>一个有开始和结束、可以由外部发起的操作</td><td>握手协议</td></tr>
+</tbody></table></div>
+
+<h3><span class="n">0.2</span>标注</h3>
+<ul>
+<li><span class="dec">已定</span>用户明确做出的决定。</li>
+<li><span class="pro">建议</span>讨论中形成、用户没有提出异议、仍需复核的设计。</li>
+<li><span class="tbd">待定</span>还没有结论，汇总在<a href="#open">第 13 章</a>。</li>
+</ul>
+<p>没有标注的内容，要么是《Iris Agent 领域模型与状态机》中已经确立的现有设计，要么是由已定内容直接推出的结论。</p>
+
+<h3><span class="n">0.3</span>图的约定</h3>
+<p>所有图使用同一套颜色：橙色是核，绿色是工具服务器和工具总线，紫色是模型厂商，蓝色是控制总线，青色是提示总线，灰色虚线是抽头。图中的方框表示职责，不表示类或文件。</p>
+
+<h2 id="bg"><span class="n">1</span>背景与目标</h2>
+
+<h3><span class="n">1.1</span>现状</h3>
+<p>Iris Agent 已经有一套可用的执行系统：Session 是聚合根；Intent、Turn、Invoke、Attempt 分层记录执行；Trace 经纯投影得到 Context；Worker 线程隔离模型调用；工具由 JTP 运行时执行。问题集中在边界上：</p>
+<ul>
+<li><b>职责集中。</b><code>src/main/agent/session-manager.ts</code> 约 3400 行，生命周期、mailbox、JTP 与终端绑定、投影聚合都在这里，没有清楚的对外接口。</li>
+<li><b>提示词是固定的四层拼接。</b><code>prompt.ts</code> 按 agent、software、project、anchor 四层组装，没有可以扩展的注入点。</li>
+<li><b>模型访问依赖 pi-ai。</b>只用到 <code>@earendil-works/pi-ai@0.84.1</code> 的传输和模型目录，但它的消息格式进入了持久化（assistant 条目的 <code>providerReplay</code> 保存的是 pi-ai 格式的整条消息）；Iris 还要重新包装它的 <code>streamSimple</code> 和 <code>fetch</code>，才能拿到原始请求和失败信息。</li>
+<li><b>工具描述经过核。</b>Pi 适配层根据 JTP 描述生成模型可见的工具定义，"向模型暴露哪些工具"因此成了核的事。</li>
+<li><b>Session 内容是"字符串加附属数组"。</b>assistant 回复存为一个字符串加一个工具调用数组；推理块只藏在 <code>providerReplay</code> 里；模型输出的交错顺序没有保存在中立形态中。</li>
+</ul>
+
+<h3><span class="n">1.2</span>目标</h3>
+<ul>
+<li>核有明确的边界：外部只能通过三条总线驱动它，通过抽头观察它。</li>
+<li>核可以脱离 Iris 界面运行，例如由评测框架直接驱动。</li>
+<li>工具生态（内置工具、MCP、本地程序、云端服务）整体放在核之外，接入方式的变化不影响核。</li>
+<li>模型访问由 Iris 自己掌握，错误分类和推理块处理符合领域规则。</li>
+<li>规则简单、确定：同样的输入得到同样的结果。</li>
+</ul>
+
+<h3><span class="n">1.3</span>非目标</h3>
+<ul>
+<li>不改变领域模型的核心语义：Intent 四态、Invoke 与 Attempt 分层、Trace 与 Context 的关系。</li>
+<li>不记录现实副作用，不承诺通过 Agent 历史恢复文件或终端状态（沿用领域模型）。</li>
+<li>不做多 Agent 编排和自主调度。</li>
+<li>不规定 TS 的实现机制（见 0.1）。</li>
+<li>不追求覆盖所有模型厂商。</li>
+</ul>
+
+<h2 id="arch"><span class="n">2</span>总体架构</h2>
+
+<figure class="dg" id="f-overview">
+<svg viewBox="0 0 1000 600" width="1000" role="img" aria-label="总体架构：核、三条总线、抽头、工具服务器与模型厂商">
+<rect class="bx hw" x="330" y="24" width="300" height="56" rx="3"/>
+<text x="480" y="47" text-anchor="middle" font-size="14" font-weight="700">模型厂商 API</text>
+<text x="480" y="66" text-anchor="middle" font-size="11" class="mut">Anthropic · OpenAI · 开源推理服务</text>
+<line class="ln hw" x1="455" y1="140" x2="455" y2="82" marker-end="url(#arh)"/>
+<line class="ln hw" x1="505" y1="80" x2="505" y2="138" marker-end="url(#arh)"/>
+<text x="443" y="114" text-anchor="end" font-size="11">请求</text>
+<text x="517" y="106" font-size="11">流式响应</text>
+<text x="517" y="122" font-size="10.5" class="mut">核直接访问，不经过总线</text>
+
+<rect class="bx ac thick" x="330" y="140" width="300" height="260" rx="4"/>
+<text x="480" y="166" text-anchor="middle" font-size="15" font-weight="700">核</text>
+<rect class="bx" x="350" y="182" width="260" height="38" rx="3"/>
+<text x="480" y="206" text-anchor="middle" font-size="12.5">Session · Intent 状态机</text>
+<rect class="bx" x="350" y="228" width="260" height="38" rx="3"/>
+<text x="480" y="252" text-anchor="middle" font-size="12.5">Trace 与 Context 投影</text>
+<rect class="bx" x="350" y="274" width="260" height="38" rx="3"/>
+<text x="480" y="298" text-anchor="middle" font-size="12.5">模型端口 · 协议适配器</text>
+<rect class="bx" x="350" y="320" width="260" height="38" rx="3"/>
+<text x="480" y="344" text-anchor="middle" font-size="12.5">Compaction</text>
+<text x="480" y="384" text-anchor="middle" font-size="10.5" class="mut">内部状态不对外开放，只经抽头引出</text>
+
+<rect class="bx" x="40" y="160" width="190" height="66" rx="3"/>
+<text x="135" y="187" text-anchor="middle" font-size="13.5" font-weight="700">操作方</text>
+<text x="135" y="207" text-anchor="middle" font-size="11" class="mut">界面 · 脚本 · 评测框架</text>
+<line class="ln cb bold" x1="230" y1="193" x2="328" y2="193" marker-end="url(#arc)"/>
+<text x="279" y="182" text-anchor="middle" font-size="12" font-weight="700" class="cb-t">控制总线</text>
+
+<rect class="bx" x="40" y="300" width="190" height="66" rx="3"/>
+<text x="135" y="327" text-anchor="middle" font-size="13.5" font-weight="700">观察方</text>
+<text x="135" y="347" text-anchor="middle" font-size="11" class="mut">界面 · 状态监控 · 评测框架</text>
+<line class="ln mu dash" x1="330" y1="333" x2="232" y2="333" marker-end="url(#arm)"/>
+<text x="281" y="322" text-anchor="middle" font-size="12" font-weight="700" class="mut">抽头（只读）</text>
+
+<line class="ln pb bus" x1="730" y1="140" x2="730" y2="470"/>
+<text x="730" y="114" text-anchor="middle" font-size="12" font-weight="700" class="pb-t">提示总线</text>
+<text x="730" y="130" text-anchor="middle" font-size="10.5" class="mut">hooks 注入点</text>
+<line class="ln pb bold" x1="728" y1="225" x2="632" y2="225" marker-end="url(#arp)"/>
+<text x="681" y="216" text-anchor="middle" font-size="11">注入</text>
+
+<rect class="bx" x="790" y="150" width="190" height="60" rx="3"/>
+<text x="885" y="175" text-anchor="middle" font-size="13" font-weight="700">Iris 宿主</text>
+<text x="885" y="194" text-anchor="middle" font-size="11" class="mut">规则 · 焦点文档 · 提醒</text>
+<line class="ln pb" x1="790" y1="180" x2="732" y2="180" marker-end="url(#arp)"/>
+<rect class="bx" x="790" y="240" width="190" height="60" rx="3"/>
+<text x="885" y="265" text-anchor="middle" font-size="13" font-weight="700">其他注入方</text>
+<text x="885" y="284" text-anchor="middle" font-size="11" class="mut">skills · 扩展</text>
+<line class="ln pb" x1="790" y1="270" x2="732" y2="270" marker-end="url(#arp)"/>
+
+<rect class="bx sw" x="780" y="400" width="200" height="80" rx="3"/>
+<text x="880" y="424" text-anchor="middle" font-size="13" font-weight="700">工具服务器</text>
+<text x="880" y="443" text-anchor="middle" font-size="11">同时接在提示总线和工具总线上</text>
+<text x="880" y="462" text-anchor="middle" font-size="10.5" class="mut">下游：MCP · 本地 · 云端 · 内置</text>
+<line class="ln pb" x1="780" y1="420" x2="732" y2="420" marker-end="url(#arp)"/>
+<text x="756" y="412" text-anchor="middle" font-size="10">工具定义</text>
+
+<path class="ln tb bold" d="M470 400 V550 H910 V482" marker-end="url(#art)"/>
+<path class="ln tb bold" d="M870 480 V520 H510 V402" marker-end="url(#art)"/>
+<text x="458" y="470" text-anchor="end" font-size="12" font-weight="700" class="tb-t">工具总线</text>
+<text x="690" y="512" text-anchor="middle" font-size="11">结果：JSON</text>
+<text x="690" y="566" text-anchor="middle" font-size="11">调用：模型的结构化输出</text>
+
+<g font-size="11">
+<line class="ln cb bold" x1="40" y1="586" x2="70" y2="586"/><text x="76" y="590">控制总线</text>
+<line class="ln pb bold" x1="150" y1="586" x2="180" y2="586"/><text x="186" y="590">提示总线</text>
+<line class="ln tb bold" x1="260" y1="586" x2="290" y2="586"/><text x="296" y="590">工具总线</text>
+<line class="ln mu dash" x1="370" y1="586" x2="400" y2="586"/><text x="406" y="590">抽头</text>
+<rect class="bx ac" x="452" y="579" width="18" height="14"/><text x="476" y="590">核</text>
+<rect class="bx sw" x="510" y="579" width="18" height="14"/><text x="534" y="590">工具服务器</text>
+<rect class="bx hw" x="610" y="579" width="18" height="14"/><text x="634" y="590">模型厂商</text>
+</g>
+</svg>
+<figcaption>图 1　<b>总体架构</b>。这张图回答：核与外部有哪些连接，各连接朝哪个方向。操作方通过控制总线驱动核，观察方通过抽头读取核的状态；Iris 宿主、工具服务器和其他注入方都挂在提示总线上；工具服务器同时接在工具总线上执行调用。模型厂商由核内部的模型端口直接访问，不属于三条总线。依据：《重新整理Agent架构》第 1–14 条及 2026-12-08 的讨论。</figcaption>
+</figure>
+
+<div class="tw"><table>
+<thead><tr><th>模块</th><th>是什么</th><th>接在哪里</th></tr></thead>
+<tbody>
+<tr><td>核</td><td>状态机、Trace、投影、模型端口、Compaction</td><td>三条总线和抽头</td></tr>
+<tr><td>工具服务器</td><td>工具的定义与执行；下游接内置工具、MCP、本地程序、云端服务</td><td>提示总线和工具总线</td></tr>
+<tr><td>Iris 宿主</td><td>规则文件、焦点文档、提醒等上下文的提供方</td><td>提示总线</td></tr>
+<tr><td>其他注入方</td><td>skills、扩展等</td><td>提示总线</td></tr>
+<tr><td>操作方</td><td>发出操作的一方：Iris 界面、脚本、评测框架</td><td>控制总线</td></tr>
+<tr><td>观察方</td><td>读取状态的一方：Iris 界面、状态监控、评测框架</td><td>抽头</td></tr>
+<tr><td>模型厂商</td><td>Anthropic、OpenAI、开源推理服务</td><td>由核内部的模型端口访问</td></tr>
+</tbody></table></div>
+<p>同一个 Iris 界面通常既是操作方又是观察方。图中把两者分开画，是为了说明"发出操作"和"读取状态"走的是两条不同的路径。核也可以不带界面运行：评测框架通过控制总线发出操作，通过抽头读取结果。</p>
+<p>需要新建的模块只有两个：核和工具服务器。其余是已有部分（Iris 宿主、界面）或外部系统。</p>
+
+<h2 id="core"><span class="n">3</span>核与领域模型</h2>
+<p>核是 Agent 的全部内部：状态机、Trace、Context 投影、模型访问和 Compaction。核的内部概念体系，即领域模型，是 Iris Agent 最有特色的部分。它不是从某个框架继承来的，而是在 2026-08 到 2026-09 间经过几轮实现、纠偏和校准逐步收敛的，《Iris Agent 领域模型与状态机》记录了收敛后的结果。这次整理不改变这些概念的语义，只改变它们与外部的边界。</p>
+<p>本章先给出核的内部结构，再逐条说明领域模型的设计考量：每一条都写明结论、为什么这样设计、曾经的做法或放弃的方案，以及它与新架构的关系。</p>
+
+<h3 id="core-inner"><span class="n">3.1</span>内部结构</h3>
+<figure class="dg" id="f-core">
+<svg viewBox="0 0 1000 490" width="1000" role="img" aria-label="核的内部结构：三条总线进入核以后到达的位置">
+<rect class="bx ac" x="150" y="30" width="700" height="440" rx="4"/>
+<text x="170" y="56" font-size="15" font-weight="700">核</text>
+
+<rect class="bx" x="190" y="80" width="160" height="50" rx="3"/>
+<text x="270" y="101" text-anchor="middle" font-size="13" font-weight="700">操作受理</text>
+<text x="270" y="120" text-anchor="middle" font-size="10.5" class="mut">转换是否合法由核判断</text>
+<rect class="bx" x="420" y="80" width="180" height="50" rx="3"/>
+<text x="510" y="101" text-anchor="middle" font-size="12.5" font-weight="700">Session · Intent 状态机</text>
+<text x="510" y="120" text-anchor="middle" font-size="10.5" class="mut">运行态与执行权</text>
+<rect class="bx" x="670" y="80" width="150" height="50" rx="3"/>
+<text x="745" y="101" text-anchor="middle" font-size="13" font-weight="700">Compaction</text>
+<text x="745" y="120" text-anchor="middle" font-size="10.5" class="mut">内部或外部触发</text>
+
+<rect class="bx" x="190" y="200" width="160" height="50" rx="3"/>
+<text x="270" y="221" text-anchor="middle" font-size="13" font-weight="700">hook 调度</text>
+<text x="270" y="240" text-anchor="middle" font-size="10.5" class="mut">在生命周期节点收集注入</text>
+<rect class="bx" x="420" y="200" width="180" height="50" rx="3"/>
+<text x="510" y="221" text-anchor="middle" font-size="13" font-weight="700">Trace</text>
+<text x="510" y="240" text-anchor="middle" font-size="10.5" class="mut">有序条目 · journal 持久化</text>
+<rect class="bx" x="670" y="200" width="150" height="50" rx="3"/>
+<text x="745" y="221" text-anchor="middle" font-size="13" font-weight="700">工具调用分发</text>
+<text x="745" y="240" text-anchor="middle" font-size="10.5" class="mut">结果对应回调用</text>
+
+<rect class="bx" x="420" y="320" width="180" height="50" rx="3"/>
+<text x="510" y="341" text-anchor="middle" font-size="13" font-weight="700">Context 投影</text>
+<text x="510" y="360" text-anchor="middle" font-size="10.5" class="mut">纯函数 · 确定到字节</text>
+<rect class="bx" x="670" y="320" width="150" height="50" rx="3"/>
+<text x="745" y="341" text-anchor="middle" font-size="13" font-weight="700">模型端口</text>
+<text x="745" y="360" text-anchor="middle" font-size="10.5" class="mut">协议适配器 · 模型目录</text>
+
+<rect class="bx hw" x="880" y="315" width="110" height="60" rx="3"/>
+<text x="935" y="340" text-anchor="middle" font-size="12.5" font-weight="700">模型厂商</text>
+<text x="935" y="359" text-anchor="middle" font-size="10.5" class="mut">API</text>
+<rect class="bx sw" x="880" y="195" width="110" height="60" rx="3"/>
+<text x="935" y="221" text-anchor="middle" font-size="12.5" font-weight="700">工具服务器</text>
+<text x="935" y="240" text-anchor="middle" font-size="10.5" class="mut">核之外</text>
+
+<line class="ln cb bold" x1="30" y1="105" x2="188" y2="105" marker-end="url(#arc)"/>
+<text x="90" y="96" text-anchor="middle" font-size="12" font-weight="700" class="cb-t">控制总线</text>
+<line class="ln" x1="350" y1="105" x2="418" y2="105" marker-end="url(#ar)"/>
+<line class="ln pb bold" x1="30" y1="225" x2="188" y2="225" marker-end="url(#arp)"/>
+<text x="90" y="216" text-anchor="middle" font-size="12" font-weight="700" class="pb-t">提示总线</text>
+<line class="ln" x1="350" y1="225" x2="418" y2="225" marker-end="url(#ar)"/>
+<text x="384" y="217" text-anchor="middle" font-size="10.5">追加</text>
+<line class="ln" x1="510" y1="130" x2="510" y2="198" marker-end="url(#ar)"/>
+<text x="518" y="168" font-size="10.5">提交事实</text>
+<line class="ln" x1="510" y1="250" x2="510" y2="318" marker-end="url(#ar)"/>
+<text x="518" y="288" font-size="10.5">读取</text>
+<line class="ln" x1="600" y1="345" x2="668" y2="345" marker-end="url(#ar)"/>
+<text x="634" y="337" text-anchor="middle" font-size="10.5">Context</text>
+<line class="ln hw" x1="820" y1="337" x2="878" y2="337" marker-end="url(#arh)"/>
+<line class="ln hw" x1="880" y1="355" x2="822" y2="355" marker-end="url(#arh)"/>
+<path class="ln" d="M700 320 V290 H560 V252" marker-end="url(#ar)"/>
+<text x="630" y="283" text-anchor="middle" font-size="10.5">完整的 assistant 条目</text>
+<line class="ln" x1="780" y1="320" x2="780" y2="252" marker-end="url(#ar)"/>
+<text x="788" y="290" font-size="10.5">tool_call</text>
+<line class="ln tb bold" x1="820" y1="217" x2="878" y2="217" marker-end="url(#art)"/>
+<line class="ln tb bold" x1="880" y1="235" x2="822" y2="235" marker-end="url(#art)"/>
+<text x="935" y="186" text-anchor="middle" font-size="11" font-weight="700" class="tb-t">工具总线</text>
+<line class="ln" x1="670" y1="225" x2="602" y2="225" marker-end="url(#ar)"/>
+<text x="636" y="217" text-anchor="middle" font-size="10.5">结果</text>
+<line class="ln" x1="600" y1="105" x2="668" y2="105" marker-end="url(#ar)"/>
+<text x="634" y="97" text-anchor="middle" font-size="10.5">触发</text>
+<path class="ln" d="M700 130 V170 H580 V198" marker-end="url(#ar)"/>
+<text x="640" y="164" text-anchor="middle" font-size="10.5">压缩记录</text>
+
+<circle class="probe" cx="590" cy="90" r="4.5"/>
+<circle class="probe" cx="590" cy="210" r="4.5"/>
+<circle class="probe" cx="810" cy="210" r="4.5"/>
+<circle class="probe" cx="810" cy="330" r="4.5"/>
+<line class="ln mu dash" x1="150" y1="420" x2="32" y2="420" marker-end="url(#arm)"/>
+<text x="90" y="411" text-anchor="middle" font-size="11.5" font-weight="700" class="mut">抽头 → 观察方</text>
+<circle class="probe" cx="176" cy="448" r="4.5"/>
+<text x="188" y="452" font-size="10.5" class="mut">抽头引出点：状态机、Trace、流式回复、工具进度（只读）</text>
+</svg>
+<figcaption>图 2　<b>核的内部结构</b>（示意，不是模块划分方案）。这张图回答：三条总线进入核以后分别到达哪里。操作先经过受理，由状态机判断是否合法；hook 注入的内容按顺序追加进 Trace；Context 由 Trace 投影得到，交给模型端口；模型输出的完整条目写回 Trace，其中的工具调用经工具总线发出，结果再写回 Trace。灰色圆点是抽头的引出点。依据：本文第 4–11 章。</figcaption>
+</figure>
+<p>图中的方框表示职责，不表示类或文件，实现时可以合并或拆分。无论怎样划分，都要保持两点：外部操作只能经过受理进入核；所有进入 Trace 的内容都按顺序追加。</p>
+
+<h3 id="core-stance"><span class="n">3.2</span>设计立场总览</h3>
+<p>领域模型的设计可以归结为八条立场。它们有一个共同的出发点：<b>把性质不同的东西分开，各自用最准确的语义表达，不让一种语义冒充另一种。</b></p>
+<div class="tw"><table>
+<thead><tr><th>立场</th><th>含义</th><th>节</th></tr></thead>
+<tbody>
+<tr><td>价值与执行分开</td><td>Intent 是用户价值的单位，Turn、Invoke、Attempt 是执行的单位。执行可以失败，价值不会</td><td><a href="#core-domain">3.3</a></td></tr>
+<tr><td>状态是正式声明</td><td>每个状态都声明执行权、继续资格和历史地位，不能按自然语言泛化理解</td><td><a href="#core-intent">3.4</a></td></tr>
+<tr><td>失败按层消化</td><td>每层先消化重试能解决的问题，只向上发出受限的控制信号，不让错误语义穿透</td><td><a href="#core-err">3.5</a></td></tr>
+<tr><td>模型不是身份</td><td>模型是 Session 当前的执行偏好，不是任何执行实体的身份</td><td><a href="#core-model">3.6</a></td></tr>
+<tr><td>事实与投影分开</td><td>Trace 是唯一事实源，Context 是它的纯投影；压缩只改投影，不改事实</td><td><a href="#core-trace">3.7</a></td></tr>
+<tr><td>方法引用当前，材料锚定变化</td><td>规则总是用最新版本；焦点文档用"创建时的基准 + 之后的变化"</td><td><a href="#core-inject">3.8</a></td></tr>
+<tr><td>状态与拓扑分开</td><td>生命周期状态回答"处于什么阶段"，Trace 路径回答"采用哪条历史"</td><td><a href="#core-topo">3.9</a></td></tr>
+<tr><td>流程面与人工操作面分开</td><td>Trace 只记 Agent 流程；Stop、Rewind、Fork、切换模型不写入 Trace，也不承诺恢复现实世界</td><td><a href="#core-manual">3.10</a></td></tr>
+</tbody></table></div>
+<p>此外还有一组贯穿各处的一致性规则：单一执行权、一次结算、迟到事件拒绝（<a href="#core-sync">3.11</a>）。</p>
+
+<h3 id="core-domain"><span class="n">3.3</span>分层：价值与执行分开</h3>
+<figure class="dg" id="f-domain">
+<svg viewBox="0 0 1000 400" width="1000" role="img" aria-label="领域模型分层：Session、Intent、Turn、Invoke、Attempt、工具调用、Trace、Context">
+<rect class="bx rs" x="10" y="10" width="980" height="380" rx="4"/>
+<text x="26" y="34" font-size="13.5" font-weight="700">Session（聚合边界）</text>
+<text x="26" y="53" font-size="10.5" class="mut">持久化版本 · 当前执行权 · 运行资源</text>
+
+<rect class="bx ac" x="30" y="70" width="600" height="300" rx="4"/>
+<text x="46" y="94" font-size="12.5" font-weight="700">Intent（用户想完成的一件事；状态机的第一公民）</text>
+<rect class="bx" x="50" y="110" width="560" height="240" rx="4"/>
+<text x="66" y="134" font-size="12" font-weight="700">Turn（一次完整推进；Stop 后 Continue 会追加新的 Turn）</text>
+<rect class="bx pr" x="70" y="150" width="260" height="180" rx="4"/>
+<text x="86" y="174" font-size="12" font-weight="700">Invoke（一次逻辑调用）</text>
+<text x="86" y="192" font-size="10.5" class="mut">不拥有模型配置，不会因厂商而失败</text>
+<rect class="bx" x="90" y="210" width="220" height="100" rx="3"/>
+<text x="200" y="236" text-anchor="middle" font-size="12" font-weight="700">Attempt（一次具体尝试）</text>
+<text x="200" y="258" text-anchor="middle" font-size="11">开始时读取当前模型配置</text>
+<text x="200" y="276" text-anchor="middle" font-size="11">可以失败、可以重试</text>
+<text x="200" y="294" text-anchor="middle" font-size="10.5" class="mut">失败细节不进入 Trace</text>
+<rect class="bx sw" x="350" y="150" width="240" height="180" rx="4"/>
+<text x="470" y="176" text-anchor="middle" font-size="12" font-weight="700">工具调用</text>
+<text x="470" y="200" text-anchor="middle" font-size="11">模型提出的结构化请求</text>
+<text x="470" y="220" text-anchor="middle" font-size="11">经工具总线执行并结算</text>
+<text x="470" y="246" text-anchor="middle" font-size="10.5">失败作为 isError 结果交还模型</text>
+<text x="470" y="264" text-anchor="middle" font-size="10.5" class="mut">不暂停 Intent</text>
+
+<rect class="bx hw" x="660" y="70" width="310" height="64" rx="3"/>
+<text x="815" y="96" text-anchor="middle" font-size="12.5" font-weight="700">模型配置</text>
+<text x="815" y="116" text-anchor="middle" font-size="10.5" class="mut">属于 Session；只在不运行时切换（第 10 章）</text>
+<rect class="bx" x="660" y="160" width="310" height="80" rx="3"/>
+<text x="815" y="184" text-anchor="middle" font-size="12.5" font-weight="700">Trace（理想流事实）</text>
+<text x="815" y="205" text-anchor="middle" font-size="10.5">用户输入、assistant 回复、工具调用与结果、注入、压缩记录</text>
+<text x="815" y="224" text-anchor="middle" font-size="10.5" class="mut">不含网络抖动、重试、人工操作</text>
+<rect class="bx" x="660" y="290" width="310" height="64" rx="3"/>
+<text x="815" y="316" text-anchor="middle" font-size="12.5" font-weight="700">Context（Trace 的投影）</text>
+<text x="815" y="336" text-anchor="middle" font-size="10.5" class="mut">投影策略决定携带哪些历史</text>
+<line class="ln" x1="815" y1="240" x2="815" y2="288" marker-end="url(#ar)"/>
+<text x="823" y="268" font-size="10.5">纯投影</text>
+<line class="ln" x1="630" y1="200" x2="658" y2="200" marker-end="url(#ar)"/>
+</svg>
+<figcaption>图 3　<b>领域模型分层</b>。这张图回答：核内部有哪些概念、它们怎样嵌套。一个 Session 有多个 Intent；一个 Intent 有一个或多个 Turn；一个 Turn 包含一次 Invoke 及其产生的工具调用；一次 Invoke 可以有多次 Attempt。Intent 的推进产生 Trace 中的事实，Context 由 Trace 投影得到。依据：《Iris Agent 领域模型与状态机》第一节。</figcaption>
+</figure>
+<ul>
+<li><b>Session</b>：聚合边界，管理一组 Intent、持久化版本、当前执行权和运行资源。模型配置属于 Session。</li>
+<li><b>Intent</b>：用户的一项意图，是状态机的第一公民。</li>
+<li><b>Turn</b>：Intent 的一次完整推进。Stop 之后 Continue，会在同一个 Intent 下追加新的 Turn，而不是覆盖旧的。</li>
+<li><b>Invoke</b>：一次与厂商无关的逻辑调用，即"为当前 Turn 获取一次模型的决策"。它不拥有模型配置，也不存在厂商维度的失败。</li>
+<li><b>Attempt</b>：Invoke 的一次具体尝试。它在开始时读取 Session 当前的模型配置，并记录这次尝试的结果。</li>
+<li><b>工具调用</b>：模型提出的结构化请求，以及它经工具总线执行后的结算。</li>
+<li><b>Trace</b>：当前 Session 中有效的 Agent 流程事实，即"理想流"。</li>
+<li><b>Context</b>：Trace 的厂商无关投影，不是另一份事实库。</li>
+</ul>
+<p><b>为什么价值与执行要分开。</b>用户关心的是"这件事有没有做成"，执行层关心的是"这一次调用有没有拿到结果"。如果两者落在同一个实体上，执行中的偶然失败就会直接变成用户价值的失败：一次网络中断，就让"帮我改好这个模块"变成了"失败"，而网络恢复后本来可以继续。所以价值单位（Intent）和执行单位（Turn、Invoke、Attempt）分开：执行单位可以失败、重试、中止；价值单位只会推进、暂停、被接管或完成。</p>
+<p><b>为什么 Turn 没有失败状态。</b>Turn 是"一次模型调用、结果解析和工具调用，直到下一次调用之前"。理想的 Turn 不会失败，它只有 running 和 settled 两个状态：没拿到模型结果是 Invoke 的事，工具执行失败是工具调用的结果，两者都不构成"Turn 失败"。</p>
+<p><b>为什么 Invoke 和 Attempt 要分开。</b>"逻辑上需要一次模型决策"与"实际发出的一次网络请求"是两件事。一次 Invoke 可以经过多次 Attempt，中间甚至可以换了模型，它仍然是同一次逻辑调用。这样重试、暂停、切换模型都发生在 Attempt 层面，Invoke 的身份保持稳定。</p>
+<p><b>曾经的做法。</b>2026-09-03 之前没有独立的 Intent 实体，由 <code>AgentTurn</code> 兼任，并带有 <code>abandoned</code>、<code>removed</code> 等"死亡态"；"不再是最新"被建模为实体死亡（墓碑），撤销靠"标死"而不是截断。2026-09-03 的第一轮实现只是把新类型旁挂在旧模型上；2026-09-04 的纠偏重构以"删除双轨结构"为完成标准：Intent 成为意图生命周期的唯一权威，Turn 不再有失败、暂停或墓碑状态。</p>
+
+<h3 id="core-intent"><span class="n">3.4</span>Intent 状态机：状态是正式声明</h3>
+<figure class="dg" id="f-intent">
+<svg viewBox="0 112 1000 284" width="1000" role="img" aria-label="Intent 状态机：running、paused、superseded、completed">
+<circle class="dot" cx="60" cy="168" r="7"/>
+<line class="ln" x1="67" y1="168" x2="118" y2="168" marker-end="url(#ar)"/>
+<rect class="bx ac" x="120" y="140" width="170" height="56" rx="24"/>
+<text x="205" y="165" text-anchor="middle" font-size="14" font-weight="700" class="mono">running</text>
+<text x="205" y="184" text-anchor="middle" font-size="11" class="mut">正在推进</text>
+<rect class="bx" x="460" y="140" width="170" height="56" rx="24"/>
+<text x="545" y="165" text-anchor="middle" font-size="14" font-weight="700" class="mono">paused</text>
+<text x="545" y="184" text-anchor="middle" font-size="11" class="mut">暂停，原目标仍成立</text>
+<rect class="bx" x="780" y="140" width="180" height="56" rx="24"/>
+<text x="870" y="165" text-anchor="middle" font-size="14" font-weight="700" class="mono">superseded</text>
+<text x="870" y="184" text-anchor="middle" font-size="11" class="mut">已被后继 Intent 接管</text>
+<rect class="bx thick" x="120" y="300" width="170" height="56" rx="24"/>
+<text x="205" y="325" text-anchor="middle" font-size="14" font-weight="700" class="mono">completed</text>
+<text x="205" y="344" text-anchor="middle" font-size="11" class="mut">已完成，不再执行</text>
+
+<line class="ln" x1="290" y1="156" x2="458" y2="156" marker-end="url(#ar)"/>
+<text x="374" y="148" text-anchor="middle" font-size="11">Stop / 运行条件消失</text>
+<line class="ln" x1="460" y1="182" x2="292" y2="182" marker-end="url(#ar)"/>
+<text x="376" y="200" text-anchor="middle" font-size="11">Continue / Retry</text>
+<line class="ln" x1="630" y1="156" x2="778" y2="156" marker-end="url(#ar)"/>
+<text x="704" y="132" text-anchor="middle" font-size="11">新输入接管</text>
+<text x="704" y="148" text-anchor="middle" font-size="10.5" class="mut">同一次提交创建新 Intent</text>
+<line class="ln dash" x1="780" y1="182" x2="632" y2="182" marker-end="url(#ar)"/>
+<text x="706" y="200" text-anchor="middle" font-size="11">Rewind 撤回接管者</text>
+<text x="706" y="216" text-anchor="middle" font-size="10.5" class="mut">人工操作，不写入 Trace</text>
+<line class="ln" x1="205" y1="196" x2="205" y2="298" marker-end="url(#ar)"/>
+<text x="215" y="252" font-size="11">最终回复收束</text>
+<text x="215" y="268" font-size="10.5" class="mut">结果已提交，执行已结算</text>
+
+<rect class="bx rs" x="460" y="270" width="500" height="118" rx="3"/>
+<text x="476" y="294" font-size="12" font-weight="700">规则</text>
+<text x="476" y="315" font-size="11">没有 failed：执行层的失败在 Attempt、Invoke 内消化</text>
+<text x="476" y="334" font-size="11">completed 不能在原 Trace 中重新进入 running</text>
+<text x="476" y="353" font-size="11">superseded 不能直接 Retry，只能先 Rewind 撤回接管者</text>
+<text x="476" y="372" font-size="11">存在当前 Intent 时，它必须是 running 或 paused</text>
+</svg>
+<figcaption>图 4　<b>Intent 状态机</b>。这张图回答：一个 Intent 有哪些状态、怎样转换。实线是 Agent 执行和用户输入引起的转换，虚线是人工操作。paused 和 superseded 的区别在于执行资格：前者可以原地继续，后者的方向已经交给后继 Intent。依据：《Iris Agent 领域模型与状态机》第二、三节。</figcaption>
+</figure>
+<p>状态是实体对"执行权、继续资格和历史地位"的正式声明，不是界面文案，也不是错误字符串的别名。四个状态名不能按自然语言泛化理解，尤其不能把 superseded 理解成失败、删除或"过期"。</p>
+<div class="tw"><table>
+<thead><tr><th>状态</th><th>领域含义</th><th>执行权与继续资格</th><th>历史地位</th></tr></thead>
+<tbody>
+<tr><td class="f">running</td><td>当前目标正在推进</td><td>拥有执行权</td><td>当前事实</td></tr>
+<tr><td class="f">paused</td><td>推进条件暂时不存在，或用户主动停止</td><td>暂无执行，但可以原地继续</td><td>保留，未被否定</td></tr>
+<tr><td class="f">superseded</td><td>暂停期间的新输入接管了后续方向</td><td>在当前 Trace 中失去原地执行权</td><td>正式事实，不能静默删除</td></tr>
+<tr><td class="f">completed</td><td>目标已经正常收束</td><td>不再拥有</td><td>正常完成的事实</td></tr>
+</tbody></table></div>
+<p>四个状态两两之间的区别都是有意设计的：</p>
+<ul>
+<li><b>paused 与 superseded 的区别是执行资格。</b>paused 表示"这件事可以原地继续"；superseded 表示"当前方向已经交给了后继 Intent"。</li>
+<li><b>completed 与 superseded 的区别是目标结果。</b>completed 完成了原目标；superseded 的原目标并没有完成，只是被新的方向取代。</li>
+<li><b>没有 failed。</b>执行层的失败在执行层消化（<a href="#core-err">3.5</a>）。如果 Intent 有 failed 状态，一次网络故障就会被固化成"这件事失败了"，而它本可以在网络恢复后继续。</li>
+</ul>
+<p>转换规则背后的考量：</p>
+<ul>
+<li><b>Retry 保留 Intent 的身份，新输入创建新的身份。</b>Retry 是同一目标的继续，在原 Intent 下追加 Turn；暂停期间发送的新消息是新的方向，必须是新的 Intent。</li>
+<li><b>接管必须在同一次提交中完成。</b>旧 Intent 进入 superseded 和新 Intent 被创建属于同一次 Session 提交，否则会出现"旧的已被接管、新的还不存在"的中间状态。</li>
+<li><b>接管改变执行资格，不改变历史可见性。</b>被接管的 Intent 的输入、回复和工具结果仍是事实，仍留在 Trace 中，也仍可以被投影进 Context。</li>
+<li><b>completed 不能在原 Trace 中重新运行。</b>想从一个完成的结果继续另一件事，就发送新消息（新的 Intent），或从它的边界 Fork。</li>
+</ul>
+<p>与 Intent 相关的还有两条产品决定：</p>
+<ul>
+<li><b>后台任务的结果也是 Intent。</b>每个后台任务只产生一条终态 Intent（用稳定的去重键保证），和用户输入一起按入队顺序排队。它不能插入当前正在进行的模型输出，也不能抢占当前 Intent。如果用户在任务完成前提了新要求，Agent 拿到旧任务的结果时应结合最新指令决定是否继续旧计划，而不是盲目恢复已被取代的工作。</li>
+<li><b>单个分支内严格同步。</b>很多长程任务有明确的因果顺序，例如"改代码 → 跑 Vivado → 根据结果再改"，前一步没结束，后一步的推理就缺少前提。所以一个分支里始终只有一条同步因果链，Agent 不会在等待期间自行切换到别的任务。需要同时做另一件事时，由用户显式创建分支，而不是由 Agent 在后台隐式制造并发。</li>
+</ul>
+<p>Session 的运行态（starting、ready、running、waiting-tool、retry-wait、stopping、interrupted、paused、idle）描述的是执行设施当前处于哪个阶段，不是 Intent 的业务结果。它可以短暂经过 stopping、interrupted，最终的业务结论仍由 Intent 的四个状态表达；idle 只表示当前不忙，不表示 Session 没有历史。</p>
+
+<h3 id="core-err"><span class="n">3.5</span>失败的不对称：按层消化</h3>
+<figure class="dg" id="f-errors">
+<svg viewBox="0 0 1000 445" width="1000" role="img" aria-label="失败的不对称：Invoke 侧与工具侧的错误归层">
+<line class="ln mu dash" x1="500" y1="20" x2="500" y2="385"/>
+<rect class="bx ac" x="80" y="20" width="360" height="60" rx="3"/>
+<text x="260" y="45" text-anchor="middle" font-size="13" font-weight="700">Intent</text>
+<text x="260" y="65" text-anchor="middle" font-size="11" class="mut">只会推进、暂停、被接管或完成，没有失败</text>
+<rect class="bx pr" x="80" y="170" width="300" height="60" rx="3"/>
+<text x="230" y="195" text-anchor="middle" font-size="13" font-weight="700">Invoke（与厂商无关）</text>
+<text x="230" y="215" text-anchor="middle" font-size="11" class="mut">可以换模型再试，所以没有永久错误</text>
+<rect class="bx" x="80" y="310" width="300" height="60" rx="3"/>
+<text x="230" y="335" text-anchor="middle" font-size="13" font-weight="700">Attempt</text>
+<text x="230" y="355" text-anchor="middle" font-size="11" class="mut">网络抖动、限流、超时：在层内重试</text>
+<line class="ln" x1="230" y1="310" x2="230" y2="232" marker-end="url(#ar)"/>
+<text x="238" y="276" font-size="11">多次仍无结果</text>
+<line class="ln dash" x1="230" y1="170" x2="230" y2="82" marker-end="url(#ar)"/>
+<text x="238" y="122" font-size="11">受限的控制信号："暂时无法继续"</text>
+<text x="238" y="140" font-size="10.5" class="mut">Intent 进入 paused；错误本身不上浮</text>
+
+<rect class="bx sw" x="560" y="20" width="360" height="60" rx="3"/>
+<text x="740" y="45" text-anchor="middle" font-size="13" font-weight="700">isError 结果交还模型</text>
+<text x="740" y="65" text-anchor="middle" font-size="11" class="mut">模型决定换路径、重试或结束；Intent 不受影响</text>
+<rect class="bx" x="620" y="170" width="300" height="60" rx="3"/>
+<text x="770" y="195" text-anchor="middle" font-size="13" font-weight="700">工具调用（确定的世界操作）</text>
+<text x="770" y="215" text-anchor="middle" font-size="11" class="mut">同一操作重试没有意义，所以有不可重试错误</text>
+<rect class="bx" x="620" y="310" width="300" height="60" rx="3"/>
+<text x="770" y="335" text-anchor="middle" font-size="13" font-weight="700">工具内部</text>
+<text x="770" y="355" text-anchor="middle" font-size="11" class="mut">网络抖动等可重试错误：在工具内部平滑</text>
+<line class="ln" x1="770" y1="310" x2="770" y2="232" marker-end="url(#ar)"/>
+<text x="778" y="276" font-size="11">不可重试错误</text>
+<text x="778" y="292" font-size="10.5" class="mut">文件不存在、权限拒绝、参数错误</text>
+<line class="ln tb" x1="770" y1="170" x2="770" y2="82" marker-end="url(#art)"/>
+<text x="778" y="130" font-size="11">经工具总线返回</text>
+
+<text x="250" y="405" text-anchor="middle" font-size="11.5" font-weight="700">Invoke 侧：可以横向替换执行主体</text>
+<text x="750" y="405" text-anchor="middle" font-size="11.5" font-weight="700">工具侧：不能替换执行主体</text>
+<text x="500" y="433" text-anchor="middle" font-size="11.5">判断标准：重试能否解决。每一层先消化自己能解决的，只把解决不了的交给上层。</text>
+</svg>
+<figcaption>图 5　<b>失败的不对称</b>。这张图回答：不同性质的失败在哪一层被消化。左侧的 Invoke 可以换一个模型再试，所以对它来说任何错误都可以重试，反复失败时只向 Intent 发出"暂时无法继续"的控制信号；右侧的工具调用是确定的世界操作，不可重试的错误作为 isError 结果交还模型，由模型决定下一步。依据：《Iris Agent 架构设计与本质建模》"失败的不对称"一节。</figcaption>
+</figure>
+<p>错误处理是领域模型最核心的部分，原始设计称之为"失败的不对称"。</p>
+<p><b>递归的归层规则。</b>每一层都先消化自己能解决的问题，只把消化不了的往上交；判断标准是"重试能否解决"。可重试的错误（网络抖动、限流、临时超时）在层内平滑，不外传；不可重试的错误（参数错误、权限、文件不存在）才向上交。这不是"三层约定"，而是递归规则：Invoke 内部如此，工具内部也如此。</p>
+<p><b>本质差异是能否横向替换执行主体。</b>"没有永久错误"不是 Invoke 的特权，而是"这一层能不能换执行主体"的自然结果：</p>
+<ul>
+<li><b>能换，就没有永久错误。</b>Invoke 与厂商无关，可以换一个模型再试，所以对它而言任何错误都是可重试的。用户切换模型是层外的操作，Invoke 的语义里只有"再试一次"。</li>
+<li><b>不能换，就有永久错误。</b>工具调用是确定的世界操作（写文件、读文件、执行命令），同一个操作重试没有意义，所以它有不可重试的错误，必须交给上层，也就是交给模型。</li>
+</ul>
+<p><b>因果关系与语义归属分开。</b>Invoke 可以导致 Intent 暂停，但 Invoke 的错误不属于 Intent，也不属于 Turn。Invoke 反复失败时，向上发出的只是一个受限的控制信号（"反复不成功，暂时无法继续"），不是一个让 Intent 持久化的错误对象。Intent 因这个信号进入 paused，表示推进条件暂时不存在，而不是失败；恢复时继续推进同一个目标。原始设计的说法是：<b>上浮不等于错误穿透</b>。这样既保留了网络恢复后继续的能力，也避免把偶然的执行噪声固化成意图或对话历史的一部分。</p>
+<p><b>工具错误交给模型，而不是暂停。</b>"文件不存在"是模型完全可以理解的结果：它可以换一个路径、重试或结束任务。早期实现曾把工具的 <code>ok:false</code> 直接升级为"执行暂停"，一次正常的"文件不存在"就会让整个任务停下来；后来改为把它转换成模型可读的 isError 结果。</p>
+<p>Invoke 有四个状态：running、holding、completed、aborted。holding 表示"暂时无法继续，等待外部条件恢复"，是开放状态，不是错误终态，用户可以修好网络或切换模型后在同一个 Invoke 下创建新的 Attempt；aborted 表示当前路径放弃了这次逻辑调用（例如被新输入接管），不表示厂商执行失败。历史数据中的 failed Invoke 在迁移时归并为 holding。各种情况的归属如下：</p>
+<div class="tw"><table>
+<thead><tr><th>情况</th><th>由谁消化</th><th>对 Intent 的影响</th></tr></thead>
+<tbody>
+<tr><td>网络抖动、限流、超时</td><td>Attempt：记录失败，按策略重试</td><td>无</td></tr>
+<tr><td>多次 Attempt 仍没有结果</td><td>Invoke 进入 holding</td><td>paused；修好网络或切换模型后可在原处继续</td></tr>
+<tr><td>推理块签名无效、前缀不匹配（HTTP 400）</td><td>模型端口单独识别，删除相关推理块后重试一次 <span class="pro">建议</span></td><td>无；不走普通的"重试 → holding"，否则会卡在永远重试不成功的状态</td></tr>
+<tr><td>工具的业务失败或执行失败（文件不存在、参数错误、超时）</td><td>作为 isError 结果交还模型</td><td>无，继续 running</td></tr>
+<tr><td>工具服务器整体不可用</td><td><span class="tbd">待定</span></td><td>建议 paused，与厂商不可用同属"运行条件消失"</td></tr>
+<tr><td>用户 Stop</td><td>控制操作：中止当前运行资源</td><td>paused</td></tr>
+<tr><td>暂停期间发送新消息</td><td>旧 Invoke 结算为 aborted</td><td>旧 Intent 进入 superseded，新 Intent 进入 running</td></tr>
+<tr><td>Worker 崩溃、应用重启</td><td>从持久化的事实重建</td><td>未收束的 Intent 恢复为 paused</td></tr>
+</tbody></table></div>
+
+<h3 id="core-model"><span class="n">3.6</span>模型不是身份</h3>
+<p><b>结论。</b>模型不在领域模型这一层之内。它是 Session 上可以调整的"当前执行偏好"，不是 Intent、Turn、Invoke 或 Worker 的身份；Intent、Turn、Invoke 的持久化结构里没有模型字段。Attempt 在开始时读取 Session 当前的模型配置；实际使用的厂商、模型和 API 写进请求审计记录（provider-context artifact），作为审计事实，不进入 Trace。同一个 Intent 内的不同 Invoke 可以使用不同的模型。</p>
+<p><b>为什么。</b>Invoke 是一个与厂商无关的调用契约，它的错误是同质的："这一次调用没拿到结果"，仅此而已。如果模型是执行实体的身份，"这个厂商暂时不可用"就会变成这个 Intent 的永久死亡。模型不是身份，所以可以这样恢复：Intent 暂停 → 用户切换模型 → Continue，同一个 Intent 用新模型继续，Intent 的身份不变。暂停是切换的屏障：已经发出的 Attempt 先中止或结束，不要求运行中的请求原地更换模型。</p>
+<p><b>曾经的做法。</b>Worker 初始化时绑定模型，切换模型要靠销毁 Worker 来建立一致性。2026-09-04 的"模型解析边界纠偏"改为：Worker 初始化不再接收模型，每次执行都从最新的 Session 解析模型并随命令发送；Worker 进程可以复用，但不跨执行保留模型对象。</p>
+<p><b>新架构中的两处修订。</b>第一，推理块是例外：它绑定到产生它的模型，所以 Trace 里会出现带来源标注的块（<a href="#content">第 9 章</a>）。第二，切换模型时删除全部推理块（<a href="#reason-switch">10.5</a>）。"模型不是身份"仍然成立：被绑定的是推理块这种内容，而不是 Intent、Turn 这些执行实体。</p>
+
+<h3 id="core-trace"><span class="n">3.7</span>事实与投影：Trace 与 Context</h3>
+<figure class="dg" id="f-projection">
+<svg viewBox="0 0 1000 330" width="1000" role="img" aria-label="从 Trace 到厂商请求的投影链">
+<line class="ln pb" x1="100" y1="22" x2="100" y2="58" marker-end="url(#arp)"/>
+<text x="112" y="36" font-size="10.5">注入内容（发出即固定）</text>
+<rect class="bx" x="20" y="60" width="160" height="90" rx="3"/>
+<text x="100" y="92" text-anchor="middle" font-size="13" font-weight="700">Trace</text>
+<text x="100" y="113" text-anchor="middle" font-size="11">有序条目</text>
+<text x="100" y="131" text-anchor="middle" font-size="10.5" class="mut">只追加</text>
+<rect class="bx" x="220" y="60" width="160" height="90" rx="3"/>
+<text x="300" y="92" text-anchor="middle" font-size="13" font-weight="700">投影策略</text>
+<text x="300" y="113" text-anchor="middle" font-size="11">推理块过滤</text>
+<text x="300" y="131" text-anchor="middle" font-size="10.5" class="mut">压缩边界 · 能力降级</text>
+<rect class="bx" x="420" y="60" width="160" height="90" rx="3"/>
+<text x="500" y="92" text-anchor="middle" font-size="13" font-weight="700">Context</text>
+<text x="500" y="113" text-anchor="middle" font-size="11">厂商无关</text>
+<text x="500" y="131" text-anchor="middle" font-size="10.5" class="mut">有序的类型化块</text>
+<rect class="bx" x="620" y="60" width="160" height="90" rx="3"/>
+<text x="700" y="92" text-anchor="middle" font-size="13" font-weight="700">协议适配器</text>
+<text x="700" y="113" text-anchor="middle" font-size="11">按模型目录</text>
+<text x="700" y="131" text-anchor="middle" font-size="10.5" class="mut">转换为厂商格式</text>
+<rect class="bx hw" x="820" y="60" width="160" height="90" rx="3"/>
+<text x="900" y="92" text-anchor="middle" font-size="13" font-weight="700">厂商请求</text>
+<text x="900" y="113" text-anchor="middle" font-size="11">逐字节确定</text>
+<text x="900" y="131" text-anchor="middle" font-size="10.5" class="mut">缓存与推理块都依赖它</text>
+<line class="ln" x1="180" y1="105" x2="218" y2="105" marker-end="url(#ar)"/>
+<line class="ln" x1="380" y1="105" x2="418" y2="105" marker-end="url(#ar)"/>
+<line class="ln" x1="580" y1="105" x2="618" y2="105" marker-end="url(#ar)"/>
+<line class="ln" x1="780" y1="105" x2="818" y2="105" marker-end="url(#ar)"/>
+
+<rect class="bx er dsh" x="20" y="190" width="560" height="124" rx="3"/>
+<text x="40" y="214" font-size="12.5" font-weight="700">不进入 Trace 的内容</text>
+<text x="40" y="238" font-size="11">网络抖动、限流、Attempt 的重试细节、厂商的原始流帧</text>
+<text x="40" y="258" font-size="11">人工操作：Stop、切换模型、Rewind、Fork</text>
+<text x="40" y="278" font-size="11">文件、终端等现实副作用（由后续的工具调用重新读取）</text>
+<text x="40" y="298" font-size="11">被中断而不完整的块</text>
+<rect class="bx ac" x="620" y="190" width="360" height="124" rx="3"/>
+<text x="640" y="214" font-size="12.5" font-weight="700">投影的硬性要求</text>
+<text x="640" y="238" font-size="11">同一 Trace + 同一模型 → 逐字节相同的请求</text>
+<text x="640" y="258" font-size="11">不含时间戳；JSON 键的顺序固定</text>
+<text x="640" y="278" font-size="11">Rewind 只截尾，保留的前缀不变</text>
+<text x="640" y="298" font-size="11">压缩改变呈现方式，不改写 Trace</text>
+</svg>
+<figcaption>图 6　<b>从 Trace 到厂商请求</b>。这张图回答：一次模型请求是怎样从 Trace 得到的，以及哪些内容不进入 Trace。投影策略决定发送哪些块（推理块只发给产生它的模型、压缩边界之前用摘要代替、目标模型不支持的内容按固定方式降级），协议适配器再把厂商无关的 Context 转换为具体厂商的格式。依据：《Iris Agent 领域模型与状态机》第六节；本文第 9–11 章。</figcaption>
+</figure>
+<p>Trace 只记录"理想流"：Agent 如何理解用户输入、产生什么回复、提出什么工具调用、得到什么结果。外部世界的偶然噪声和人工操作不进入 Trace，否则 Context 就要去解释这些与任务无关的历史。</p>
+<p>原始设计给出了两条关键性质：<b>压缩之后 Trace 不变，Context 改变；每一次 Invoke 的 Context 都是 Trace 的纯函数。</b>由此得到下面几条规则：</p>
+<ul>
+<li><b>Trace 是唯一的事实源。</b>Context 是从 Trace 推导出的、供单次调用使用的投影，不是另一份事实库。</li>
+<li><b>记录粒度是 Turn 级。</b>进入 Trace 的是 assistant 的可读回复、工具调用的意图与结果；Attempt 次数、重试细节、流式中间片段这些 Invoke 级的东西不进入。</li>
+<li><b>压缩契约是持久化的事实。</b>摘要文本和它的哈希随 journal 持久化，投影时不重新生成摘要。理由是：每次读取历史都会重新投影，如果折叠依赖任何可变状态（例如临时算出的水位），"Context 是 Trace 的纯函数"就被破坏了。同一份 Trace 加同一份压缩契约，永远投影出同一个 Context。压缩边界只落在完整的 Intent 之间，不拆开 Intent 或 Turn。</li>
+<li><b>三件事互相独立。</b><code>currentIntentId</code> 决定谁有执行权；Trace 路径决定哪些事实存在；Context 策略决定哪些历史发给模型。不能用"删除"同时表达这三件事。被接管的 Intent 是否进入下一次 Context，由 Context 策略明确决定，而不是靠把它从路径里删掉来隐式表达。</li>
+<li><b>Trace 不依赖运行时是否存活。</b>Worker 崩溃或应用重启后，从持久化的事实重建 Context。</li>
+</ul>
+<p><b>为什么只记理想流。</b>只有理想流才能稳定地经纯函数映射出 Context。如果把偶然的失败、人工干预或实现细节写进 Trace，Context 就要去解释这些与任务无关的历史噪声，投影也就不再与厂商无关。</p>
+<p><b>曾经的做法。</b>早期的 Trace 是厂商流帧级的记录（比 Turn 级细），并且有向 Trace 注入合成帧的路径；同一份 <code>transcript</code> 同时承担 Trace 和 Context 两种角色，读取历史时靠 <code>state !== 'removed'</code> 过滤，严格说不是纯函数。纠偏之后，厂商消息只在适配器边界重建；中断时缺失的工具结果也只在投影时合成，不写回 Trace。</p>
+<p><b>新架构中的加强。</b>投影要确定到字节，这一点原本是领域原则，现在有了两个硬性理由。第一，厂商的 prompt cache 按前缀逐字节匹配，任何一处字节变化都会让其后的缓存失效。第二，部分厂商的推理块绑定在它产生时的完整前缀上，前缀变了，推理块就失效（<a href="#reason">第 10 章</a>）。</p>
+
+<h3 id="core-inject"><span class="n">3.8</span>注入层：方法引用当前，材料锚定变化</h3>
+<figure class="dg" id="f-inject">
+<svg viewBox="0 0 1000 390" width="1000" role="img" aria-label="注入层：方法层引用当前版本，anchor 用基准加变化">
+<text x="30" y="30" font-size="12.5" font-weight="700">方法：决定"怎么干活"</text>
+<rect class="bx pbx" x="30" y="42" width="300" height="40" rx="3"/>
+<text x="180" y="67" text-anchor="middle" font-size="12">agent-base：Agent 基础规则</text>
+<rect class="bx pbx" x="30" y="90" width="300" height="40" rx="3"/>
+<text x="180" y="115" text-anchor="middle" font-size="12">software：Iris 软件协议</text>
+<rect class="bx pbx" x="30" y="138" width="300" height="40" rx="3"/>
+<text x="180" y="163" text-anchor="middle" font-size="12">project：项目规则</text>
+<text x="30" y="200" font-size="11" class="mut">引用当前版本：规则一改，下一次组装就用新规则</text>
+<text x="30" y="236" font-size="12.5" font-weight="700">材料：决定"处理什么"</text>
+<rect class="bx" x="30" y="248" width="300" height="56" rx="3"/>
+<text x="180" y="270" text-anchor="middle" font-size="12">anchor：焦点文档</text>
+<text x="180" y="290" text-anchor="middle" font-size="10.5" class="mut">创建时锚定基准快照，之后只注入变化</text>
+
+<line class="ln" x1="330" y1="62" x2="350" y2="62"/>
+<line class="ln" x1="330" y1="110" x2="350" y2="110"/>
+<line class="ln" x1="330" y1="158" x2="350" y2="158"/>
+<line class="ln" x1="350" y1="62" x2="350" y2="158"/>
+
+<rect class="bx rs" x="560" y="42" width="410" height="262" rx="3"/>
+<text x="580" y="68" font-size="12.5" font-weight="700">当前 Intent 的请求（每个 Intent 重新组装）</text>
+<rect class="bx pbx" x="580" y="84" width="370" height="40" rx="3"/>
+<text x="765" y="109" text-anchor="middle" font-size="12">方法层（当前版本）</text>
+<rect class="bx pbx" x="580" y="134" width="370" height="40" rx="3"/>
+<text x="765" y="159" text-anchor="middle" font-size="12">anchor：基准 + 变化</text>
+<rect class="bx" x="580" y="184" width="370" height="40" rx="3"/>
+<text x="765" y="209" text-anchor="middle" font-size="12">用户输入</text>
+<text x="580" y="254" font-size="10.5" class="mut">历史 Intent 在 Context 中只保留用户原文；</text>
+<text x="580" y="274" font-size="10.5" class="mut">Trace 只记各层的指纹和 anchor 的变化</text>
+<line class="ln pb" x1="350" y1="104" x2="578" y2="104" marker-end="url(#arp)"/>
+<line class="ln pb" x1="330" y1="276" x2="578" y2="154" marker-end="url(#arp)"/>
+
+<rect class="bx er dsh" x="30" y="322" width="940" height="58" rx="3"/>
+<text x="46" y="345" font-size="11">张力：方法层引用当前版本，规则文件一改，请求的前缀就变；前缀变了，缓存和其后的推理块都会失效。</text>
+<text x="46" y="366" font-size="11">现行实现在 Intent 之间也会改变前缀：进入下一个 Intent 后，上一条用户消息在投影中退回用户原文。</text>
+</svg>
+<figcaption>图 7　<b>注入层</b>。这张图回答：规则和焦点文档怎样进入请求。方法层（Agent 基础规则、软件协议、项目规则）引用当前版本；焦点文档以创建时的基准快照加之后的变化注入。现行实现在每个 Intent 开始时重新组装，附在该 Intent 的用户消息上。底部是它与新架构"注入发出即固定"之间的张力。依据：《Iris Agent 架构设计与本质建模》"Trace 的构成"一节；<code>src/main/agent/prompt.ts</code>、<code>trace-context.ts</code>、<code>session-manager.ts</code>。</figcaption>
+</figure>
+<p>原始设计把 Trace 看成两部分：注入层（方法与材料）和 Turn 序列。注入层的两种内容采用了不同的策略：</p>
+<ul>
+<li><b>方法引用当前版本。</b>Agent 基础规则、Iris 软件协议、项目规则决定"怎么干活"。如果在 Session 里保存旧版本，软件升级或用户修改项目规则之后，旧 Session 仍会按旧规则处理当前项目，等于用过期的契约去改当前的文件。所以方法层像符号链接一样，总是引用当前版本。</li>
+<li><b>材料锚定基准、注入变化。</b>焦点文档决定"处理什么"。每次全量重读会让上下文膨胀；只保存创建时的版本又会丢掉当前状态。所以在创建 Session 时锚定一份基准快照，之后注入相对于基准的变化：既保留起点，又传递当前状态，开销也可控。</li>
+</ul>
+<p><b>现行实现。</b>每个 Intent 开始时，<code>prompt.ts</code> 按 agent、software、project、anchor 四层重新组装，附在该 Intent 的用户消息上；投影历史时，只有当前 Intent 的用户消息带有组装结果（<code>trace-context.ts</code> 的 <code>restoreAgentPrompt</code>），之前的 Intent 只保留用户原文。Trace 里只记录各层的指纹和 anchor 的变化，不保存组装好的整段提示词。</p>
+<p><b>与新架构的张力</b> <span class="tbd">待定</span>。<a href="#prm">第 5 章</a>要求注入内容发给模型之后固定不变，而这里有两处会改变已发出的前缀：一是"引用当前版本"，规则文件一改，下一次请求的前缀就变；二是现行实现进入下一个 Intent 后，上一条用户消息在投影中退回用户原文。前缀一变，缓存和其后的推理块都会失效。"规则必须用最新版本"和"前缀必须稳定"都有道理，需要定一个取舍。可以讨论的方向包括：方法层的更新只在 Intent 边界生效，生效时像切换模型一样处理推理块；anchor 的变化改为在"收到用户消息"节点追加注入，而不是改写已发出的内容。</p>
+
+<h3 id="core-topo"><span class="n">3.9</span>状态与拓扑分开</h3>
+<figure class="dg" id="f-topology">
+<svg viewBox="0 0 1000 300" width="1000" role="img" aria-label="状态与拓扑：普通执行、Rewind 撤回接管、Input Fork">
+<text x="20" y="59" font-size="12" font-weight="700">普通执行</text>
+<rect class="bx" x="200" y="30" width="160" height="50" rx="20"/>
+<text x="280" y="52" text-anchor="middle" font-size="13" font-weight="700" class="mono">A</text>
+<text x="280" y="70" text-anchor="middle" font-size="11" class="mono">superseded</text>
+<rect class="bx" x="420" y="30" width="160" height="50" rx="20"/>
+<text x="500" y="52" text-anchor="middle" font-size="13" font-weight="700" class="mono">B</text>
+<text x="500" y="70" text-anchor="middle" font-size="11" class="mono">superseded</text>
+<rect class="bx ac" x="640" y="30" width="160" height="50" rx="20"/>
+<text x="720" y="52" text-anchor="middle" font-size="13" font-weight="700" class="mono">C</text>
+<text x="720" y="70" text-anchor="middle" font-size="11">running · 当前</text>
+<line class="ln" x1="360" y1="55" x2="418" y2="55" marker-end="url(#ar)"/>
+<text x="389" y="47" text-anchor="middle" font-size="10.5">接管</text>
+<line class="ln" x1="580" y1="55" x2="638" y2="55" marker-end="url(#ar)"/>
+<text x="609" y="47" text-anchor="middle" font-size="10.5">接管</text>
+<text x="820" y="50" font-size="10.5" class="mut">撤回 C 只恢复 B；</text>
+<text x="820" y="68" font-size="10.5" class="mut">再撤回 B 才恢复 A</text>
+
+<text x="20" y="159" font-size="12" font-weight="700" class="mono">Rewind C</text>
+<rect class="bx" x="200" y="130" width="160" height="50" rx="20"/>
+<text x="280" y="152" text-anchor="middle" font-size="13" font-weight="700" class="mono">A</text>
+<text x="280" y="170" text-anchor="middle" font-size="11" class="mono">superseded</text>
+<rect class="bx ac" x="420" y="130" width="160" height="50" rx="20"/>
+<text x="500" y="152" text-anchor="middle" font-size="13" font-weight="700" class="mono">B</text>
+<text x="500" y="170" text-anchor="middle" font-size="11">paused · 当前</text>
+<rect class="bx dsh" x="640" y="130" width="160" height="50" rx="20"/>
+<text x="720" y="152" text-anchor="middle" font-size="13" font-weight="700" class="mono mut">C</text>
+<text x="720" y="170" text-anchor="middle" font-size="11" class="mut">已截断，不在 Trace 中</text>
+<line class="ln" x1="360" y1="155" x2="418" y2="155" marker-end="url(#ar)"/>
+<text x="389" y="147" text-anchor="middle" font-size="10.5">接管</text>
+<text x="820" y="150" font-size="10.5" class="mut">B 的接管者被撤回，</text>
+<text x="820" y="168" font-size="10.5" class="mut">所以恢复为 paused</text>
+
+<text x="20" y="252" font-size="12" font-weight="700">Input Fork A</text>
+<text x="20" y="270" font-size="10.5" class="mut">（新 Session）</text>
+<rect class="bx ac" x="200" y="230" width="160" height="50" rx="20"/>
+<text x="280" y="252" text-anchor="middle" font-size="13" font-weight="700" class="mono">A</text>
+<text x="280" y="270" text-anchor="middle" font-size="11">paused · 当前</text>
+<text x="380" y="250" font-size="11">来源 Session 不变，那里的 A 仍是 superseded；</text>
+<text x="380" y="268" font-size="11">新 Session 里没有接管者，所以 A 在这里是 paused</text>
+</svg>
+<figcaption>图 8　<b>状态与拓扑</b>。这张图回答：Rewind 和 Fork 怎样影响 Intent 的状态。superseded 是一种关系：它必须由紧随其后的接管者解释。Rewind 截掉接管者时，前一个 Intent 恢复为 paused；Fork 创建新 Session，来源 Session 不受任何影响。依据：《Iris Agent 架构设计与本质建模》2026-09-06 的两轮校准；《Iris Agent 领域模型与状态机》第七、八节。</figcaption>
+</figure>
+<p><b>两类信息不能互相代替。</b>领域中同时存在生命周期和拓扑两类信息。生命周期（running、paused、superseded、completed）回答"这个 Intent 处于什么阶段"；拓扑（Trace 路径、head、接管关系）回答"当前采用哪条历史"。不能用 superseded 表示"已经离开路径"，也不能用"从路径删除"表示 superseded。</p>
+<p><b>superseded 是关系性状态。</b>它表达的是"在当前 Trace 中，一个暂停的 Intent 被明确的后继接管"，所以必须能由紧随其后的接管者解释；没有接管者的 superseded 不能成为 Trace 的 head。</p>
+<p><b>Rewind 的精确语义</b>：</p>
+<ol>
+<li>把当前 Trace 截断到选定的前缀；</li>
+<li>不把被截断的 Intent 改写为 superseded，离开 Trace 不等于被新输入接管；</li>
+<li>如果截断后的 head 是因为后继被移除而处于 superseded 的 Intent，就把它恢复为 paused，并设为当前 Intent；</li>
+<li>如果新的 head 是 completed，或者 Trace 已空，Session 没有当前 Intent，进入 idle；</li>
+<li>多级接管逐层撤回：撤回 C 只恢复 B，再撤回 B 才恢复 A。</li>
+</ol>
+<p>所以 superseded → paused 是 Rewind 撤回接管关系时的特殊转换，不是普通执行允许的回退。</p>
+<p><b>Fork 的精确语义。</b>Fork 创建新的 Session 和 Trace，来源 Session 完全不变。Reply Fork 只能从 completed Intent 的结果边界分支；Input Fork 可以选择 paused、completed 或 superseded 的历史输入，目标在新 Session 中重新物化为 paused 的当前 Intent，但不复制它原有的执行事实。从 superseded 的输入 Fork 时，新 Session 中没有原来的接管者，所以它在那里是 paused：这是新聚合的状态，不是对来源的回退。也因此，Intent 的身份必须带上作用域，即 (sessionId, intentId)。</p>
+<p><b>为什么这么讲究。</b>早期实现把被 Rewind 弹出的 Intent 一律标成 superseded，混淆了生命周期和路径成员关系，也无法在撤回接管者之后恢复前一个 paused Intent；Input Fork 拒绝 superseded 的目标，被覆盖的输入就没有合法的恢复路径。2026-09-06 的两轮校准修正了这些问题，并确立了三条规则：superseded 必须有明确的接管者；Rewind 不制造 superseded；Fork 不修改来源。</p>
+
+<h3 id="core-manual"><span class="n">3.10</span>流程面与人工操作面分开</h3>
+<p><b>结论。</b>Trace 只负责 Agent 的流程面：Intent、Turn、assistant 回复、工具调用及其结果。Stop、切换模型、Rewind、Fork、关闭属于人工操作面。人工操作可以截断或复制 Trace，但操作本身不成为 Trace 中的事实，Trace 也不需要理解这些操作的名称或审计语义。</p>
+<ul>
+<li><b>Rewind</b>：截断 Trace 的尾部（<a href="#core-topo">3.9</a>）。只截尾，保留的前缀不变，所以不影响缓存和推理块。</li>
+<li><b>Fork</b>：从 Trace 的前缀创建新的 Session，来源完全不变。</li>
+<li><b>关闭</b>：结束实例、保留历史，之后可以重新打开或 Fork。</li>
+<li><b>切换模型</b>（新架构）：删除全部推理块（<a href="#reason-switch">10.5</a>），这是人工操作对 Trace 的第二种改动。</li>
+</ul>
+<p><b>不承诺恢复现实世界。</b>当前模型不维护独立的副作用账本（Effect Ledger），不记录 Rewind 或 Fork 的回执，也不回滚文件、目录和终端。这不是说工具不能改变世界：工具调用照样读写文件、启动终端，并把成功、失败和返回内容交给模型。被排除的是副作用的持久化记录和恢复。Rewind 只回退 Agent 的认知流程；操作完成后，Agent 必须把外部世界当作需要重新读取和确认的当前事实。</p>
+<p><b>为什么。</b>真正的"全部恢复"需要分别记录对话、文件、进程和外部副作用等多条时间线，而部署、数据库写入、网络请求未必可逆。系统不应该把 Rewind 做成一个虚假的"全部恢复"按钮，把"认知流程已截断"说成"现实世界已撤销"。</p>
+<p><b>曾经的做法。</b>2026-09-03 到 09-04 曾实现过副作用账本、按内容哈希校验后恢复文件、Rewind 回执和独立的路径选择层。2026-09-06 收敛为最小闭环，这些都明确不做，旧数据中的相关字段在加载时直接丢弃。</p>
+<p><span class="pro">建议</span>一个核对应一个 Session。Fork、关闭、重新打开和历史列表属于 Session 管理层：它负责创建新的核实例并灌入 Trace 前缀，而不是由单个核的控制总线完成。</p>
+
+<h3 id="core-sync"><span class="n">3.11</span>一致性：单一执行权与一次结算</h3>
+<p>前面各节规定了"状态是什么"，这一节规定"状态怎样可靠地改变"。这些规则大多来自实际出过的问题。</p>
+<ul>
+<li><b>核是状态的唯一所有者。</b>Worker 发来的事件只是带关联信息的事实输入，不能直接改写状态。（2026-08-16《Stop 与上下文恢复》）</li>
+<li><b>每个执行单元只结算一次。</b>终态之间不能互相覆盖；一旦接受了 Stop，相关执行不能再进入 completed。曾经出现过：流式输出中点击 Stop，Turn 却被记成 completed。</li>
+<li><b>同一 Session 的变更串行处理。</b>用户输入和后台任务结果进入持久化的 mailbox，由唯一的消费者按入队序号处理。同一 Session 只有一个当前 Intent，新输入和后台结果都不能抢占它；Stop 这类控制命令走独立的通道。</li>
+<li><b>迟到和重复的事件被拒绝。</b>revision、Worker epoch、Intent 与操作的身份共同判断一个事件是否还有效。2026-08-17 的审计曾发现 Rewind 和 Send 可以交错执行、产生"脑裂"，这正是串行化和身份校验要防住的情况。</li>
+<li><b>journal 是提交边界。</b>Session 的变更以 journal 记录提交；Trace 不依赖 Worker 是否存活，重启后从持久化的事实重建。</li>
+<li><b>存在当前 Intent 时，它必须是 running 或 paused；</b>Trace 的 head 不能是无法由后继解释的 superseded Intent。</li>
+</ul>
+<p>在新架构中，这组规则对应两条边界约束：控制总线只能请求操作，合法性由核判断；抽头只读，观察方不能写入状态。</p>
+
+<h2 id="ctl"><span class="n">4</span>控制总线</h2>
+<p>控制总线是外部影响核的唯一途径。外部只能请求操作，不能直接修改状态；操作是否合法由核按状态机判断，结果通过抽头反映出来。操作中引用的 Intent 等标识是从抽头读到的：能看到标识，不等于能修改状态。</p>
+<div class="tw"><table>
+<thead><tr><th>操作</th><th>含义</th><th>前提</th><th>与 Trace 的关系</th></tr></thead>
+<tbody>
+<tr><td>发送消息</td><td>用户输入。形成新的 Intent；暂停期间发送则接管旧 Intent</td><td>—</td><td>进入 Trace（用户输入属于理想流）</td></tr>
+<tr><td>停止</td><td>中止当前的运行资源，Intent 进入 paused</td><td>running</td><td>不进入</td></tr>
+<tr><td>继续、重试</td><td>在原 Intent 下追加 Turn</td><td>paused</td><td>不进入；之后产生的回复照常进入</td></tr>
+<tr><td>切换模型</td><td>写入新的模型配置，同时删除全部推理块</td><td>不处于 running；每次弹窗确认（<a href="#reason-switch">10.5</a>）</td><td>操作本身不进入；删除推理块改变 Trace</td></tr>
+<tr><td>设置配置</td><td>推理档位、压缩阈值等</td><td>—</td><td>不进入</td></tr>
+<tr><td>压缩</td><td>发起一次 Compaction</td><td>执行时机由核决定（<a href="#cmp">第 11 章</a>）</td><td>产生压缩记录</td></tr>
+<tr><td>Rewind</td><td>把 Trace 截断到选定的前缀</td><td>不处于 running</td><td>直接截断，操作本身不进入</td></tr>
+</tbody></table></div>
+<p><span class="dec">已定</span>模型配置位于核内部，由外部通过控制总线设定，"就像写入寄存器"：意思是由外部设定、核内部使用，不要求实现成寄存器。核在每次 Attempt 开始时读取当前配置。</p>
+<p><span class="pro">建议</span>需要 Agent 作出反应的外部事件（例如后台任务完成）也通过控制总线进入核，以消息的形式成为理想流的一部分，而不是走提示总线。这与现在后台任务回调进入 mailbox、形成新 Intent 的做法一致：现有的 mailbox 由单一消费者顺序处理用户请求和任务回调，可以看作控制总线的输入端。</p>
+
+<h2 id="prm"><span class="n">5</span>提示总线</h2>
+<p>提示总线是给模型看的上下文的唯一入口。它不是固定的"前部、后部"两个位置，而是参照现有 Agent 内核的 hooks：核在生命周期的各个节点提供注入点，挂在提示总线上的模块在这些节点注入内容。核不需要知道注入方是谁。</p>
+
+<figure class="dg" id="f-hooks">
+<svg viewBox="0 0 1000 330" width="1000" role="img" aria-label="一次 Intent 的生命周期与提示总线的注入节点">
+<rect class="bx pbx" x="20" y="16" width="960" height="52" rx="3"/>
+<text x="500" y="38" text-anchor="middle" font-size="12.5" font-weight="700">挂在提示总线上的任何模块都可以在下列节点注入内容</text>
+<text x="500" y="57" text-anchor="middle" font-size="11" class="mut">Iris 宿主 · 工具服务器 · skills / 扩展 —— 核不需要知道注入方是谁</text>
+
+<text x="40" y="104" font-size="11.5" font-weight="700">主流程</text>
+<line class="axis" x1="40" y1="170" x2="950" y2="170"/>
+<polygon class="ah" points="950,164 962,170 950,176"/>
+<circle class="dot pb" cx="90" cy="170" r="7"/>
+<text x="90" y="150" text-anchor="middle" font-size="11.5">会话开始</text>
+<circle class="dot pb" cx="230" cy="170" r="7"/>
+<text x="230" y="150" text-anchor="middle" font-size="11.5">收到用户消息</text>
+<circle class="dot pb" cx="370" cy="170" r="7"/>
+<text x="370" y="150" text-anchor="middle" font-size="11.5">调用模型之前</text>
+<circle class="dot pb" cx="510" cy="170" r="7"/>
+<text x="510" y="150" text-anchor="middle" font-size="11.5">工具结果返回之后</text>
+<circle class="dot pb" cx="650" cy="170" r="7"/>
+<text x="650" y="150" text-anchor="middle" font-size="11.5">调用模型之前</text>
+<circle class="dot pb" cx="790" cy="170" r="7"/>
+<text x="790" y="150" text-anchor="middle" font-size="11.5">Intent 收束时</text>
+<text x="440" y="198" text-anchor="middle" font-size="10" class="mut">模型输出 tool_call → 工具总线</text>
+<text x="580" y="198" text-anchor="middle" font-size="10" class="mut">结果记入 Trace</text>
+<text x="720" y="198" text-anchor="middle" font-size="10" class="mut">最终回复</text>
+<text x="500" y="230" text-anchor="middle" font-size="11">注入内容追加在所在节点的位置；发给模型之后不再改变</text>
+
+<text x="40" y="276" font-size="11.5" font-weight="700">偶发节点</text>
+<circle class="dot pb" cx="160" cy="290" r="6"/>
+<text x="172" y="294" font-size="11">压缩前后</text>
+<circle class="dot pb" cx="320" cy="290" r="6"/>
+<text x="332" y="294" font-size="11">切换模型时</text>
+<circle class="dot pb" cx="480" cy="290" r="6"/>
+<text x="492" y="294" font-size="11">会话恢复时（Worker 重启、重新打开）</text>
+</svg>
+<figcaption>图 9　<b>提示总线的注入节点</b> <span class="pro">建议</span>。这张图回答：在一次 Intent 的生命周期里，哪些位置可以注入内容。图中的节点是举例，不是接口定义，节点的集合可以随需要扩展。依据：《重新整理Agent架构》第 4 条及 2026-12-08 的讨论。</figcaption>
+</figure>
+
+<div class="tw"><table>
+<thead><tr><th>节点（举例）</th><th>典型的注入内容</th></tr></thead>
+<tbody>
+<tr><td>会话开始</td><td>Agent 基础规则、软件规则、项目规则、工具服务器提供的工具定义。现在 <code>prompt.ts</code> 拼接的四层都属于这里</td></tr>
+<tr><td>收到用户消息</td><td>焦点文档的最新快照、与本次输入相关的材料</td></tr>
+<tr><td>调用模型之前</td><td>上下文水位等每轮变化的信息</td></tr>
+<tr><td>工具结果返回之后</td><td>工具服务器按需补充的工具定义、与结果相关的提醒</td></tr>
+<tr><td>Intent 收束时</td><td>检查清单、收尾提醒</td></tr>
+<tr><td>压缩前后、切换模型时、会话恢复时</td><td>需要重新提供的上下文</td></tr>
+</tbody></table></div>
+
+<h3><span class="n">5.1</span>约束</h3>
+<ol>
+<li><b>注入内容发出即固定。</b>注入的内容一旦随某次请求发给模型，就成为历史的一部分，之后只能追加新的注入，不能悄悄撤掉或替换旧的。原因有二：prompt cache 按前缀匹配；推理块绑定在它产生时的完整前缀上，前缀变了推理块就失效（<a href="#reason">第 10 章</a>）。hooks 天然符合这一点，因为注入发生在流程的某个节点上，本身就是按顺序追加的。改写已经发出的内容（例如修改会话开始时注入的规则）并非不可以，但代价是：此后的缓存全部失效，此后的推理块全部失效。</li>
+<li><b>注入内容进入 Trace。</b>它以 injection 条目的形式按位置记入 Trace（<a href="#content">第 9 章</a>），所以重建 Context、Rewind、Fork 时都能原样还原。只记指纹不够，必须记内容本身。</li>
+<li><b>注入内容不以独立的 user 消息出现</b> <span class="pro">建议</span>。开源模型的聊天模板按"最后一条 user 消息"划分轮次；独立的 user 消息会被当成新问题，切断当前的推理（<a href="#reason-open">10.2</a>）。</li>
+</ol>
+
+<h2 id="tool"><span class="n">6</span>工具总线与工具服务器</h2>
+
+<h3><span class="n">6.1</span>工具总线</h3>
+<p>工具总线把模型的一次结构化输出变成现实世界的执行结果，再把结果以 JSON 的形式送回来。核只转发结构化输出，不知道有哪些工具、参数 schema 是什么、由谁实现。这是与旧 JTP 的主要区别：旧设计中工具描述也经过核；新设计中工具描述从提示总线进入，工具总线只承载调用和结果。</p>
+<ul>
+<li><b>结果的外层只有核需要理解的几项</b>：对应哪次调用、是否出错、内容是文本还是图片。内容本身核不解释。图片要能进入模型的上下文，所以结果不能是完全任意的 JSON。</li>
+<li><b>结果必须能对应回它的调用。</b>多个调用可以并行，结果到达的顺序不限。</li>
+<li><b>停止时，正在进行的调用要能被取消。</b></li>
+<li><b>超时不代表副作用没有发生。</b>核不自动重试有副作用的调用。</li>
+<li><b>业务失败和执行失败都作为 isError 结果交还模型</b>，由模型决定下一步，不暂停 Intent。</li>
+</ul>
+
+<h3><span class="n">6.2</span>工具服务器</h3>
+<p>工具服务器作为桥，含义是它同时接在提示总线和工具总线上：</p>
+<ul>
+<li><b>在提示总线上</b>，它和 Iris 宿主一样，是通过 hooks 注入内容（包括工具定义）的一个模块，没有通往核的专用通道。</li>
+<li><b>在工具总线上</b>，它负责执行调用。</li>
+</ul>
+<p>它的下游包括内置工具（<code>read</code>、<code>edit</code>、<code>write</code>、<code>terminal</code>、<code>task_*</code>）、MCP server、本地程序和云端服务。下游的协议差异在工具服务器内部处理；例如 MCP 的 resources、prompts、sampling 等概念不进入核。权限确认这类交互也在工具服务器内完成，对核来说，那只是一次比较慢的调用。</p>
+
+<h3><span class="n">6.3</span>按需暴露工具 <span class="dec">已定</span></h3>
+<p>工具服务器不必一开始就把所有工具暴露给模型，它支持按需暴露。例如 Vivado MCP 的工具很多，又只在 FPGA 相关的任务里用到，可以先只注入一行摘要，需要时再注入完整定义。暴露策略由工具服务器按来源配置，核不感知。这是一种能力，不是强制设计：内置工具这类数量少、常用的工具，仍然可以一开始就完整注入。</p>
+<p>实现时要注意两点。第一，模型 API 的原生工具列表一旦变化，prompt cache 会从头失效，所以展开完整定义的时机和方式值得斟酌。第二，完整定义可以随 hook 注入，也可以作为某次调用的结果返回；后者进入 Trace，Rewind 截掉它时，模型也一起"忘掉"这个工具。选哪一种由工具服务器决定。</p>
+
+<h3><span class="n">6.4</span>一次工具调用</h3>
+<figure class="dg" id="f-toolcall">
+<svg viewBox="0 0 1000 560" width="1000" role="img" aria-label="一次工具调用的时序：模型厂商、核、工具服务器、下游 MCP">
+<rect class="bx hw" x="65" y="20" width="170" height="46" rx="3"/>
+<text x="150" y="48" text-anchor="middle" font-size="13" font-weight="700">模型厂商</text>
+<rect class="bx ac" x="315" y="20" width="170" height="46" rx="3"/>
+<text x="400" y="48" text-anchor="middle" font-size="13" font-weight="700">核</text>
+<rect class="bx sw" x="565" y="20" width="170" height="46" rx="3"/>
+<text x="650" y="48" text-anchor="middle" font-size="13" font-weight="700">工具服务器</text>
+<rect class="bx" x="795" y="20" width="170" height="46" rx="3"/>
+<text x="880" y="48" text-anchor="middle" font-size="12" font-weight="700">下游（如 Vivado MCP）</text>
+<line class="ln mu dash" x1="150" y1="66" x2="150" y2="500"/>
+<line class="ln mu dash" x1="400" y1="66" x2="400" y2="500"/>
+<line class="ln mu dash" x1="650" y1="66" x2="650" y2="500"/>
+<line class="ln mu dash" x1="880" y1="66" x2="880" y2="500"/>
+
+<line class="ln pb bold" x1="650" y1="110" x2="402" y2="110" marker-end="url(#arp)"/>
+<text x="526" y="102" text-anchor="middle" font-size="11">hook 注入工具定义（Vivado 可只给摘要）</text>
+<line class="ln hw" x1="400" y1="162" x2="152" y2="162" marker-end="url(#arh)"/>
+<text x="276" y="154" text-anchor="middle" font-size="11">请求：Context + 工具定义</text>
+<line class="ln hw" x1="150" y1="214" x2="398" y2="214" marker-end="url(#arh)"/>
+<text x="274" y="206" text-anchor="middle" font-size="11">tool_call（模型的结构化输出）</text>
+<line class="ln tb bold" x1="400" y1="266" x2="648" y2="266" marker-end="url(#art)"/>
+<text x="524" y="258" text-anchor="middle" font-size="11">工具总线：调用</text>
+<line class="ln" x1="650" y1="318" x2="878" y2="318" marker-end="url(#ar)"/>
+<text x="764" y="310" text-anchor="middle" font-size="11">转换为 MCP 调用</text>
+<line class="ln" x1="880" y1="370" x2="652" y2="370" marker-end="url(#ar)"/>
+<text x="766" y="362" text-anchor="middle" font-size="11">MCP 结果</text>
+<line class="ln tb bold" x1="650" y1="422" x2="402" y2="422" marker-end="url(#art)"/>
+<text x="526" y="414" text-anchor="middle" font-size="11">工具总线：结果 JSON（isError · 文本 / 图片）</text>
+<line class="ln hw" x1="400" y1="474" x2="152" y2="474" marker-end="url(#arh)"/>
+<text x="276" y="466" text-anchor="middle" font-size="11">下一次请求（结果已记入 Trace）</text>
+
+<g font-size="11">
+<line class="ln pb bold" x1="40" y1="536" x2="70" y2="536"/><text x="76" y="540">提示总线</text>
+<line class="ln tb bold" x1="160" y1="536" x2="190" y2="536"/><text x="196" y="540">工具总线</text>
+<line class="ln hw" x1="280" y1="536" x2="310" y2="536"/><text x="316" y="540">核与厂商之间（核内部的模型端口）</text>
+<line class="ln" x1="560" y1="536" x2="590" y2="536"/><text x="596" y="540">工具服务器与下游之间（核看不见）</text>
+</g>
+</svg>
+<figcaption>图 10　<b>一次工具调用</b>。这张图回答：工具定义从哪里进来、调用和结果经过哪些环节。工具服务器在提示总线上注入工具定义；模型输出 tool_call 后，核把它原样经工具总线发给工具服务器；工具服务器把它转换为下游的调用，再把结果整理为 JSON 送回；核把结果记入 Trace，用于下一次请求。核始终不解释工具的定义和结果的内容。依据：《重新整理Agent架构》第 5–11 条。</figcaption>
+</figure>
+
+<h3><span class="n">6.5</span>待定</h3>
+<ul>
+<li><span class="tbd">待定</span>工具服务器整体不可用时 Intent 的语义。建议进入 paused，与厂商不可用同属"运行条件消失"。</li>
+<li><span class="tbd">待定</span>异步工具（后台任务、长时间运行的终端）完成时怎样通知核。建议工具服务器通过控制总线发送一条消息，对应现在后台任务回调进入 mailbox 的做法；不建议把完成事件写进提示总线，因为需要 Agent 作出反应的事件应当成为理想流的一部分。</li>
+</ul>
+
+<h2 id="tap"><span class="n">7</span>抽头</h2>
+<p>抽头把核的内部状态引出来，供界面、状态监控和评测框架使用。这些内部概念不允许从外部以任何形式直接访问，只能像 RTL 里把内部的 wire 引到端子上那样，被引出来观察。抽头有三条要求：</p>
+<ul>
+<li><b>只读。</b>外部通过抽头只能观察，不能修改。要改变核的状态，只能经控制总线请求操作。</li>
+<li><b>不拖慢核。</b>观察方处理得慢，核照常运行；观察方跟不上时，可以随时重新获取当前状态。</li>
+<li><b>明确划定。</b>引出哪些内部状态要明确列出。内部状态一旦被外部依赖，就成了对外接口，内部重构会因此受限，所以不应把全部内部状态都引出去。</li>
+</ul>
+<div class="tw"><table>
+<thead><tr><th>引出的内容 <span class="pro">建议</span></th><th>用途</th></tr></thead>
+<tbody>
+<tr><td>Intent 的状态与当前 Intent</td><td>界面状态点、按钮是否可用</td></tr>
+<tr><td>Session 运行态（starting、ready、running、waiting-tool、retry-wait、stopping、paused、idle）</td><td>状态显示</td></tr>
+<tr><td>Invoke、Attempt 的状态与已分类的错误</td><td>错误提示、重试倒计时</td></tr>
+<tr><td>流式回复：正文、推理摘要、工具调用参数</td><td>实时显示</td></tr>
+<tr><td>工具调用的进度与结果</td><td>工具卡片</td></tr>
+<tr><td>新提交的 Trace 条目</td><td>历史视图；评测框架读取最终回复</td></tr>
+<tr><td>上下文水位</td><td>水位指示器</td></tr>
+<tr><td>当前生效的模型</td><td>模型显示</td></tr>
+</tbody></table></div>
+<p>assistant 的回复（包括流式增量）从抽头输出，控制总线不负责返回内容。</p>
+<p>持久化不经过抽头。journal 不能丢失任何事件，而抽头允许观察方跟不上，两者的要求正好相反，所以持久化在核内部完成。</p>
+<p>与现状对照：现在渲染端只消费 Session projection，不拥有领域状态，这已经符合抽头的方向。需要补的是把引出的内容明确列出来，并让核以外的使用方（例如评测框架）也通过同一个抽头读取。</p>
+
+<h2 id="model"><span class="n">8</span>模型层</h2>
+
+<h3><span class="n">8.1</span>位置与配置 <span class="dec">已定</span></h3>
+<p>模型的访问在核内部，像处理器内部的运算单元一样，不经过三条总线。使用哪个厂商、哪个模型、什么推理档位，由外部通过控制总线设定，核在每次 Attempt 开始时读取。</p>
+
+<h3><span class="n">8.2</span>不再依赖 Pi <span class="dec">已定</span></h3>
+<p>Iris 目前只依赖 <code>@earendil-works/pi-ai@0.84.1</code>，引用它的只有 <code>pi-adapter.ts</code>、<code>provider-profiles.ts</code>、<code>jtp/registry.ts</code> 三个文件。Agent 循环、领域模型、Compaction、工具运行时本来就是 Iris 自己写的，并没有用 Pi 的 Agent 运行时。所以"不再沿用 Pi"实际要替换的只是传输与模型目录这一层。</p>
+
+<h3><span class="n">8.3</span>模型端口</h3>
+<figure class="dg" id="f-modelport">
+<svg viewBox="0 0 1000 440" width="1000" role="img" aria-label="模型端口、协议适配器、模型目录与模型厂商">
+<rect class="bx" x="20" y="40" width="180" height="46" rx="3"/>
+<text x="110" y="60" text-anchor="middle" font-size="12.5" font-weight="700">抽头</text>
+<text x="110" y="78" text-anchor="middle" font-size="10.5" class="mut">流式事件，用于显示</text>
+<rect class="bx" x="20" y="120" width="180" height="50" rx="3"/>
+<text x="110" y="141" text-anchor="middle" font-size="12.5" font-weight="700">Context 投影</text>
+<text x="110" y="160" text-anchor="middle" font-size="10.5" class="mut">厂商无关的有序块</text>
+<rect class="bx" x="20" y="200" width="180" height="46" rx="3"/>
+<text x="110" y="220" text-anchor="middle" font-size="12.5" font-weight="700">Trace</text>
+<text x="110" y="238" text-anchor="middle" font-size="10.5" class="mut">完整条目（只提交完整块）</text>
+<rect class="bx" x="20" y="276" width="180" height="46" rx="3"/>
+<text x="110" y="296" text-anchor="middle" font-size="12" font-weight="700">Attempt / Invoke</text>
+<text x="110" y="314" text-anchor="middle" font-size="10.5" class="mut">已分类的错误</text>
+
+<rect class="bx ac" x="260" y="40" width="180" height="290" rx="4"/>
+<text x="350" y="150" text-anchor="middle" font-size="14" font-weight="700">模型端口</text>
+<text x="350" y="174" text-anchor="middle" font-size="11">输入：Context + 配置</text>
+<text x="350" y="194" text-anchor="middle" font-size="11">输出：归一化事件流</text>
+<text x="350" y="214" text-anchor="middle" font-size="11">最终条目 · 已分类错误</text>
+
+<line class="ln" x1="260" y1="63" x2="202" y2="63" marker-end="url(#ar)"/>
+<line class="ln" x1="200" y1="145" x2="258" y2="145" marker-end="url(#ar)"/>
+<line class="ln" x1="260" y1="223" x2="202" y2="223" marker-end="url(#ar)"/>
+<line class="ln" x1="260" y1="299" x2="202" y2="299" marker-end="url(#ar)"/>
+
+<rect class="bx" x="510" y="60" width="190" height="50" rx="3"/>
+<text x="605" y="90" text-anchor="middle" font-size="12" font-weight="700">Anthropic Messages</text>
+<rect class="bx" x="510" y="150" width="190" height="50" rx="3"/>
+<text x="605" y="180" text-anchor="middle" font-size="12" font-weight="700">OpenAI Responses</text>
+<rect class="bx dsh" x="510" y="240" width="190" height="50" rx="3"/>
+<text x="605" y="261" text-anchor="middle" font-size="12" font-weight="700">Chat Completions</text>
+<text x="605" y="279" text-anchor="middle" font-size="10.5" class="mut">待定：OpenAI 兼容服务</text>
+<text x="605" y="44" text-anchor="middle" font-size="11.5" font-weight="700">协议适配器</text>
+<line class="ln" x1="440" y1="85" x2="508" y2="85" marker-end="url(#ar)"/>
+<line class="ln" x1="440" y1="175" x2="508" y2="175" marker-end="url(#ar)"/>
+<line class="ln dash" x1="440" y1="265" x2="508" y2="265" marker-end="url(#ar)"/>
+
+<rect class="bx hw" x="780" y="60" width="200" height="50" rx="3"/>
+<text x="880" y="90" text-anchor="middle" font-size="12" font-weight="700">Anthropic API</text>
+<rect class="bx hw" x="780" y="150" width="200" height="50" rx="3"/>
+<text x="880" y="180" text-anchor="middle" font-size="12" font-weight="700">OpenAI API</text>
+<rect class="bx hw" x="780" y="240" width="200" height="50" rx="3"/>
+<text x="880" y="270" text-anchor="middle" font-size="11.5" font-weight="700">开源推理服务 / 兼容服务</text>
+<line class="ln hw" x1="702" y1="85" x2="778" y2="85" marker-start="url(#arh)" marker-end="url(#arh)"/>
+<text x="740" y="77" text-anchor="middle" font-size="10" class="mono">HTTP · SSE</text>
+<line class="ln hw" x1="702" y1="175" x2="778" y2="175" marker-start="url(#arh)" marker-end="url(#arh)"/>
+<line class="ln hw" x1="702" y1="265" x2="778" y2="265" marker-start="url(#arh)" marker-end="url(#arh)"/>
+
+<rect class="bx rs" x="260" y="360" width="440" height="64" rx="3"/>
+<text x="480" y="384" text-anchor="middle" font-size="12.5" font-weight="700">模型目录（数据，不写成代码分支）</text>
+<text x="480" y="406" text-anchor="middle" font-size="10.5">上下文窗口 · 最大输出 · 推理能力与档位 · 推理块回放策略 · 推理的传输形态</text>
+<line class="ln" x1="350" y1="360" x2="350" y2="332" marker-end="url(#ar)"/>
+<line class="ln" x1="605" y1="360" x2="605" y2="292" marker-end="url(#ar)"/>
+</svg>
+<figcaption>图 11　<b>模型端口与协议适配器</b>。这张图回答：核怎样访问不同厂商的模型。模型端口接收厂商无关的 Context 和配置，由对应的协议适配器转换为厂商格式；返回时把流式事件归一化：增量送往抽头用于显示，完整的条目写入 Trace，错误经分类后交给 Attempt、Invoke。模型的能力差异写在模型目录里，作为数据而不是代码分支。依据：2026-12-08 关于替换 pi-ai 的讨论；<code>src/main/agent/pi-adapter.ts</code>。</figcaption>
+</figure>
+<p>模型端口与协议适配器是核内唯一知道厂商格式的地方，地位类似现在的 <code>tool-result-content.ts</code>（工具结果的唯一翻译点）。现有的四个 provider 模板（openai、anthropic 及两个兼容模板）只用到 Anthropic Messages 和 OpenAI Responses 两种协议。很多"OpenAI 兼容"服务只实现了 Chat Completions，要支持它们可能还需要第三种适配器 <span class="tbd">待定</span>。</p>
+
+<h3><span class="n">8.4</span>需要自己实现的原语</h3>
+<div class="tw"><table>
+<thead><tr><th>原语</th><th>内容</th><th>难度</th></tr></thead>
+<tbody>
+<tr><td>协议适配</td><td>Anthropic Messages、OpenAI Responses（可能还有 Chat Completions）</td><td>中</td></tr>
+<tr><td>流式解析</td><td>解析 SSE，把正文、推理、工具调用的开始 / 增量 / 结束和结束事件归一化</td><td>低</td></tr>
+<tr><td>工具调用参数拼装</td><td>把流式片段拼成完整的 JSON，处理被截断的情况</td><td>低</td></tr>
+<tr><td>内容块映射</td><td>正文、图片、工具调用与结果、推理块</td><td>中</td></tr>
+<tr><td>推理块回放</td><td>不透明的推理块原样保存、原样送回；开源模型按模板策略处理（<a href="#reason">第 10 章</a>）</td><td><b>高</b></td></tr>
+<tr><td>错误分类</td><td>见 8.5</td><td>中，但价值最大</td></tr>
+<tr><td>用量与停止原因</td><td>token、缓存命中、max_tokens、拒答等</td><td>低</td></tr>
+<tr><td>模型目录</td><td>上下文窗口、最大输出、推理档位映射、回放策略</td><td>低（做成数据）</td></tr>
+<tr><td>中止</td><td>停止信号一直传到 HTTP 请求</td><td>低</td></tr>
+</tbody></table></div>
+
+<h3><span class="n">8.5</span>错误分类</h3>
+<p>错误分类决定 Attempt 失败、Invoke 进入 holding、Intent 暂停这条链路是否准确，是自己实现模型层最大的收益。现在它要隔着 Pi 再包一层 <code>fetch</code> 才能推断。</p>
+<div class="tw"><table>
+<thead><tr><th>类别</th><th>例子</th><th>处理</th></tr></thead>
+<tbody>
+<tr><td>可重试</td><td>429、过载、5xx、网络中断</td><td>Attempt 失败后按策略重试；多次失败后 Invoke 进入 holding</td></tr>
+<tr><td>认证与权限</td><td>401、403</td><td>不重试；Invoke 进入 holding，等待用户修正配置</td></tr>
+<tr><td>请求无效</td><td>参数错误、上下文超长</td><td>不重试；上下文超长时是否自动压缩 <span class="tbd">待定</span></td></tr>
+<tr><td>推理块失效</td><td>签名无效、前缀不匹配</td><td>删除相关推理块后重试一次 <span class="pro">建议</span></td></tr>
+<tr><td>拒答</td><td>停止原因为 refusal</td><td><span class="tbd">待定</span></td></tr>
+<tr><td>用户中止</td><td>Stop</td><td>不是错误，Intent 进入 paused</td></tr>
+</tbody></table></div>
+
+<h3><span class="n">8.6</span>维护负担与迁移</h3>
+<p>一次性的编写量不大：协议只有两三种，上层已经齐全。负担主要来自跟踪厂商 API 的变化，而且变化很快。仅以 Anthropic 近来的变化为例：thinking 的配置从固定预算改为 adaptive，新模型上传旧参数直接返回 400；新模型禁止强制指定工具；新增 refusal 停止原因；thinking 块绑定到模型和对话，改动历史会被校验；新的 API 版本不再接受 temperature、top_p。</p>
+<p>Pi 也不是零维护：它还是 0.x 版本，每次升级都可能有破坏性变更，Iris 现在从它的 <code>compat</code> 入口导入；而且为了拿到原始请求和失败信息，还要重新包装它的接口。所以实际要比较的是"跟踪 pi-ai 的破坏性变更并绕过它的抽象"和"直接跟踪厂商"两种代价。在以下条件下，自己维护的负担中等且可控：</p>
+<ul>
+<li>只支持两到三种协议，不追求覆盖所有厂商；</li>
+<li>模型能力用数据表描述，不在代码里按模型写分支；</li>
+<li>每种协议都有基于录制的真实 SSE 流的回放测试，每个新模型发布时跑一次真实的冒烟测试。</li>
+</ul>
+<p>迁移分四步，每一步都可以回退：</p>
+<ol>
+<li>在核内定义模型端口，把 pi-ai 包装成它的第一个实现；</li>
+<li>编写原生的 Anthropic 适配器，用录制的数据与 Pi 版本对比输出；</li>
+<li>编写 OpenAI 适配器；</li>
+<li>移除 pi-ai。</li>
+</ol>
+
+<h2 id="content"><span class="n">9</span>内容表示</h2>
+<p>Session 内部怎样表示正文、推理、图片、工具调用和结果，是新架构最底层的一组原语：总线规定数据从哪里进出，内容表示规定数据长什么样。本章是建议方案 <span class="pro">建议</span>，还需要专门设计和确认。</p>
+
+<h3><span class="n">9.1</span>现状的问题</h3>
+<p>现在 Trace 的存法（<code>session-model.ts</code> 的 <code>AgentTurn</code>）是：用户输入为字符串加附件；assistant 为字符串、工具调用数组，外加一个 <code>providerReplay</code>（pi-ai 格式的整条原始消息，标注 api、provider、model）；工具结果为字符串、附件和 isError。由此产生四个问题：</p>
+<ol>
+<li><b>顺序丢了。</b>模型实际输出的交错顺序（推理 → 正文 → 工具调用 → 推理 → 工具调用）只保存在 <code>providerReplay</code> 里。</li>
+<li><b>推理块无法单独定位。</b>它藏在 pi-ai 格式的整块数据里，要删除推理块，核就得理解 pi-ai 的格式。</li>
+<li><b>同一件事存了两份。</b>中立字段和整块数据可能不一致，回放时用哪一份取决于模型是否匹配。</li>
+<li><b>pi-ai 的格式进入了持久化。</b>移除 pi-ai 以后，旧会话里的这些数据就成了没人维护的格式。</li>
+</ol>
+
+<h3><span class="n">9.2</span>条目与块</h3>
+<p>分两层：条目表示"谁说的"，块表示"说了什么"。</p>
+<div class="tw"><table>
+<thead><tr><th>条目</th><th>来源</th><th>可以包含的块</th></tr></thead>
+<tbody>
+<tr><td class="f">user</td><td>用户输入（经控制总线）</td><td>text、image</td></tr>
+<tr><td class="f">assistant</td><td>模型输出</td><td>reasoning、text、tool_call，按产出顺序排列</td></tr>
+<tr><td class="f">tool_result</td><td>工具总线返回，带对应的调用和 isError</td><td>text、image</td></tr>
+<tr><td class="f">injection</td><td>提示总线的注入（发出即固定）</td><td>text</td></tr>
+<tr><td class="f">compaction</td><td>压缩记录：边界与摘要</td><td>text</td></tr>
+</tbody></table></div>
+<div class="tw"><table>
+<thead><tr><th>块</th><th>字段</th><th>是否绑定到模型</th></tr></thead>
+<tbody>
+<tr><td class="f">text</td><td>文本</td><td>中立</td></tr>
+<tr><td class="f">image</td><td>附件标识（字节的 sha256）、MIME、宽高；字节在按内容寻址的附件存储里（沿用现有设计）</td><td>中立</td></tr>
+<tr><td class="f">tool_call</td><td>调用标识（由核分配）、工具标识、输入（JSON）</td><td>中立</td></tr>
+<tr><td class="f">reasoning</td><td>来源（api、provider、model）；形态（不透明 / 明文）；用于显示的文本（明文或摘要）；不透明数据（签名或加密内容）</td><td><b>绑定</b></td></tr>
+</tbody></table></div>
+
+<figure class="dg" id="f-blocks">
+<svg viewBox="0 0 1000 370" width="1000" role="img" aria-label="Trace 中的条目与有序的类型化块">
+<text x="20" y="57" font-size="12" font-weight="700" class="mono">user</text>
+<rect class="bx" x="150" y="30" width="170" height="44" rx="3"/>
+<text x="235" y="48" text-anchor="middle" font-size="11.5" class="mono">text</text>
+<text x="235" y="65" text-anchor="middle" font-size="10">检查日志里的报错</text>
+<rect class="bx pr" x="330" y="30" width="150" height="44" rx="3"/>
+<text x="405" y="48" text-anchor="middle" font-size="11.5" class="mono">image</text>
+<text x="405" y="65" text-anchor="middle" font-size="10">附件 a3f…</text>
+
+<text x="20" y="117" font-size="12" font-weight="700" class="mono">assistant</text>
+<rect class="bx ds" x="150" y="90" width="120" height="44" rx="3"/>
+<text x="210" y="108" text-anchor="middle" font-size="11.5" class="mono">reasoning</text>
+<text x="210" y="125" text-anchor="middle" font-size="10">绑定：模型 X</text>
+<rect class="bx" x="280" y="90" width="110" height="44" rx="3"/>
+<text x="335" y="108" text-anchor="middle" font-size="11.5" class="mono">text</text>
+<text x="335" y="125" text-anchor="middle" font-size="10">说明计划</text>
+<rect class="bx sw" x="400" y="90" width="130" height="44" rx="3"/>
+<text x="465" y="108" text-anchor="middle" font-size="11.5" class="mono">tool_call</text>
+<text x="465" y="125" text-anchor="middle" font-size="10" class="mono">c1 · read</text>
+<rect class="bx ds" x="540" y="90" width="120" height="44" rx="3"/>
+<text x="600" y="108" text-anchor="middle" font-size="11.5" class="mono">reasoning</text>
+<text x="600" y="125" text-anchor="middle" font-size="10">绑定：模型 X</text>
+<rect class="bx sw" x="670" y="90" width="130" height="44" rx="3"/>
+<text x="735" y="108" text-anchor="middle" font-size="11.5" class="mono">tool_call</text>
+<text x="735" y="125" text-anchor="middle" font-size="10" class="mono">c2 · edit</text>
+
+<text x="20" y="177" font-size="12" font-weight="700" class="mono">tool_result</text>
+<rect class="bx" x="150" y="150" width="150" height="44" rx="3"/>
+<text x="225" y="168" text-anchor="middle" font-size="11.5" class="mono">text</text>
+<text x="225" y="185" text-anchor="middle" font-size="10">c1 的读取结果</text>
+<rect class="bx pr" x="310" y="150" width="170" height="44" rx="3"/>
+<text x="395" y="168" text-anchor="middle" font-size="11.5" class="mono">image</text>
+<text x="395" y="185" text-anchor="middle" font-size="10">附件 9be…</text>
+
+<text x="20" y="237" font-size="12" font-weight="700" class="mono">injection</text>
+<rect class="bx" x="150" y="210" width="330" height="44" rx="3"/>
+<text x="315" y="228" text-anchor="middle" font-size="11.5" class="mono">text</text>
+<text x="315" y="245" text-anchor="middle" font-size="10">提醒内容（发出即固定，之后只追加）</text>
+
+<text x="20" y="297" font-size="12" font-weight="700" class="mono">compaction</text>
+<rect class="bx ac" x="150" y="270" width="330" height="44" rx="3"/>
+<text x="315" y="288" text-anchor="middle" font-size="11.5" class="mono">text</text>
+<text x="315" y="305" text-anchor="middle" font-size="10">摘要：覆盖到边界为止的前缀</text>
+
+<rect class="bx rs" x="840" y="30" width="140" height="164" rx="3"/>
+<text x="910" y="96" text-anchor="middle" font-size="12" font-weight="700">附件存储</text>
+<text x="910" y="116" text-anchor="middle" font-size="10.5">按内容寻址</text>
+<text x="910" y="134" text-anchor="middle" font-size="10.5" class="mut">journal 只存引用</text>
+<line class="ln mu dash" x1="480" y1="52" x2="838" y2="52" marker-end="url(#arm)"/>
+<text x="660" y="45" text-anchor="middle" font-size="10.5" class="mut">引用</text>
+<line class="ln mu dash" x1="480" y1="172" x2="838" y2="172" marker-end="url(#arm)"/>
+
+<text x="510" y="236" font-size="11">块的顺序就是模型产出的顺序，投影时原样还原</text>
+<text x="510" y="296" font-size="11">切换模型时删除全部 reasoning 块（图 13）</text>
+
+<g font-size="11">
+<rect class="bx ds" x="20" y="340" width="18" height="12"/><text x="44" y="350">绑定块（推理）</text>
+<rect class="bx sw" x="170" y="340" width="18" height="12"/><text x="194" y="350">工具调用</text>
+<rect class="bx pr" x="290" y="340" width="18" height="12"/><text x="314" y="350">图片引用</text>
+<rect class="bx" x="410" y="340" width="18" height="12"/><text x="434" y="350">中立块</text>
+<rect class="bx ac" x="520" y="340" width="18" height="12"/><text x="544" y="350">压缩摘要</text>
+</g>
+</svg>
+<figcaption>图 12　<b>条目与有序的类型化块</b> <span class="pro">建议</span>。这张图回答：Trace 里的内容以什么形式保存。每个条目由有序的块组成；只有推理块绑定到产生它的模型，其余的块都与厂商无关；图片的字节存在按内容寻址的附件存储里，条目只保存引用。依据：2026-12-08 讨论；<code>src/main/agent/session-model.ts</code>、<code>src/shared/types.ts</code>（<code>IrisAgentAttachment</code>）。</figcaption>
+</figure>
+
+<h3><span class="n">9.3</span>原则</h3>
+<ol>
+<li><b>保持顺序。</b>块的顺序就是模型产出的顺序，投影时原样还原。缓存和推理块的前缀校验都按字节比较，顺序错一位就失效。</li>
+<li><b>以中立为主，绑定是例外，而且绑定在块上，不在条目上。</b>现在 <code>providerReplay</code> 让整条消息都绑定到模型，实际上需要绑定的只有推理块。以后如果出现别的厂商专属内容（例如服务端工具的结果），也用同样的"绑定块"表示，切换规则统一为"删除所有绑定到旧模型的块"。这需要修订领域模型文档的一处表述："Trace 与厂商无关"改为"Trace 与厂商无关，绑定块除外，绑定块自带来源"。</li>
+<li><b>只提交完整的块。</b>流式增量只经抽头给界面，Attempt 正常结束后，整条 assistant 条目一次性提交。被中断的推理块不完整（签名在块结束时才给出），未写完的工具调用参数也不是合法的 JSON，它们永远不进入 Trace。被中断的正文是否保留，见第 13 章的待定事项；现行代码不保留。</li>
+<li><b>标识由核分配。</b>工具调用的标识看起来是中立的，其实各家对格式都有要求。由核生成自己的标识，适配器在投影时把它确定性地转换为目标协议接受的格式。</li>
+<li><b>大内容按引用存储。</b>图片已经是按内容寻址存储；明文推理（开源模型每轮可能几千 token）和不透明数据也可以使用同一机制，journal 里只存引用。</li>
+<li><b>能力差异在投影时处理，不在存储时处理。</b>目标模型不支持图片，就投影为固定的占位文本；某些协议的工具结果里不能放图片，就由适配器把图片移到紧随其后的消息里。存储的永远是同一份数据。</li>
+<li><b>投影确定到字节</b>（<a href="#core-trace">3.7</a>）。</li>
+</ol>
+<p>用量、停止原因、Attempt 信息、错误都不是内容块，它们是条目的元数据或 Attempt 的记录。</p>
+
+<h3><span class="n">9.4</span>旧数据迁移</h3>
+<p>最简单、也与切换规则一致的做法：迁移时直接丢弃 <code>providerReplay</code>，相当于对每个旧会话执行了一次模型切换；中立字段（正文、工具调用、附件）转换为块，按"先正文、后工具调用"排列。旧会话的顺序本来就已经丢了，这样处理可以接受，也不需要编写 pi-ai 格式的解析器。</p>
+
+<h2 id="reason"><span class="n">10</span>推理块</h2>
+
+<h3><span class="n">10.1</span>是什么</h3>
+<p>推理模型在回答之前、以及两次工具调用之间，会先在内部推理。推理块的作用是让模型在下一次调用时接着自己的思路走，尤其是在多步工具调用的中途：调用前想好的计划，工具结果回来以后还能继续使用。闭源和开源模型的推理块有根本区别：</p>
+<div class="tw"><table>
+<thead><tr><th></th><th>闭源（Anthropic、OpenAI）</th><th>开源（DeepSeek、Qwen、gpt-oss 等）</th></tr></thead>
+<tbody>
+<tr><td>内容</td><td>摘要或空，外加签名或加密数据（Anthropic 的 <code>thinking</code> 块带 <code>signature</code>；OpenAI Responses 的 <code>reasoning</code> 条目带 <code>encrypted_content</code>）</td><td>完整的推理原文</td></tr>
+<tr><td>回放规则由谁定</td><td>API 强制执行</td><td>模型的聊天模板，即训练时的格式约定</td></tr>
+<tr><td>回放出错时</td><td>通常直接返回 400</td><td><b>不报错，效果悄悄变差</b></td></tr>
+<tr><td>传输形态</td><td>固定字段</td><td>独立字段（<code>reasoning_content</code> 一类），或混在正文里的 <code>&lt;think&gt;…&lt;/think&gt;</code></td></tr>
+</tbody></table></div>
+<p>闭源的推理块是不透明的：只能原样保存、原样送回，不能读、不能改、不能拼接，也不能翻译成别家的格式。它就像一个带认证标签的加密数据包，只有原厂能解开，而且认证覆盖它之前的整段内容。</p>
+
+<h3 id="reason-open"><span class="n">10.2</span>开源模型的回放策略</h3>
+<p>开源模型是否回放历史推理，由各自的聊天模板决定，大致有三种（凭记忆整理，实现前要以各模型卡和聊天模板为准 <span class="tbd">待核实</span>）：</p>
+<div class="tw"><table>
+<thead><tr><th>策略</th><th>代表</th><th>含义</th></tr></thead>
+<tbody>
+<tr><td>完全不回放</td><td>DeepSeek-R1</td><td>历史推理不送回；把 <code>reasoning_content</code> 放进输入，官方 API 会返回 400</td></tr>
+<tr><td>只在当前轮内回放</td><td>Qwen3、gpt-oss、DeepSeek 新版的"思考加工具"模式</td><td>同一个问题的工具调用链里保留推理；用户发来新问题后，之前的推理丢弃</td></tr>
+<tr><td>全部保留</td><td>MiniMax-M2，以及部分强调"交错思考"的模型</td><td>历史推理始终保留，丢掉会明显变差</td></tr>
+</tbody></table></div>
+<ul>
+<li><b>两边"轮"的定义不同。</b>模板里的"当前轮"按最后一条 user 消息切分，对应 Iris 的 Intent，而不是 Iris 的 Turn（Iris 里 Stop 之后 Continue 只追加 Turn，不产生新的 user 消息）。这也是<a href="#prm">第 5 章</a>建议注入内容不以独立 user 消息出现的原因。</li>
+<li><b>服务端也是一层。</b>把推理送回去，不等于模型真的看到了：服务端的聊天模板可能读取这个字段，也可能直接忽略。接入新模型时需要实际验证一次。</li>
+</ul>
+
+<h3><span class="n">10.3</span>处理错误的后果</h3>
+<div class="tw"><table>
+<thead><tr><th>情况</th><th>后果</th></tr></thead>
+<tbody>
+<tr><td>发给不认得它的模型，并映射为对方的原生推理类型</td><td>没有合法的签名或加密数据，请求返回 400。这是确定性失败，重试永远不会成功；如果错误分类没有识别出来，Intent 会卡在永远重试不成功的状态</td></tr>
+<tr><td>降级为正文，发给其他模型（入口处没剥离 <code>&lt;think&gt;</code> 时最容易发生）</td><td>请求不报错，但模型会开始在可见输出里写推理和标签；推理中被否定的思路变成"我之前说过的话"；原模型的自我陈述和错误判断被当成自己的；推理里引用的工具结果内容（例如网页文本）被抬到 assistant 原话的信任等级；每轮还要多付几千 token</td></tr>
+<tr><td>同一个模型，却把推理丢了</td><td>多数情况下不报错，但模型丢了思路，重复推理、计划漂移、前后不一致；成本上升，缓存命中下降。Anthropic 开启 thinking 时，最后一轮带工具调用的 assistant 消息缺少推理块会直接返回 400</td></tr>
+<tr><td>保留了推理块，却改动了它前面的内容</td><td>Anthropic 新模型会校验推理块产生时的前缀：删改前面的消息、删掉注入过的提醒、改动同名工具的定义，都会使它失效，结果是返回 400，或在开启相应选项时被丢弃</td></tr>
+</tbody></table></div>
+
+<h3><span class="n">10.4</span>处理规则</h3>
+<ol>
+<li><b>在入口处把推理和正文分开。</b>推理服务没有开启推理解析时，<code>&lt;think&gt;</code> 会混在正文里。适配器收到响应时就要把它剥离为独立的推理块，否则之后的所有规则都找不到它。</li>
+<li><b>推理块存入 Trace 时标注来源</b>（api、provider、model）。现有的 <code>providerReplay</code> 已经这样做。</li>
+<li><b>推理块只发给产生它的模型，绝不转成正文。</b></li>
+<li><b>开源模型的回放策略写进模型目录</b>，连同传输形态一起。未知模型默认"只在当前轮内回放"，遇到推理相关的 400 时降级为"不回放" <span class="pro">建议</span>。</li>
+<li><b>"签名无效、前缀不匹配"一类的 400 单独分类</b>，删除相关推理块后重试一次，不走普通的"重试 → holding" <span class="pro">建议</span>。</li>
+</ol>
+
+<h3 id="reason-switch"><span class="n">10.5</span>切换模型 <span class="dec">已定</span></h3>
+<figure class="dg" id="f-switch">
+<svg viewBox="0 0 1000 570" width="1000" role="img" aria-label="切换模型的流程：确认、删除推理块、生效">
+<rect class="bx ac" x="310" y="16" width="180" height="42" rx="21"/>
+<text x="400" y="42" text-anchor="middle" font-size="12.5" font-weight="700">用户发起切换</text>
+<line class="ln" x1="400" y1="58" x2="400" y2="83" marker-end="url(#ar)"/>
+<polygon class="bx" points="290,120 400,85 510,120 400,155"/>
+<text x="400" y="124" text-anchor="middle" font-size="11.5">当前 Intent 正在运行？</text>
+<line class="ln" x1="510" y1="120" x2="598" y2="120" marker-end="url(#ar)"/>
+<text x="554" y="112" text-anchor="middle" font-size="11">是</text>
+<rect class="bx" x="600" y="96" width="220" height="48" rx="3"/>
+<text x="710" y="117" text-anchor="middle" font-size="12" font-weight="700">先停止</text>
+<text x="710" y="135" text-anchor="middle" font-size="10.5" class="mut">Intent 进入 paused</text>
+<line class="ln" x1="400" y1="155" x2="400" y2="198" marker-end="url(#ar)"/>
+<text x="410" y="181" font-size="11">否</text>
+
+<rect class="bx ac" x="280" y="200" width="240" height="62" rx="3"/>
+<text x="400" y="224" text-anchor="middle" font-size="12.5" font-weight="700">弹窗确认</text>
+<text x="400" y="245" text-anchor="middle" font-size="11">将删除 N 个推理块，不可恢复</text>
+<path class="ln" d="M710 144 V231 H522" marker-end="url(#ar)"/>
+<text x="270" y="236" text-anchor="end" font-size="10.5" class="mut">N 为 0 时同样弹窗</text>
+<line class="ln" x1="400" y1="262" x2="400" y2="296" marker-end="url(#ar)"/>
+
+<polygon class="bx" points="310,330 400,298 490,330 400,362"/>
+<text x="400" y="334" text-anchor="middle" font-size="11.5">用户确认？</text>
+<line class="ln" x1="490" y1="330" x2="598" y2="330" marker-end="url(#ar)"/>
+<text x="544" y="322" text-anchor="middle" font-size="11">取消</text>
+<rect class="bx" x="600" y="306" width="220" height="48" rx="3"/>
+<text x="710" y="327" text-anchor="middle" font-size="12" font-weight="700">不做任何改动</text>
+<text x="710" y="345" text-anchor="middle" font-size="10.5" class="mut">继续使用原模型</text>
+<line class="ln" x1="400" y1="362" x2="400" y2="398" marker-end="url(#ar)"/>
+<text x="410" y="385" font-size="11">确认</text>
+
+<rect class="bx ac thick" x="250" y="400" width="300" height="70" rx="3"/>
+<text x="400" y="424" text-anchor="middle" font-size="12.5" font-weight="700">同时生效，不存在中间状态</text>
+<text x="400" y="444" text-anchor="middle" font-size="11">写入新的模型配置</text>
+<text x="400" y="461" text-anchor="middle" font-size="11">删除 Trace 中的全部推理块</text>
+<line class="ln" x1="400" y1="470" x2="400" y2="503" marker-end="url(#ar)"/>
+<rect class="bx" x="300" y="505" width="200" height="44" rx="22"/>
+<text x="400" y="532" text-anchor="middle" font-size="12">之后的调用使用新模型</text>
+
+<rect class="bx dsh" x="20" y="400" width="200" height="70" rx="3"/>
+<text x="120" y="424" text-anchor="middle" font-size="12" font-weight="700">不变量</text>
+<text x="120" y="444" text-anchor="middle" font-size="11">Trace 中只存在</text>
+<text x="120" y="461" text-anchor="middle" font-size="11">当前模型的推理块</text>
+<rect class="bx rs" x="600" y="400" width="300" height="70" rx="3"/>
+<text x="750" y="428" text-anchor="middle" font-size="11">不做自动摘要</text>
+<text x="750" y="448" text-anchor="middle" font-size="11">需要交接时，由用户手工发消息</text>
+</svg>
+<figcaption>图 13　<b>切换模型</b>。这张图回答：切换模型时发生什么。每次切换都弹窗，由用户确认；确认后写入新配置和删除推理块同时生效；运行中的 Intent 先停止再切换。依据：2026-12-08 的决定。</figcaption>
+</figure>
+<ul>
+<li><b>每次切换都弹窗确认</b>，即使没有推理块要删除。规则简单、确定。</li>
+<li><b>确认后直接删除旧模型的全部推理块</b>，不可恢复。</li>
+<li><b>不做自动摘要</b>，需要交接时由用户手工发消息。厂商普遍在防范蒸馏，Anthropic 新模型的拒答类别里已经有 <code>reasoning_extraction</code>；自动让模型总结自己的推理有可能被拒，切换流程本身就不确定了。</li>
+<li><b>写入新配置和删除推理块同时生效</b>，不存在只完成一半的状态。删除推理块和 Rewind 一样属于人工操作对 Trace 的改动。</li>
+<li><b>只能在 Intent 不处于 running 时切换。</b>运行中的 Attempt 正依赖这些推理块，所以要先停止。这与现有的"暂停是切换的屏障"一致。</li>
+<li><b>不区分情况。</b>同一厂商内换模型、同一个开源模型换托管方，都算切换。</li>
+</ul>
+<p>由此得到不变量：<b>Trace 中只存在当前模型的推理块</b>。投影时按来源过滤推理块的规则仍然保留，作为防护。</p>
+
+<h2 id="cmp"><span class="n">11</span>Compaction</h2>
+<p><span class="dec">已定</span>Compaction 在核内实现，可以由内部和外部触发；外部触发"就像 AXI 事务"，即一个有开始和结束、可以由外部发起的操作。</p>
+<figure class="dg" id="f-compaction">
+<svg viewBox="0 0 1000 330" width="1000" role="img" aria-label="Compaction 与 Trace 前缀：压缩边界、压缩后的 Context、Rewind 后摘要作废">
+<text x="20" y="84" font-size="12" font-weight="700">Trace</text>
+<rect class="bx" x="130" y="60" width="50" height="40" rx="2"/><text x="155" y="85" text-anchor="middle" font-size="12" class="mono">1</text>
+<rect class="bx" x="188" y="60" width="50" height="40" rx="2"/><text x="213" y="85" text-anchor="middle" font-size="12" class="mono">2</text>
+<rect class="bx" x="246" y="60" width="50" height="40" rx="2"/><text x="271" y="85" text-anchor="middle" font-size="12" class="mono">3</text>
+<rect class="bx" x="304" y="60" width="50" height="40" rx="2"/><text x="329" y="85" text-anchor="middle" font-size="12" class="mono">4</text>
+<rect class="bx" x="362" y="60" width="50" height="40" rx="2"/><text x="387" y="85" text-anchor="middle" font-size="12" class="mono">5</text>
+<rect class="bx" x="420" y="60" width="50" height="40" rx="2"/><text x="445" y="85" text-anchor="middle" font-size="12" class="mono">6</text>
+<rect class="bx" x="478" y="60" width="50" height="40" rx="2"/><text x="503" y="85" text-anchor="middle" font-size="12" class="mono">7</text>
+<rect class="bx" x="536" y="60" width="50" height="40" rx="2"/><text x="561" y="85" text-anchor="middle" font-size="12" class="mono">8</text>
+<rect class="bx ac" x="594" y="60" width="50" height="40" rx="2"/><text x="619" y="85" text-anchor="middle" font-size="11">压缩</text>
+<rect class="bx" x="652" y="60" width="50" height="40" rx="2"/><text x="677" y="85" text-anchor="middle" font-size="12" class="mono">9</text>
+<rect class="bx" x="710" y="60" width="50" height="40" rx="2"/><text x="735" y="85" text-anchor="middle" font-size="12" class="mono">10</text>
+<line class="ln er dash" x1="474" y1="50" x2="474" y2="110"/>
+<text x="474" y="42" text-anchor="middle" font-size="10.5" class="er-t">压缩边界</text>
+<text x="619" y="120" text-anchor="middle" font-size="10" class="mut">覆盖 1–6</text>
+
+<text x="20" y="178" font-size="12" font-weight="700">Context</text>
+<text x="20" y="195" font-size="10.5" class="mut">（压缩后）</text>
+<rect class="bx ac" x="130" y="160" width="340" height="40" rx="2"/><text x="300" y="185" text-anchor="middle" font-size="12">摘要（1–6）</text>
+<rect class="bx" x="478" y="160" width="50" height="40" rx="2"/><text x="503" y="185" text-anchor="middle" font-size="12" class="mono">7</text>
+<rect class="bx" x="536" y="160" width="50" height="40" rx="2"/><text x="561" y="185" text-anchor="middle" font-size="12" class="mono">8</text>
+<rect class="bx" x="594" y="160" width="50" height="40" rx="2"/><text x="619" y="185" text-anchor="middle" font-size="12" class="mono">9</text>
+<rect class="bx" x="652" y="160" width="50" height="40" rx="2"/><text x="677" y="185" text-anchor="middle" font-size="12" class="mono">10</text>
+<text x="130" y="222" font-size="10.5" class="mut">边界之前的推理块随之丢弃</text>
+
+<text x="20" y="278" font-size="12" font-weight="700">Rewind 到 4</text>
+<rect class="bx" x="130" y="255" width="50" height="40" rx="2"/><text x="155" y="280" text-anchor="middle" font-size="12" class="mono">1</text>
+<rect class="bx" x="188" y="255" width="50" height="40" rx="2"/><text x="213" y="280" text-anchor="middle" font-size="12" class="mono">2</text>
+<rect class="bx" x="246" y="255" width="50" height="40" rx="2"/><text x="271" y="280" text-anchor="middle" font-size="12" class="mono">3</text>
+<rect class="bx" x="304" y="255" width="50" height="40" rx="2"/><text x="329" y="280" text-anchor="middle" font-size="12" class="mono">4</text>
+<text x="370" y="272" font-size="11">压缩记录覆盖的前缀已被截断，摘要作废；</text>
+<text x="370" y="290" font-size="11">Context 恢复为完整的 1–4</text>
+
+<rect class="bx rs" x="800" y="50" width="180" height="250" rx="3"/>
+<text x="816" y="74" font-size="12" font-weight="700">规则</text>
+<text x="816" y="98" font-size="10.5">触发：内部水位，或外部发起</text>
+<text x="816" y="120" font-size="10.5">同一时刻只有一个压缩</text>
+<text x="816" y="142" font-size="10.5">只在两次模型调用之间执行</text>
+<text x="816" y="164" font-size="10.5">压缩不改写 Trace</text>
+<text x="816" y="186" font-size="10.5">结果绑定到 Trace 前缀</text>
+<text x="816" y="208" font-size="10.5">Rewind 截到边界之前则作废</text>
+<text x="816" y="230" font-size="10.5">失败：Context 保持原样，</text>
+<text x="816" y="248" font-size="10.5">Intent 继续</text>
+</svg>
+<figcaption>图 14　<b>Compaction 与 Trace 前缀</b>。这张图回答：压缩改变了什么、什么时候作废。压缩在 Trace 中追加一条压缩记录，覆盖到边界为止的前缀；投影时用摘要代替边界之前的条目。Rewind 截到边界之前时，摘要覆盖的前缀已不存在，摘要随之作废。依据：《Iris Agent 领域模型与状态机》第六节；2026-12-08 的讨论。</figcaption>
+</figure>
+<ul>
+<li><b>两个触发源。</b>内部触发：核在两次模型调用之间检查上下文水位，超过阈值时发起。外部触发：操作方经控制总线发起压缩。</li>
+<li><b>同一时刻只能有一个压缩。</b>内部已经在压缩时外部又发起请求，是合并为同一次还是拒绝，需要定下来 <span class="tbd">待定</span>。</li>
+<li><b>执行时机由核决定。</b>压缩本身要调用模型，与正常的模型调用争用同一个模型端口，所以只能插在两次调用之间，不打断流式生成。空闲或暂停时，外部请求立即执行；运行中则等到下一个间隙。</li>
+<li><b>结果绑定到 Trace 前缀。</b>压缩不改写 Trace，只追加一条"覆盖到位置 X 的摘要"。Rewind 截到 X 之前时，摘要作废。压缩之后，投影从摘要开始，边界之前的推理块全部丢弃。</li>
+<li><b>失败不影响 Intent。</b>压缩失败时 Context 保持未压缩，Intent 继续。只有上下文真的放不下、导致模型调用无法进行时，才按现有规则进入 holding，Intent 进入 paused。</li>
+<li><b>可选：</b>压缩可以使用单独配置的模型，默认跟随主模型 <span class="pro">建议</span>。</li>
+</ul>
+
+<h2 id="inv"><span class="n">12</span>不变量汇总</h2>
+<div class="tw"><table>
+<thead><tr><th>#</th><th>不变量</th><th>出处</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>外部只能经控制总线影响核，经抽头观察核</td><td><a href="#arch">第 2 章</a></td></tr>
+<tr><td>2</td><td>核不知道工具的定义；工具定义只从提示总线进入</td><td><a href="#tool">第 6 章</a></td></tr>
+<tr><td>3</td><td>存在当前 Intent 时，它必须是 running 或 paused</td><td>领域模型</td></tr>
+<tr><td>4</td><td>Intent 没有 failed 状态；completed 不能在原 Trace 中重新运行</td><td>领域模型</td></tr>
+<tr><td>5</td><td>Trace 的 head 不能是无法由后继解释的 superseded Intent</td><td>领域模型</td></tr>
+<tr><td>6</td><td>工具失败必须能作为 isError 结果交给模型，不能直接暂停 Intent</td><td>领域模型</td></tr>
+<tr><td>7</td><td>除 Rewind 截尾和切换模型删除推理块外，Trace 只追加</td><td><a href="#core-manual">3.10</a>、<a href="#reason-switch">10.5</a></td></tr>
+<tr><td>8</td><td>注入内容一旦发给模型就固定，并记入 Trace</td><td><a href="#prm">第 5 章</a></td></tr>
+<tr><td>9</td><td>同一 Trace + 同一模型 → 逐字节相同的请求</td><td><a href="#core-trace">3.7</a></td></tr>
+<tr><td>10</td><td>只有完整的块进入 Trace</td><td><a href="#content">第 9 章</a></td></tr>
+<tr><td>11</td><td>Trace 中只存在当前模型的推理块；推理块从不转成正文</td><td><a href="#reason">第 10 章</a></td></tr>
+<tr><td>12</td><td>同一时刻最多一个压缩，且只在两次模型调用之间执行</td><td><a href="#cmp">第 11 章</a></td></tr>
+<tr><td>13</td><td>持久化不经过抽头</td><td><a href="#tap">第 7 章</a></td></tr>
+</tbody></table></div>
+
+<h2 id="open"><span class="n">13</span>待定事项</h2>
+<ul class="todo">
+<li><input type="checkbox" disabled><span>复核提示总线"注入内容发出即固定、只追加"的规则（<a href="#prm">第 5 章</a>）</span></li>
+<li><input type="checkbox" disabled><span>确定注入节点（hook）的初始集合（<a href="#f-hooks">图 9</a>）</span></li>
+<li><input type="checkbox" disabled><span>确定工具服务器整体不可用时的语义，建议 paused（<a href="#tool">6.5</a>）</span></li>
+<li><input type="checkbox" disabled><span>确定异步工具完成时通知核的路径，建议经控制总线发送消息（<a href="#tool">6.5</a>）</span></li>
+<li><input type="checkbox" disabled><span>确定"OpenAI 兼容"服务是否需要 Chat Completions 适配器（<a href="#model">8.3</a>）</span></li>
+<li><input type="checkbox" disabled><span>核实 OpenAI 及各开源模型的推理块回放规则，目前凭记忆整理（<a href="#reason-open">10.2</a>）</span></li>
+<li><input type="checkbox" disabled><span>确定 Stop 时已经显示的半截正文是否进入 Trace。现行代码不放入（回复标记为 <code>excluded</code>）；2026-08-16 的《Stop 与上下文恢复》曾要求保存并在下一轮恢复，需要确认以哪个为准（<a href="#content">第 9 章</a>）</span></li>
+<li><input type="checkbox" disabled><span>确定方法层更新和 anchor 变化怎样进入请求：在"规则用最新版本"和"已发出的前缀不变"之间取舍（<a href="#core-inject">3.8</a>）</span></li>
+<li><input type="checkbox" disabled><span>确定内容块的类型集合是否封闭并带版本号；建议封闭，旧版本读到不认识的类型直接拒绝（<a href="#content">第 9 章</a>）</span></li>
+<li><input type="checkbox" disabled><span>确定 Fork、关闭、历史列表是否放在 Session 管理层，即一个核对应一个 Session（<a href="#core-manual">3.10</a>）</span></li>
+<li><input type="checkbox" disabled><span>确定拒答和上下文超长的处理方式（<a href="#model">8.5</a>）</span></li>
+<li><input type="checkbox" disabled><span>确定内部压缩进行中又收到外部压缩请求时，是合并还是拒绝（<a href="#cmp">第 11 章</a>）</span></li>
+</ul>
+
+<h2 id="app"><span class="n">附录</span></h2>
+
+<h3><span class="n">A</span>术语</h3>
+<div class="tw"><table>
+<thead><tr><th>术语</th><th>含义</th></tr></thead>
+<tbody>
+<tr><td>核</td><td>Agent 的全部内部：状态机、Trace、投影、模型端口、Compaction</td></tr>
+<tr><td>控制总线</td><td>外部影响核的唯一途径，由一组明确的操作组成</td></tr>
+<tr><td>提示总线</td><td>给模型看的上下文的唯一入口，按生命周期节点（hooks）注入</td></tr>
+<tr><td>工具总线</td><td>核与外部世界的接触点：结构化输出出去，结果回来</td></tr>
+<tr><td>工具服务器</td><td>同时接在提示总线和工具总线上的模块，负责工具的定义与执行</td></tr>
+<tr><td>抽头</td><td>只读、不拖慢核、明确划定的内部状态引出</td></tr>
+<tr><td>理想流</td><td>可由 Agent 流程本身解释的事实：用户输入、回复、工具调用与结果等</td></tr>
+<tr><td>Trace</td><td>当前 Session 中有效的理想流事实，按顺序追加</td></tr>
+<tr><td>Context</td><td>Trace 的厂商无关投影</td></tr>
+<tr><td>条目、块</td><td>Trace 内容的两层表示：条目表示谁说的，块表示说了什么</td></tr>
+<tr><td>绑定块</td><td>绑定到产生它的模型的块；目前只有推理块</td></tr>
+<tr><td>模型端口</td><td>核内访问模型的统一入口，后接各协议适配器</td></tr>
+<tr><td>模型目录</td><td>描述模型能力差异的数据表</td></tr>
+<tr><td>Session、Intent、Turn、Invoke、Attempt</td><td>见 <a href="#core-domain">3.3</a></td></tr>
+</tbody></table></div>
+
+<h3><span class="n">B</span>依据与代码位置</h3>
+<ul>
+<li>讨论与决定：<a href="../issue/2026-12-08-重新整理Agent架构.md">重新整理Agent架构</a>（2026-12-08 讨论整理与理解修正）</li>
+<li>领域模型：<a href="../status/2026-09-06-Iris-Agent-领域模型与状态机.md">Iris Agent 领域模型与状态机</a>（收敛后的结果）</li>
+<li>领域模型的设计考量与演变：<a href="../issue/2026-09-03-Iris-Agent-架构设计与本质建模.md">Iris Agent 架构设计与本质建模</a>（失败的不对称、注入层、2026-09-04 纠偏、2026-09-06 的校准与收敛）、<a href="../issue/2026-08-16-Iris-Agent-Stop与上下文恢复.md">Iris Agent Stop 与上下文恢复</a>（一次结算与正确性不变量）、<a href="../issue/2026-09-04-根据新的架构设计compact语义.md">根据新的架构设计 compact 语义</a>（压缩契约）、<a href="../issue/2026-09-07-agent-intent-mailbox与后台任务串行调度.md">agent intent mailbox 与后台任务串行调度</a>（后台任务的终态 Intent）、<a href="../misc/agent开发探讨.md">agent开发探讨</a>（单分支同步、Rewind 不做"全部恢复"）</li>
+<li>UCP 与 JTP：<a href="../issue/2026-09-13-Agent协议哲学.md">Agent协议哲学</a></li>
+<li>现有 harness：<a href="../issue/2026-09-13-harness核心架构说明.md">harness核心架构说明</a></li>
+<li>代码：<code>src/main/agent/session-manager.ts</code>、<code>session-model.ts</code>、<code>session-domain.ts</code>、<code>trace-context.ts</code>、<code>prompt.ts</code>、<code>pi-adapter.ts</code>、<code>provider-profiles.ts</code>、<code>tool-result-content.ts</code>、<code>src/main/jtp/*</code>、<code>src/shared/agent-protocol.ts</code></li>
+<li>厂商 API 行为：Anthropic 部分依据当前的 API 参考资料；OpenAI 与开源模型部分凭记忆整理，待核实</li>
+</ul>
+
+<h3><span class="n">C</span>修订</h3>
+<div class="tw"><table>
+<thead><tr><th>日期</th><th>内容</th></tr></thead>
+<tbody>
+<tr><td>2026-12-08</td><td>第一版草案，汇总当天的架构讨论</td></tr>
+<tr><td>2026-12-08</td><td>扩写第 3 章：按八条设计立场逐条说明领域模型的设计考量、曾经的做法与新架构的关系；新增图 5（失败的不对称）、图 7（注入层）、图 8（状态与拓扑）；新增两项待定</td></tr>
+</tbody></table></div>
+
+<footer>Iris Agent 架构白皮书 · 草案 · 2026-12-08</footer>
+
+</main>
+</div>
+</div>
+</body>
+</html>

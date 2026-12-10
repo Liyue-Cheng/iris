@@ -41,6 +41,7 @@ vi.mock('electron', async () => {
   const app = Object.assign(new EventEmitter(), {
     isPackaged: false, getVersion: () => '0.0.0-test', getPath: () => process.cwd(),
     getAppPath: () => process.cwd(), getLocale: () => 'en', whenReady: async () => {},
+    setAppUserModelId: vi.fn(),
     quit: vi.fn(() => {
       const event = { preventDefault: vi.fn() };
       app.emit('before-quit', event);
@@ -53,6 +54,7 @@ vi.mock('electron', async () => {
     app, autoUpdater: state.nativeUpdater, BrowserWindow, dialog: { showMessageBoxSync: state.confirm }, shell: {},
     screen: { getPrimaryDisplay: () => ({ workAreaSize: { width: 1920, height: 1080 } }) },
     session: { defaultSession: {} },
+    Notification: Object.assign(vi.fn(), { isSupported: () => false }),
   };
 });
 vi.mock('./settings-manager', async () => {

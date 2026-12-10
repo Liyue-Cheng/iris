@@ -11,14 +11,14 @@
 <p align="center"><strong>An intent-centered development environment</strong></p>
 
 <p align="center">
-  <a href="#quick-start">Quick start</a> · <a href="https://github.com/Liyue-Cheng/iris/releases">Downloads</a> · <a href="./.iris/">Iris development records</a> · <a href="./.iris/default/status/产品判断.md">Product decisions (Chinese)</a>
+  <a href="#quick-start">Quick start</a> · <a href="https://github.com/Liyue-Cheng/iris/releases">Downloads</a> · <a href="./.iris/">Iris development records</a> · <a href="./.iris/default/status/当前产品判断.md">Product decisions (Chinese)</a>
 </p>
 
 Iris gives each thing you want to accomplish a place of its own. A document records the intent, terminal sessions let you work on it, and you can see where everything stands. Picture Linear in your repository, with a set of terminals grouped by the work they belong to.
 
 Bring the agent CLIs you already use, such as Claude Code or Codex. They run inside Iris. The background, decisions, and progress stay with the project, and you can continue reading and editing code in your usual editor.
 
-> Current source version: `0.1.16`. Windows x64 is the primary release target. macOS packages are experimental. See [GitHub Releases](https://github.com/Liyue-Cheng/iris/releases) for available downloads.
+> Current source version: `0.1.18`. Windows x64 is the primary release target. macOS packages are experimental. See [GitHub Releases](https://github.com/Liyue-Cheng/iris/releases) for available downloads.
 
 ![Iris with the project tree, an open issue, and its terminal](docs/images/readme-overview.png)
 
@@ -129,7 +129,7 @@ status: In Progress
 
 Issue statuses are `Todo`, `In Progress`, `In Review`, `Blocked`, `On Hold`, `Done`, and `Canceled`. Other document types use `Active` and `Backlog`. Iris preserves unrecognized status text. The `labels` field is reserved.
 
-A document’s sibling `<name>.assets/` directory holds its images and other internal files. Its optional `links.txt` lists associated external paths. When you delete a document in Iris, its companion directory goes to the system trash with it. External targets stay in place. At the workspace level, `external.txt` lists related files and directories, one per line. The External section lets you open, reveal, or drag them into a document or terminal.
+A document’s sibling `<name>.assets/` directory holds its images and other internal files. Its optional `links.txt` lists associated external paths; relative paths resolve from the document’s directory (since 0.1.17; earlier versions resolved them from the project root). When you delete a document in Iris, its companion directory goes to the system trash with it. External targets stay in place. At the workspace level, `external.txt` lists related files and directories, one per line. The External section lets you open, reveal, or drag them into a document or terminal.
 
 Project instructions are stored in `.iris/settings.json` and synchronized from Settings to the managed blocks in agent entry files such as `AGENTS.md`. Iris reports conflicts if those blocks have been edited externally.
 

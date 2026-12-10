@@ -528,3 +528,36 @@ describe('program status source per launcher', () => {
     expect(() => validateSettings(settings)).toThrow(/statusProtocol/);
   });
 });
+
+describe('notification settings', () => {
+  it('defaults to restrained notifications for explicit signals', () => {
+    expect(DEFAULT_SETTINGS.notifications).toEqual({
+      enabled: true,
+      onAttention: true,
+      onError: true,
+      onDone: true,
+      doneMinSeconds: 30,
+      flashTaskbar: true,
+    });
+  });
+
+  it('accepts valid changes and rejects malformed ones without committing', () => {
+    const store = { set: vi.fn() } as unknown as JsonStore<Settings>;
+    const manager = new SettingsManager(store);
+    manager.update({ notifications: { onDone: false, doneMinSeconds: 0 } });
+    expect(manager.get().notifications).toMatchObject({ onDone: false, doneMinSeconds: 0, enabled: true });
+
+    expect(() => manager.update({ notifications: { doneMinSeconds: -1 } })).toThrow(/doneMinSeconds/);
+    expect(() => manager.update({ notifications: { doneMinSeconds: 3601 } })).toThrow(/doneMinSeconds/);
+    expect(() => manager.update({ notifications: { enabled: 'yes' as unknown as boolean } })).toThrow(/notifications.enabled/);
+    expect(manager.get().notifications.doneMinSeconds).toBe(0);
+  });
+
+  it('fills the section for settings files written before it existed', () => {
+    const legacy = structuredClone(DEFAULT_SETTINGS) as Partial<Settings>;
+    delete legacy.notifications;
+    const merged = deepMerge(DEFAULT_SETTINGS, legacy as DeepPartial<Settings>);
+    expect(() => validateSettings(merged)).not.toThrow();
+    expect(merged.notifications.enabled).toBe(true);
+  });
+});

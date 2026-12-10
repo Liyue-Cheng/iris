@@ -96,6 +96,14 @@ export const DEFAULT_SETTINGS: Settings = {
   agents: AGENT_PRESETS.filter((preset) =>
     ['claude', 'codex', 'antigravity', 'deepseek-harness', 'shell'].includes(preset.id),
   ).map((preset) => ({ ...preset })),
+  notifications: {
+    enabled: true,
+    onAttention: true,
+    onError: true,
+    onDone: true,
+    doneMinSeconds: 30,
+    flashTaskbar: true,
+  },
   advanced: {
     activeIdleThresholdSeconds: 2,
     terminalRenderer: 'auto',
@@ -611,6 +619,22 @@ export function validateSettings(s: Settings): void {
       throw new SettingsError('InvalidSettings', `duplicate agent id "${a.id}"`);
     }
     ids.add(a.id);
+  }
+  const notifications = s.notifications;
+  if (!notifications || typeof notifications !== 'object' || Array.isArray(notifications)) {
+    throw new SettingsError('InvalidSettings', 'notifications must be an object');
+  }
+  for (const key of ['enabled', 'onAttention', 'onError', 'onDone', 'flashTaskbar'] as const) {
+    if (typeof notifications[key] !== 'boolean') {
+      throw new SettingsError('InvalidSettings', `notifications.${key} must be a boolean`);
+    }
+  }
+  const doneMin = notifications.doneMinSeconds;
+  if (typeof doneMin !== 'number' || !Number.isFinite(doneMin) || doneMin < 0 || doneMin > 3600) {
+    throw new SettingsError(
+      'InvalidSettings',
+      `notifications.doneMinSeconds=${doneMin} out of range [0, 3600]`,
+    );
   }
   const threshold = s.advanced.activeIdleThresholdSeconds;
   if (typeof threshold !== 'number' || !Number.isFinite(threshold) || threshold < 0.1 || threshold > 60) {

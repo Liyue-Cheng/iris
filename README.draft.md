@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="#快速开始">快速开始</a> · <a href="https://github.com/Liyue-Cheng/iris/releases">下载</a> · <a href="./.iris/">Iris 自己的开发记录</a> · <a href="./.iris/default/status/产品判断.md">当前产品判断</a>
+  <a href="#快速开始">快速开始</a> · <a href="https://github.com/Liyue-Cheng/iris/releases">下载</a> · <a href="./.iris/">Iris 自己的开发记录</a> · <a href="./.iris/default/status/当前产品判断.md">当前产品判断</a>
 </p>
 
 Iris 是一个以意图为中心的开发环境。

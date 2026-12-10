@@ -25,6 +25,10 @@ export const CHANNELS = {
   /** Renderer → main result of the close-time editor flush. `{ ok: false }`
    *  cancels close when a conflict or write failure still owns the draft. */
   APP_FLUSH_DONE: 'app:flush-done',
+  /** Renderer → main: one candidate desktop notification (policy in main). */
+  NOTIFICATION_SHOW: 'notification:show',
+  /** Settings page: send one test notification through the system. */
+  NOTIFICATION_TEST: 'notification:test',
   SETTINGS_GET: 'settings:get',
   SETTINGS_UPDATE: 'settings:update',
   /** Verb (instruction-backed): open a project, start watching, persist lastRoot. */
@@ -236,6 +240,8 @@ export type WindowEditAction = 'cut' | 'copy' | 'paste' | 'selectAll';
 
 export const EVENTS = {
   SETTINGS_CHANGED: 'evt:settings:changed',
+  /** Main → the originating window: a desktop notification was clicked. */
+  NOTIFICATION_ACTIVATED: 'evt:notification:activated',
   /** Main → renderer: window is closing, flush unsaved editor work now. */
   APP_FLUSH_BEFORE_QUIT: 'evt:app:flush-before-quit',
   APP_UPDATE_CHANGED: 'evt:app:update-changed',

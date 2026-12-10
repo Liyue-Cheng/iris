@@ -8,6 +8,7 @@ import { hydrateSessions } from './stores/session-store';
 import { hydrateIrisAgentSessions } from './stores/iris-agent-store';
 import { wireQuitHandshake } from './lib/quit-handshake';
 import { wireInterrupts } from './cpu/interrupts';
+import { wireDesktopNotifications } from './lib/desktop-notifications';
 import { checkBuildConsistency } from './lib/build-check';
 import { offerPromptProjectionRepair, openProject } from './lib/project-actions';
 import { CHANNELS } from '@shared/protocol';
@@ -112,6 +113,7 @@ async function bootstrap(): Promise<void> {
   void hydrateJtpTools().catch(() => undefined);
 
   wireInterrupts();
+  wireDesktopNotifications();
   // Diagnostics only: logs in main and warns here when main runs other code.
   void checkBuildConsistency().catch(() => undefined);
 

@@ -86,6 +86,17 @@ export async function openIrisAgent(anchor: IrisAgentAnchor): Promise<IrisAgentS
   return null;
 }
 
+/** Show one live Agent session: navigate to its anchor, then select it there. */
+export async function activateIrisAgentSession(sessionId: string): Promise<boolean> {
+  const session = irisAgentStore.get().sessions.find((candidate) => candidate.id === sessionId);
+  const scope = projectScopeState.get();
+  if (!session || !scope || session.closedAt !== undefined) return false;
+  if (!(await navigateToAnchor(session.anchor))) return false;
+  if (!sameProjectScope(scope, projectScopeState.get())) return false;
+  sessionViewStore.select(scope, irisAgentAnchorKey(session.anchor), irisAgentSessionKey(session.id));
+  return true;
+}
+
 export async function sendIrisAgentMessage(
   sessionId: string,
   message: string,

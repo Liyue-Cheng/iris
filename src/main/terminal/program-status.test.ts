@@ -125,6 +125,14 @@ describe('ProgramStatusTracker', () => {
     tracker.apply(message, now);
   };
 
+  it('carries the shown record msg for notifications', () => {
+    const tracker = new ProgramStatusTracker();
+    apply(tracker, `state=blocked:kind=question:msg=${b64('Deploy to prod?')}`, 1);
+    expect(tracker.snapshot()).toMatchObject({ state: 'blocked', kind: 'question', msg: 'Deploy to prod?' });
+    apply(tracker, 'state=working', 2);
+    expect(tracker.snapshot()).not.toHaveProperty('msg');
+  });
+
   it('shows the most demanding record', () => {
     const tracker = new ProgramStatusTracker();
     apply(tracker, 'state=working:app=deploy', 1);
