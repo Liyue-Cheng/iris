@@ -12,6 +12,11 @@
  *              the app identity + project crumb, the rightmost ends with the
  *              global actions + caption buttons, and the middle column has no
  *              title segment (its document header is the first row).
+ *   floating — like layered, but the whole right area (document + terminal,
+ *              or the todo list) is ONE raised sheet; the left pane sits on
+ *              the base sheet with no divider (the sheet's border is the
+ *              handle), and the columns inside the sheet are flush, split by
+ *              a 1px hairline.
  */
 import type { PaneStyle } from '@shared/types';
 import { cn } from '@renderer/lib/utils';
@@ -32,9 +37,14 @@ export function showsTitleBar(style: PaneStyle): boolean {
   return !isColumnLayout(style);
 }
 
+/** Styles whose title bar and backdrop are the shared base sheet (bg-shell). */
+export function usesShellBackdrop(style: PaneStyle): boolean {
+  return style === 'layered' || style === 'floating';
+}
+
 /** Backdrop painted behind the columns. */
 export function backdropClass(style: PaneStyle): string {
-  if (style === 'layered') return 'bg-shell';
+  if (usesShellBackdrop(style)) return 'bg-shell';
   if (style === 'columns') return 'bg-background';
   return 'bg-card';
 }
@@ -42,6 +52,7 @@ export function backdropClass(style: PaneStyle): string {
 /** Outer frame wrapper: only the layered style's raised column is inset from
  *  the window edges (top / right / bottom), flush toward its resize lane. */
 export function paneFrameOuterClass(style: PaneStyle, role: PaneRole): string {
+  // floating: the inset belongs to the right-area sheet, not to a column.
   const raised = style === 'layered' && role === 'raised';
   return cn('h-full min-h-0 min-w-0', raised && 'py-1.5 pr-1.5');
 }
@@ -57,11 +68,16 @@ export function paneFrameInnerClass(
 ): string {
   const layered = style === 'layered';
   const columns = style === 'columns';
+  const floating = style === 'floating';
   const raised = layered && role === 'raised';
   return cn(
     'h-full min-h-0 min-w-0 overflow-hidden',
     // cards: every column is its own card on the backdrop.
-    !layered && !columns && cn(cardClassName, 'bg-background shadow-sm'),
+    style === 'cards' && cn(cardClassName, 'bg-background shadow-sm'),
+    // floating: the leftmost column sits on the base sheet; every column
+    // inside the right-area sheet is flush background (the sheet carries the
+    // border, rounding and shadow).
+    floating && (edge === 'left' ? 'iris-on-shell' : 'bg-background'),
     // columns: no card, no rounding, no shadow. The leftmost column sits one
     // step darker (the same per-theme --shell the layered style uses), so the
     // whole sidebar — title row, toolbar, tree — reads as one sheet; hover /
@@ -82,14 +98,37 @@ export interface SeamProps {
   className: string;
 }
 
+/** Wrapper around the whole right area (the doc editor + terminal split, the
+ *  hub terminal, or the todo list). Only the floating style frames it as ONE
+ *  raised sheet, inset from the window edges and flush toward the left lane.
+ *  The wrapper renders on every style so toggling never remounts a terminal. */
+export function rightAreaOuterClass(style: PaneStyle): string {
+  return cn('h-full min-h-0 min-w-0', style === 'floating' && 'py-1.5 pr-1.5');
+}
+
+export function rightAreaInnerClass(style: PaneStyle): string {
+  return cn('h-full min-h-0 min-w-0', style === 'floating' && 'iris-raised-pane');
+}
+
+/** Which gap a seam sits in: between the left pane and the right area
+ *  ('outer'), or between two columns inside the right area ('inner'). */
+export type SeamLane = 'outer' | 'inner';
+
 /** Resize handle between two columns.
  *   - columns: one always-visible 1px hairline, full height, in both gaps.
  *   - layered: two flat columns share the base sheet and need a visible
  *     hairline; next to the raised column there is no divider at all — its
  *     left border IS the handle (issue 2026-11-30).
  *   - cards: the gutter separates them; default hover hairline. */
-export function seamProps(style: PaneStyle, bothFlat: boolean): SeamProps {
+export function seamProps(style: PaneStyle, bothFlat: boolean, lane: SeamLane = 'outer'): SeamProps {
   if (style === 'columns') return { edge: false, className: 'after:bg-border' };
+  // floating: no divider next to the raised sheet (its border is the handle);
+  // inside the sheet a hairline separates document and terminal.
+  if (style === 'floating') {
+    return lane === 'outer'
+      ? { edge: true, className: '' }
+      : { edge: false, className: 'after:bg-border' };
+  }
   const layered = style === 'layered';
   return {
     edge: layered && !bothFlat,
@@ -102,4 +141,11 @@ export function seamProps(style: PaneStyle, bothFlat: boolean): SeamProps {
  *  out with app-region-no-drag. */
 export function dragRegionClass(style: PaneStyle): string {
   return isColumnLayout(style) ? 'app-region-drag' : '';
+}
+
+/** Document header band. The floating style keeps the header on the same
+ *  surface as the document body (one flat sheet); other styles keep the faint
+ *  card tint. */
+export function docHeaderSurfaceClass(style: PaneStyle): string {
+  return style === 'floating' ? '' : 'bg-card/30';
 }

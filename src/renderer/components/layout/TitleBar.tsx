@@ -16,6 +16,7 @@ import { useTranslation } from 'react-i18next';
 import { Minus, Square, Copy, X, Cog } from 'lucide-react';
 import { CHANNELS, EVENTS } from '@shared/protocol';
 import { cn } from '@renderer/lib/utils';
+import { usesShellBackdrop } from '@renderer/lib/pane-layout';
 import { openSettings } from '@renderer/components/settings/SettingsDialog';
 import { openHealthDialog } from '@renderer/components/ui/health-dialog';
 import { usePaneStyle, useSettings } from '@renderer/stores/settings-store';
@@ -190,7 +191,7 @@ export function TitleBar(): JSX.Element {
   const settings = useSettings();
 
   // The title bar shares the backdrop of the pane shell below it (ThreePane).
-  const layered = settings?.appearance.paneStyle === 'layered';
+  const layered = usesShellBackdrop(settings?.appearance.paneStyle ?? 'layered');
   const style = resolveTitleBarStyle(settings?.appearance.titleBarStyle ?? 'system', window.api.platform);
   const nativeMac = style === 'macos' && window.api.platform === 'darwin';
   const nativeSpace = nativeTitleBarSpace(settings?.appearance.uiZoom ?? 1);

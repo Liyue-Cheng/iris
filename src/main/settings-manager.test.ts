@@ -436,7 +436,7 @@ describe('recent project settings', () => {
     } as DeepPartial<Settings>);
     expect(merged.appearance.paneStyle).toBe('layered');
 
-    for (const style of ['cards', 'layered', 'columns'] as const) {
+    for (const style of ['cards', 'layered', 'columns', 'floating'] as const) {
       const settings = structuredClone(DEFAULT_SETTINGS);
       settings.appearance.paneStyle = style;
       expect(() => validateSettings(settings)).not.toThrow();
@@ -444,7 +444,7 @@ describe('recent project settings', () => {
 
     const invalid = structuredClone(DEFAULT_SETTINGS);
     invalid.appearance.paneStyle = 'grid' as Settings['appearance']['paneStyle'];
-    expect(() => validateSettings(invalid)).toThrow(/paneStyle=.*cards, layered or columns/);
+    expect(() => validateSettings(invalid)).toThrow(/paneStyle=.*cards, layered, columns or floating/);
   });
 
   it('requires the automatic Done checkbox setting to be boolean', () => {
@@ -538,6 +538,7 @@ describe('notification settings', () => {
       onDone: true,
       doneMinSeconds: 30,
       flashTaskbar: true,
+      sound: true,
     });
   });
 
@@ -550,6 +551,7 @@ describe('notification settings', () => {
     expect(() => manager.update({ notifications: { doneMinSeconds: -1 } })).toThrow(/doneMinSeconds/);
     expect(() => manager.update({ notifications: { doneMinSeconds: 3601 } })).toThrow(/doneMinSeconds/);
     expect(() => manager.update({ notifications: { enabled: 'yes' as unknown as boolean } })).toThrow(/notifications.enabled/);
+    expect(() => manager.update({ notifications: { sound: 1 as unknown as boolean } })).toThrow(/notifications.sound/);
     expect(manager.get().notifications.doneMinSeconds).toBe(0);
   });
 
@@ -559,5 +561,47 @@ describe('notification settings', () => {
     const merged = deepMerge(DEFAULT_SETTINGS, legacy as DeepPartial<Settings>);
     expect(() => validateSettings(merged)).not.toThrow();
     expect(merged.notifications.enabled).toBe(true);
+  });
+});
+
+describe('left pane running-sessions settings', () => {
+  it('fills defaults for older files and rejects invalid values', () => {
+    const older = deepMerge(DEFAULT_SETTINGS, { appearance: { uiZoom: 1.1 } });
+    expect(older.appearance.leftPane.runningSessions).toEqual({
+      enabled: true,
+      include: {
+        blocked: true,
+        working: true,
+        idle: false,
+        error: false,
+        done: false,
+        unreportedActive: false,
+        unreportedIdle: false,
+      },
+      show: 'hidden',
+      maxRows: 5,
+    });
+    expect(() => validateSettings(older)).not.toThrow();
+    expect(older.appearance.leftPane).toMatchObject({
+      headerLayout: 'compact',
+      showNewWorkspace: true,
+    });
+    const pane = (patch: Record<string, unknown>): Settings =>
+      deepMerge(DEFAULT_SETTINGS, { appearance: { leftPane: patch } } as unknown as DeepPartial<Settings>);
+    expect(() => validateSettings(pane({ headerLayout: 'tabs' }))).toThrow();
+    expect(() => validateSettings(pane({ showNewWorkspace: 'no' }))).toThrow();
+    expect(() => validateSettings(pane({ headerLayout: 'views', showNewWorkspace: false }))).not.toThrow();
+    const bad = (patch: Record<string, unknown>): Settings =>
+      deepMerge(DEFAULT_SETTINGS, {
+        appearance: { leftPane: { runningSessions: patch } },
+      } as unknown as DeepPartial<Settings>);
+    expect(() => validateSettings(bad({ include: { idle: 'yes' } }))).toThrow();
+    expect(() => validateSettings(bad({ include: ['working'] }))).toThrow();
+    expect(() => validateSettings(bad({ maxRows: 0 }))).toThrow();
+    expect(() => validateSettings(bad({ maxRows: 21 }))).toThrow();
+    expect(() => validateSettings(bad({ maxRows: 2.5 }))).toThrow();
+    expect(() => validateSettings(bad({ show: 'visible' }))).toThrow();
+    expect(() => validateSettings(bad({ show: 'all' }))).not.toThrow();
+    expect(() => validateSettings(bad({ include: { unreportedActive: true, done: true }, maxRows: 20 }))).not.toThrow();
   });
 });

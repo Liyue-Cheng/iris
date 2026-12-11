@@ -16,12 +16,13 @@ const SETTINGS: NotificationSettings = {
   onDone: true,
   doneMinSeconds: 30,
   flashTaskbar: true,
+  sound: true,
 };
 
 class FakeNotification implements NotificationHandle {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   readonly listeners = new Map<string, (...args: any[]) => void>();
-  constructor(readonly options: { title: string; body: string }) {}
+  constructor(readonly options: { title: string; body: string; silent?: boolean }) {}
   show = vi.fn();
   close = vi.fn();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -129,6 +130,17 @@ describe('DesktopNotifier', () => {
     expect(notifier.show(window as NotifiableWindow, request({ reason: 'done', durationMs: 60_000 })))
       .toEqual({ shown: false, skipped: 'reason-disabled' });
     expect(created).toHaveLength(1);
+  });
+
+  it('sends notices silently only when sound is off, including the test notice', () => {
+    const loud = setup();
+    loud.notifier.show(fakeWindow() as NotifiableWindow, request());
+    expect(loud.created[0]!.options.silent).toBe(false);
+
+    const quiet = setup({ sound: false });
+    quiet.notifier.show(fakeWindow() as NotifiableWindow, request());
+    void quiet.notifier.test(fakeWindow() as NotifiableWindow, { title: 't', body: 'b' });
+    expect(quiet.created.map((n) => n.options.silent)).toEqual([true, true]);
   });
 
   it('reports a rejected test notification', async () => {

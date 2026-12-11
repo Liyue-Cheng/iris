@@ -3,7 +3,7 @@
  * @purpose Renderer-side settings projection. Load settings through the bridge and
  *   apply evt:settings:changed broadcasts. Writes go through settings.update.
  *
- * Applying appearance (data-theme attribute, font variable) lives here too:
+ * Applying appearance (data-theme attribute, layout variables) lives here too:
  * projecting state onto the DOM is part of reflecting the world.
  */
 import { useSyncExternalStore } from 'react';
@@ -20,10 +20,6 @@ function emit(): void {
 
 function applyAppearance(s: Settings): void {
   document.documentElement.dataset.theme = s.appearance.theme;
-  // An explicit UI font overrides the theme's; '' leaves the theme in charge.
-  const uiFont = s.appearance.uiFontFamily.trim();
-  if (uiFont) document.body.style.setProperty('--ui-font-family', uiFont);
-  else document.body.style.removeProperty('--ui-font-family');
   document.body.style.setProperty('--editor-max-width', `${s.behavior.editorMaxWidth}rem`);
 }
 

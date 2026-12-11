@@ -1,11 +1,20 @@
 import { Moon, MoonStar, Sun, Check } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import type { LocalePreference, ThemeId } from '@shared/types';
+import type {
+  DeepPartial,
+  LeftPaneHeaderLayout,
+  LeftPaneSettings,
+  LocalePreference,
+  RunningSessionsSettings,
+  RunningSessionsShow,
+  RunningSessionKind,
+  ThemeId,
+} from '@shared/types';
 import { DEFAULT_THEME, THEME_GROUPS } from '@shared/theme-catalog';
 import { useSettings } from '@renderer/stores/settings-store';
+import { Checkbox } from '@renderer/components/ui/checkbox';
 import { cn } from '@renderer/lib/utils';
 import {
-  CommitInput,
   NumberCommitInput,
   PanelHeader,
   Segmented,
@@ -123,7 +132,7 @@ export function AppearancePanel({ setError }: { setError: SetError }): JSX.Eleme
       ))}
 
       <SettingGroup title={t('settings.interface')}>
-        <SettingRow label={t('settings.titleBarStyle')} hint={t('settings.titleBarStyleHint')}>
+        <SettingRow label={t('settings.titleBarStyle')}>
           <Segmented
             value={settings?.appearance.titleBarStyle ?? 'system'}
             options={[
@@ -134,18 +143,7 @@ export function AppearancePanel({ setError }: { setError: SetError }): JSX.Eleme
             onChange={(v) => void updateSettings({ appearance: { titleBarStyle: v } }, setError)}
           />
         </SettingRow>
-        <SettingRow label={t('settings.paneStyle')} hint={t('settings.paneStyleHint')}>
-          <Segmented
-            value={settings?.appearance.paneStyle ?? 'layered'}
-            options={[
-              { value: 'cards', label: t('settings.paneStyleCards') },
-              { value: 'layered', label: t('settings.paneStyleLayered') },
-              { value: 'columns', label: t('settings.paneStyleColumns') },
-            ]}
-            onChange={(v) => void updateSettings({ appearance: { paneStyle: v } }, setError)}
-          />
-        </SettingRow>
-        <SettingRow label={t('locale.label')} hint={t('locale.hint')}>
+        <SettingRow label={t('locale.label')}>
           <Segmented
             value={settings?.locale ?? 'system'}
             options={[
@@ -154,6 +152,18 @@ export function AppearancePanel({ setError }: { setError: SetError }): JSX.Eleme
               { value: 'en-US', label: t('locale.enUS') },
             ]}
             onChange={(v) => void updateSettings({ locale: v as LocalePreference }, setError)}
+          />
+        </SettingRow>
+        <SettingRow label={t('settings.paneStyle')}>
+          <Segmented
+            value={settings?.appearance.paneStyle ?? 'layered'}
+            options={[
+              { value: 'cards', label: t('settings.paneStyleCards') },
+              { value: 'layered', label: t('settings.paneStyleLayered') },
+              { value: 'columns', label: t('settings.paneStyleColumns') },
+              { value: 'floating', label: t('settings.paneStyleFloating') },
+            ]}
+            onChange={(v) => void updateSettings({ appearance: { paneStyle: v } }, setError)}
           />
         </SettingRow>
         <SettingRow label={t('settings.uiZoom')} hint={t('settings.uiZoomHint')}>
@@ -166,15 +176,111 @@ export function AppearancePanel({ setError }: { setError: SetError }): JSX.Eleme
             onCommit={(v) => void updateSettings({ appearance: { uiZoom: v } }, setError)}
           />
         </SettingRow>
-        <SettingRow label={t('settings.uiFont')} hint={t('settings.uiFontHint')} stack>
-          <CommitInput
-            value={settings?.appearance.uiFontFamily ?? ''}
-            placeholder={t('settings.uiFontPlaceholder')}
-            onCommit={(v) => void updateSettings({ appearance: { uiFontFamily: v } }, setError)}
+      </SettingGroup>
+
+      <LeftPaneSettingsGroup setError={setError} />
+    </div>
+  );
+}
+
+/** Checkbox order in Appearance → Left pane; reported states, then guesses. */
+const REPORTED_KINDS: readonly RunningSessionKind[] = ['blocked', 'working', 'idle', 'error', 'done'];
+const UNREPORTED_KINDS: readonly RunningSessionKind[] = ['unreportedActive', 'unreportedIdle'];
+
+/** Appearance → Left pane: header layout and the sessions area. */
+function LeftPaneSettingsGroup({ setError }: { setError: SetError }): JSX.Element {
+  const { t } = useTranslation();
+  const settings = useSettings();
+  const leftPane = settings?.appearance.leftPane;
+  const running = leftPane?.runningSessions;
+  const setLeftPane = (patch: DeepPartial<LeftPaneSettings>): void =>
+    void updateSettings({ appearance: { leftPane: patch } }, setError);
+  const enabled = running?.enabled ?? true;
+  const kindCheckbox = (kind: RunningSessionKind): JSX.Element => {
+    const id = `running-sessions-include-${kind}`;
+    return (
+      <div key={kind} className="flex items-center gap-2">
+        <Checkbox
+          id={id}
+          checked={running?.include[kind] ?? false}
+          disabled={!enabled}
+          onCheckedChange={(checked) => setRunning({ include: { [kind]: checked } })}
+        />
+        <label htmlFor={id} className="cursor-pointer select-none text-[13px] leading-snug">
+          {t(`runningSessions.kind.${kind}`)}
+        </label>
+      </div>
+    );
+  };
+  const setRunning = (patch: DeepPartial<RunningSessionsSettings>): void =>
+    void updateSettings({ appearance: { leftPane: { runningSessions: patch } } }, setError);
+
+  return (
+    <SettingGroup title={t('runningSessions.settingsGroup')}>
+      <SettingRow label={t('runningSessions.headerLayout')} hint={t('runningSessions.headerLayoutHint')}>
+        <Segmented<LeftPaneHeaderLayout>
+          value={leftPane?.headerLayout ?? 'compact'}
+          options={[
+            { value: 'compact', label: t('runningSessions.headerLayoutCompact') },
+            { value: 'views', label: t('runningSessions.headerLayoutViews') },
+          ]}
+          onChange={(v) => setLeftPane({ headerLayout: v })}
+        />
+      </SettingRow>
+      <SettingRow
+        label={t('runningSessions.showNewWorkspace')}
+        hint={t('runningSessions.showNewWorkspaceHint')}
+      >
+        <ToggleSwitch
+          checked={leftPane?.showNewWorkspace ?? true}
+          label={t('runningSessions.showNewWorkspace')}
+          onChange={(v) => setLeftPane({ showNewWorkspace: v })}
+        />
+      </SettingRow>
+      <SettingRow label={t('runningSessions.enabled')} hint={t('runningSessions.enabledHint')}>
+        <ToggleSwitch
+          checked={enabled}
+          label={t('runningSessions.enabled')}
+          onChange={(v) => setRunning({ enabled: v })}
+        />
+      </SettingRow>
+      {/* Dependent options stay visible but inert while the area is off. */}
+      <div
+        aria-disabled={!enabled}
+        className={cn('divide-y divide-subtle', !enabled && 'pointer-events-none opacity-50')}
+      >
+        <SettingRow label={t('runningSessions.show')} hint={t('runningSessions.showHint')}>
+          <Segmented<RunningSessionsShow>
+            value={running?.show ?? 'hidden'}
+            options={[
+              { value: 'hidden', label: t('runningSessions.showHidden') },
+              { value: 'all', label: t('runningSessions.showAll') },
+            ]}
+            onChange={(v) => setRunning({ show: v })}
           />
         </SettingRow>
-      </SettingGroup>
-    </div>
+        <SettingRow label={t('runningSessions.include')} hint={t('runningSessions.includeHint')} stack>
+          <div className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
+            {REPORTED_KINDS.map(kindCheckbox)}
+          </div>
+          <div className="mb-2 mt-3.5 text-xs text-muted-foreground">
+            {t('runningSessions.unreportedHeading')}
+          </div>
+          <div className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
+            {UNREPORTED_KINDS.map(kindCheckbox)}
+          </div>
+        </SettingRow>
+        <SettingRow label={t('runningSessions.maxRows')} hint={t('runningSessions.maxRowsHint')}>
+          <NumberCommitInput
+            value={running?.maxRows ?? 5}
+            min={1}
+            max={20}
+            step={1}
+            onCommit={(v) => setRunning({ maxRows: Math.round(v) })}
+          />
+        </SettingRow>
+      </div>
+    </SettingGroup>
   );
 }
 
@@ -223,7 +329,7 @@ export function EditorPanel({ setError }: { setError: SetError }): JSX.Element {
       </SettingGroup>
 
       <SettingGroup title={t('settings.editorLayout')}>
-        <SettingRow label={t('settings.bodyAlign')} hint={t('settings.bodyAlignHint')}>
+        <SettingRow label={t('settings.bodyAlign')}>
           <Segmented
             value={behavior?.editorBodyAlign ?? 'center'}
             options={[
@@ -233,7 +339,7 @@ export function EditorPanel({ setError }: { setError: SetError }): JSX.Element {
             onChange={(v) => void updateSettings({ behavior: { editorBodyAlign: v } }, setError)}
           />
         </SettingRow>
-        <SettingRow label={t('settings.bodyWidth')} hint={t('settings.bodyWidthHint')}>
+        <SettingRow label={t('settings.bodyWidth')}>
           <Segmented
             value={String(behavior?.editorMaxWidth ?? 58)}
             options={[

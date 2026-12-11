@@ -24,7 +24,7 @@ Iris 是一个以意图为中心的开发环境。
 
 Iris 不卖模型，也不打算替代 Claude Code、Codex 这些 Agent CLI。它们照常在 Iris 的终端里干活，负责把一件件具体的事往前推；而事情本身的来龙去脉——当初为什么要做、查到了什么、否掉了哪些方案、现在卡在哪——全留在你的项目目录里。
 
-> 当前源码版本：`0.1.18`。正式安装包面向 Windows x64，macOS 提供实验性安装包，可下载版本以 [GitHub Releases](https://github.com/Liyue-Cheng/iris/releases) 为准。
+> 当前源码版本：`0.1.19`。正式安装包面向 Windows x64，macOS 提供实验性安装包，可下载版本以 [GitHub Releases](https://github.com/Liyue-Cheng/iris/releases) 为准。
 
 ![Iris 主界面：左栏是按栏目组织的意图，中间是一份 issue，右侧是正在推进它的终端](docs/images/readme-overview.png)
 

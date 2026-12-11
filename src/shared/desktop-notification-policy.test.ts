@@ -12,6 +12,7 @@ const ON: NotificationSettings = {
   onDone: true,
   doneMinSeconds: 30,
   flashTaskbar: true,
+  sound: true,
 };
 
 const away = { windowFocused: false, viewing: false };
