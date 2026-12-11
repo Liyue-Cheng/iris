@@ -134,6 +134,14 @@ export function NotificationsPanel({ setError }: { setError: SetError }): JSX.El
             onChange={(v) => void updateSettings({ notifications: { flashTaskbar: v } }, setError)}
           />
         </SettingRow>
+        <SettingRow label={t('settings.notifySound')} hint={t('settings.notifySoundHint')}>
+          <ToggleSwitch
+            checked={notifications?.sound ?? true}
+            disabled={!enabled}
+            label={t('settings.notifySound')}
+            onChange={(v) => void updateSettings({ notifications: { sound: v } }, setError)}
+          />
+        </SettingRow>
       </SettingGroup>
     </div>
   );

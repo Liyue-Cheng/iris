@@ -837,38 +837,45 @@ async function commitDocNavigation(
   intent: number,
   path: string,
   sessionId?: string,
+  reveal = true,
 ): Promise<boolean> {
   if (!selectPreparedSession(sessionId, path)) return false;
 
   const scope = state.scope;
   if (!scope) return false;
-  revealDocumentInLeftPane(path);
+  if (reveal) revealDocumentInLeftPane(path);
   editorStore.closeSession();
   setState({ docLoading: true, docError: null, view: { kind: 'doc', path } });
   return startDocLoad('doc', intent, path, () => state.view.kind === 'doc' && state.view.path === path);
 }
 
+/**
+ * `reveal: false` leaves the left pane's fold state alone. The running-sessions
+ * area needs it: unfolding the tree on a click there would make the clicked row
+ * disappear from under the pointer.
+ */
 async function navigateToDoc(
   intent: number,
   path: string,
   sessionId?: string,
+  reveal = true,
 ): Promise<boolean> {
   if (state.view.kind === 'doc' && state.view.path === path && state.docError === null) {
     if (!state.docLoading && editorStore.get()?.path === path) {
       const selected = isCurrentIntent(intent) && selectPreparedSession(sessionId, path);
-      if (selected) revealDocumentInLeftPane(path);
+      if (selected && reveal) revealDocumentInLeftPane(path);
       return selected;
     }
     const adopted = adoptDocLoad('doc', path, intent);
     if (adopted) {
       if (!selectPreparedSession(sessionId, path)) return false;
-      revealDocumentInLeftPane(path);
+      if (reveal) revealDocumentInLeftPane(path);
       return adopted;
     }
     // Loading with no read to adopt: start a fresh one below.
   }
   if (!(await mayCommitNavigation(intent))) return false;
-  return commitDocNavigation(intent, path, sessionId);
+  return commitDocNavigation(intent, path, sessionId, reveal);
 }
 
 function revealDocumentInLeftPane(path: string): void {
@@ -1404,7 +1411,7 @@ export const projectStore = {
   },
 
   /** One user intent: navigate to a session's anchor and select it there. */
-  async activateSession(sessionId: string): Promise<boolean> {
+  async activateSession(sessionId: string, options: { reveal?: boolean } = {}): Promise<boolean> {
     const session = sessionStore.get().sessions.find((candidate) => candidate.id === sessionId);
     const scope = state.scope;
     if (
@@ -1418,7 +1425,7 @@ export const projectStore = {
 
     const intent = beginNavigationIntent();
     if (session.docPath !== null) {
-      return navigateToDoc(intent, session.docPath, sessionId);
+      return navigateToDoc(intent, session.docPath, sessionId, options.reveal ?? true);
     }
     return navigateToHub(intent, session.workspacePath ?? DEFAULT_WORKSPACE_PATH, sessionId);
   },
@@ -1568,8 +1575,8 @@ export const projectStore = {
   },
 
   /** Select a document without altering that document's remembered terminal. */
-  async selectDoc(path: string): Promise<boolean> {
-    return navigateToDoc(beginNavigationIntent(), path);
+  async selectDoc(path: string, options: { reveal?: boolean } = {}): Promise<boolean> {
+    return navigateToDoc(beginNavigationIntent(), path, undefined, options.reveal ?? true);
   },
 
   /** Navigate to a document target without changing ordinary selection semantics. */

@@ -25,11 +25,56 @@ export type ThemeId =
 /** Main-window column framing: three equal cards on a backdrop, one base
  *  sheet with only the detail column raised, or flush full-height columns
  *  whose left/right first rows carry the window chrome (no title bar). */
-export type PaneStyle = 'cards' | 'layered' | 'columns';
+export type PaneStyle = 'cards' | 'layered' | 'columns' | 'floating';
 
 export type EditorConflictPolicy = 'ask' | 'overwrite';
 export type LocalePreference = 'system' | 'zh-CN' | 'en-US';
 export type AppLocale = Exclude<LocalePreference, 'system'>;
+
+/**
+ * What a session can be listed as in the left pane's sessions area. The first
+ * five are states the program reported itself (OSC 7501, or an Iris Agent's own
+ * state); the last two are terminals that never reported, told apart by the
+ * output heuristic only.
+ */
+export const RUNNING_SESSION_KINDS = [
+  'blocked',
+  'working',
+  'idle',
+  'error',
+  'done',
+  'unreportedActive',
+  'unreportedIdle',
+] as const;
+export type RunningSessionKind = (typeof RUNNING_SESSION_KINDS)[number];
+export type RunningSessionsInclude = Record<RunningSessionKind, boolean>;
+
+/** 'hidden': only sessions whose row the document tree does not render
+ *  (folded away, filtered out, or the pane shows files / Git); 'all': every
+ *  running session. */
+export type RunningSessionsShow = 'hidden' | 'all';
+
+export interface RunningSessionsSettings {
+  /** Show the area at the bottom of the left pane (it hides itself when empty). */
+  enabled: boolean;
+  /** Which kinds of session the area lists; any combination. */
+  include: RunningSessionsInclude;
+  show: RunningSessionsShow;
+  /** Rows shown before the area scrolls; 1–20. */
+  maxRows: number;
+}
+
+/** 'compact': one header row, Files / Git are toggles, sort and filter sit in
+ *  the header (disabled in Git view). 'views': Documents / Files / Git are a
+ *  fixed three-way switch and sort / filter move to a tool row above the list. */
+export type LeftPaneHeaderLayout = 'compact' | 'views';
+
+export interface LeftPaneSettings {
+  headerLayout: LeftPaneHeaderLayout;
+  /** Header button for a new workspace; the tree's workspace menu keeps the action. */
+  showNewWorkspace: boolean;
+  runningSessions: RunningSessionsSettings;
+}
 
 export interface Settings {
   version: 1;
@@ -51,6 +96,8 @@ export interface Settings {
      *  native Chromium zoom, so popup positioning math stays intact (CSS
      *  zoom is the known popover-misplacement trap). */
     uiZoom: number;
+    /** Left-pane presentation (issue 2026-12-11-左栏下方显示所有正在运行的终端). */
+    leftPane: LeftPaneSettings;
   };
   behavior: {
     /** Restore the projects that were open at last quit. Off by default so
@@ -142,6 +189,8 @@ export interface Settings {
     doneMinSeconds: number;
     /** Flash the taskbar button for attention notices while the window is unfocused. */
     flashTaskbar: boolean;
+    /** Play the system notification sound; off sends every notice silently. */
+    sound: boolean;
   };
   advanced: {
     /** active → idle silence threshold (Marina-tuned default 2s, min 0.1). */

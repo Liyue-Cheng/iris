@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   backdropClass,
+  docHeaderSurfaceClass,
   dragRegionClass,
   isColumnLayout,
   paneFrameInnerClass,
   paneFrameOuterClass,
+  rightAreaInnerClass,
+  rightAreaOuterClass,
   seamProps,
   showsTitleBar,
+  usesShellBackdrop,
 } from './pane-layout';
 
 describe('showsTitleBar', () => {
@@ -119,5 +123,57 @@ describe('dragRegionClass', () => {
     expect(dragRegionClass('columns')).toBe('app-region-drag');
     expect(dragRegionClass('layered')).toBe('');
     expect(dragRegionClass('cards')).toBe('');
+  });
+});
+
+describe('floating style', () => {
+  it('shares the base sheet backdrop and title bar with layered', () => {
+    expect(backdropClass('floating')).toBe('bg-shell');
+    expect(usesShellBackdrop('floating')).toBe(true);
+    expect(usesShellBackdrop('layered')).toBe(true);
+    expect(usesShellBackdrop('cards')).toBe(false);
+    expect(usesShellBackdrop('columns')).toBe(false);
+    expect(showsTitleBar('floating')).toBe(true);
+  });
+
+  it('raises the whole right area as one inset sheet', () => {
+    expect(rightAreaOuterClass('floating')).toContain('py-1.5');
+    expect(rightAreaOuterClass('floating')).toContain('pr-1.5');
+    expect(rightAreaInnerClass('floating')).toContain('iris-raised-pane');
+    for (const style of ['cards', 'layered', 'columns'] as const) {
+      expect(rightAreaOuterClass(style)).not.toContain('py-1.5');
+      expect(rightAreaInnerClass(style)).not.toContain('iris-raised-pane');
+    }
+  });
+
+  it('columns inside the sheet are flush background; the left pane stays on the shell', () => {
+    for (const role of ['flat', 'raised'] as const) {
+      expect(paneFrameOuterClass('floating', role)).not.toContain('py-1.5');
+      for (const edge of ['middle', 'right'] as const) {
+        const cls = paneFrameInnerClass('floating', role, 'rounded-lg', edge);
+        expect(cls).toContain('bg-background');
+        expect(cls).not.toContain('iris-raised-pane');
+        expect(cls).not.toContain('iris-on-shell');
+        expect(cls).not.toContain('rounded-lg');
+      }
+    }
+    const left = paneFrameInnerClass('floating', 'flat', 'rounded-lg', 'left');
+    expect(left).toContain('iris-on-shell');
+    expect(left).not.toContain('bg-background');
+  });
+
+  it('no divider beside the sheet, a hairline inside it', () => {
+    expect(seamProps('floating', true, 'outer')).toEqual({ edge: true, className: '' });
+    expect(seamProps('floating', false, 'outer')).toEqual({ edge: true, className: '' });
+    expect(seamProps('floating', false, 'inner')).toEqual({ edge: false, className: 'after:bg-border' });
+  });
+});
+
+describe('docHeaderSurfaceClass', () => {
+  it('drops the header tint only in the floating style', () => {
+    expect(docHeaderSurfaceClass('floating')).toBe('');
+    for (const style of ['cards', 'layered', 'columns'] as const) {
+      expect(docHeaderSurfaceClass(style)).toBe('bg-card/30');
+    }
   });
 });

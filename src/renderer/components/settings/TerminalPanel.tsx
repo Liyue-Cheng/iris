@@ -58,7 +58,7 @@ export function TerminalPanel({ setError }: { setError: SetError }): JSX.Element
             onChange={(v) => void updateSettings({ behavior: { selectOnCopy: v } }, setError)}
           />
         </SettingRow>
-        <SettingRow label={t('settings.rightClick')} hint={t('settings.rightClickHint')}>
+        <SettingRow label={t('settings.rightClick')}>
           <Segmented
             value={settings?.behavior.terminalRightClick ?? 'menu'}
             options={[

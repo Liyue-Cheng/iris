@@ -84,6 +84,7 @@ export class DesktopNotifier {
     const notification = this.deps.create({
       title: clip(request.title, TITLE_MAX),
       body: clip(request.body, BODY_MAX),
+      silent: !settings.sound,
     });
     notification.on('click', () => {
       this.release(notification);
@@ -123,6 +124,7 @@ export class DesktopNotifier {
       const notification = this.deps.create({
         title: clip(content.title, TITLE_MAX),
         body: clip(content.body, BODY_MAX),
+        silent: !this.deps.settings().sound,
       });
       notification.on('click', () => {
         this.release(notification);

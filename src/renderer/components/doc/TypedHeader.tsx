@@ -37,7 +37,7 @@ import { docFormatOf, stripDocExtension } from '@shared/html-doc';
 import { cn } from '@renderer/lib/utils';
 import { editorStore, type EditorSession } from '@renderer/stores/editor-store';
 import { usePaneStyle, useSettings } from '@renderer/stores/settings-store';
-import { dragRegionClass } from '@renderer/lib/pane-layout';
+import { docHeaderSurfaceClass, dragRegionClass } from '@renderer/lib/pane-layout';
 import { setDocStatus } from '@renderer/lib/issue-actions';
 import { StatusBadge } from '@renderer/components/ui/status-badge';
 import { Button } from '@renderer/components/ui/button';
@@ -185,7 +185,8 @@ export function TypedHeader({
   // window's first row and drags the frameless window. Only the empty space
   // around the controls drags — the title field, the status editor and every
   // button opt out with app-region-no-drag so click-to-edit still works.
-  const drag = dragRegionClass(usePaneStyle());
+  const paneStyle = usePaneStyle();
+  const drag = dragRegionClass(paneStyle);
   const [assetsOpen, setAssetsOpen] = useState(false);
   const assetCount = useAssetCount(session.path, interactive);
   const type = typeOfPath(session.path);
@@ -219,7 +220,7 @@ export function TypedHeader({
   );
 
   return (
-    <div className="shrink-0 bg-card/30 px-2.5">
+    <div className={cn('shrink-0 px-2.5', docHeaderSurfaceClass(paneStyle))}>
       <div className={column}>
         {/* Row 1 — h-11, aligned with the left/right pane headers. In the
             columns style it is the window's first row for this column. */}

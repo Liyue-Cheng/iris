@@ -5,7 +5,7 @@
  * - `PanelHeader`  — page title + one-line description.
  * - `SettingGroup` — optional section title, then ONE bordered card whose
  *   children are separated by hairlines. Cards never nest.
- * - `SettingRow`   — one setting. Compact controls (switch, segmented, number)
+ * - `SettingRow`   — one setting. Compact controls (switch, segmented, menu, number)
  *   sit on the right of the label; wide controls pass `stack` and go below it.
  * - `ListRow`      — one item in a managed list (launchers, providers, …).
  *
@@ -17,7 +17,15 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { DeepPartial, Settings } from '@shared/types';
 import { pipeline } from '@renderer/cpu';
+import { Check, ChevronDown, ChevronUp } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Input } from '@renderer/components/ui/input';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@renderer/components/ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip';
 import { cn } from '@renderer/lib/utils';
 import { translate } from '@renderer/i18n';
@@ -401,7 +409,23 @@ export function ToggleSwitch({
   );
 }
 
-/** Small enum picker — one button per option, immediate commit. */
+/**
+ * Compact right-hand controls share one box: same height, same corner radius,
+ * same border, so a column of rows lines up. Dropdowns and number fields also
+ * share one width; segmented controls size to their labels.
+ */
+const CONTROL_BOX = 'h-7 rounded-md border border-input text-[12px]';
+const CONTROL_WIDTH = 'w-36';
+/** Apple-style focus: accent border plus a soft halo outside the field. */
+const CONTROL_FOCUS = 'focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30';
+
+/** Options at or above this count render as a dropdown instead of segments. */
+const SEGMENTED_MAX = 3;
+
+/**
+ * Enum picker with immediate commit. Up to three options render as a
+ * segmented control; four or more fall back to `SelectMenu`.
+ */
 export function Segmented<T extends string>({
   value,
   options,
@@ -411,30 +435,105 @@ export function Segmented<T extends string>({
   options: Array<{ value: T; label: string; hint?: string }>;
   onChange: (v: T) => void;
 }): JSX.Element {
+  if (options.length > SEGMENTED_MAX) {
+    return <SelectMenu value={value} options={options} onChange={onChange} />;
+  }
   return (
-    <div className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-subtle bg-muted/40 p-0.5">
-      {options.map((o) => (
-        <button
-          key={o.value}
-          type="button"
-          aria-label={o.hint}
-          aria-pressed={value === o.value}
-          onClick={() => onChange(o.value)}
-          className={cn(
-            'h-7 whitespace-nowrap rounded-md px-3 text-[12px] transition-colors',
-            value === o.value
-              ? 'bg-background font-medium text-foreground shadow-sm'
-              : 'text-muted-foreground hover:text-foreground',
-          )}
-        >
-          {o.label}
-        </button>
-      ))}
+    // Classic segmented control: one outlined bar, hairline dividers between
+    // segments, the selected segment filled edge to edge (no inner pill).
+    <div
+      role="radiogroup"
+      className={cn(CONTROL_BOX, 'inline-flex items-stretch divide-x divide-input overflow-hidden bg-muted/60')}
+    >
+      {options.map((o) => {
+        const selected = value === o.value;
+        return (
+          <button
+            key={o.value}
+            type="button"
+            role="radio"
+            aria-label={o.hint}
+            aria-checked={selected}
+            onClick={() => onChange(o.value)}
+            className={cn(
+              'whitespace-nowrap px-3 outline-none transition-colors focus-visible:relative focus-visible:z-10 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring',
+              selected
+                ? 'bg-background font-medium text-foreground'
+                : 'text-muted-foreground hover:bg-background/50 hover:text-foreground',
+            )}
+          >
+            {o.label}
+          </button>
+        );
+      })}
     </div>
   );
 }
 
-/** CommitInput for numbers; out-of-range values are rejected by main and snap back. */
+/** Dropdown enum picker for longer option lists; immediate commit. */
+export function SelectMenu<T extends string>({
+  value,
+  options,
+  onChange,
+  ariaLabel,
+  className,
+}: {
+  value: T;
+  options: Array<{ value: T; label: string; hint?: string }>;
+  onChange: (v: T) => void;
+  ariaLabel?: string;
+  className?: string;
+}): JSX.Element {
+  const current = options.find((o) => o.value === value);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label={ariaLabel}
+          className={cn(
+            CONTROL_BOX,
+            CONTROL_WIDTH,
+            CONTROL_FOCUS,
+            'inline-flex items-center justify-between gap-2 bg-background pl-2.5 pr-2 text-foreground outline-none transition-colors hover:bg-muted/40 data-[state=open]:border-ring data-[state=open]:ring-[3px] data-[state=open]:ring-ring/30',
+            className,
+          )}
+        >
+          <span className="truncate">{current?.label ?? value}</span>
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-[var(--radix-dropdown-menu-trigger-width)]">
+        {options.map((o) => (
+          <DropdownMenuItem
+            key={o.value}
+            aria-label={o.hint}
+            onSelect={() => {
+              if (o.value !== value) onChange(o.value);
+            }}
+            className="text-[12px]"
+          >
+            <span className="flex-1">{o.label}</span>
+            <Check className={cn('h-3.5 w-3.5 text-primary', o.value !== value && 'invisible')} />
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** Decimal places in `step`, so stepping 0.05 never yields 1.1500000000000001. */
+function stepPrecision(step: number): number {
+  const text = String(step);
+  const dot = text.indexOf('.');
+  return dot < 0 ? 0 : text.length - dot - 1;
+}
+
+/**
+ * Number field with its own stepper buttons (the native spinner is hidden).
+ * Commits on blur / Enter / step; out-of-range entries are clamped before they
+ * reach main's validator. Esc reverts the draft.
+ */
 export function NumberCommitInput({
   value,
   min,
@@ -450,33 +549,93 @@ export function NumberCommitInput({
   unit?: string;
   onCommit: (v: number) => void;
 }): JSX.Element {
+  const { t } = useTranslation();
+  const [draft, setDraft] = useState(String(value));
+  const [focused, setFocused] = useState(false);
+  const precision = stepPrecision(step);
+
+  useEffect(() => {
+    if (!focused) setDraft(String(value));
+  }, [value, focused]);
+
+  const clamp = (n: number): number => Math.min(max, Math.max(min, Number(n.toFixed(precision))));
+  const commit = (n: number): void => {
+    const v = clamp(n);
+    setDraft(String(v));
+    if (v !== value) onCommit(v);
+  };
+  const commitDraft = (): void => {
+    const parsed = Number.parseFloat(draft);
+    if (Number.isFinite(parsed)) commit(parsed);
+    else setDraft(String(value));
+  };
+  const nudge = (dir: 1 | -1): void => {
+    const parsed = Number.parseFloat(draft);
+    commit((Number.isFinite(parsed) ? parsed : value) + dir * step);
+  };
+
+  const stepButton = (dir: 1 | -1): JSX.Element => {
+    const disabled = dir > 0 ? value >= max : value <= min;
+    const Icon = dir > 0 ? ChevronUp : ChevronDown;
+    return (
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label={t(dir > 0 ? 'settings.increase' : 'settings.decrease')}
+        disabled={disabled}
+        // Keep focus in the field so a step mid-edit doesn't trigger a blur commit first.
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => nudge(dir)}
+        className="flex flex-1 items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-30"
+      >
+        <Icon className="h-3 w-3" />
+      </button>
+    );
+  };
+
   return (
-    <div className="inline-flex items-center gap-2">
-      <Input
-        type="number"
-        className="h-8 w-24 text-right tabular-nums"
-        defaultValue={value}
-        key={value} // snap back to broadcast value after a rejected commit
-        min={min}
-        max={max}
-        step={step}
-        onBlur={(e) => {
-          const parsed = Number.parseFloat(e.target.value);
-          // Clamp here so an out-of-range entry never reaches main's validator.
-          const v = Number.isFinite(parsed) ? Math.min(max, Math.max(min, parsed)) : value;
-          e.target.value = String(v);
-          if (v !== value) onCommit(v);
+    <div
+      className={cn(
+        CONTROL_BOX,
+        CONTROL_WIDTH,
+        'group inline-flex items-stretch overflow-hidden bg-background transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/30',
+      )}
+    >
+      <input
+        type="text"
+        inputMode="decimal"
+        value={draft}
+        spellCheck={false}
+        className="min-w-0 flex-1 bg-transparent pl-2.5 pr-1 text-right tabular-nums text-foreground outline-none"
+        onChange={(e) => setDraft(e.target.value)}
+        onFocus={() => setFocused(true)}
+        onBlur={() => {
+          setFocused(false);
+          commitDraft();
         }}
         onKeyDown={(e) => {
           if (e.key === 'Enter') e.currentTarget.blur();
-          if (e.key === 'Escape') {
-            // Revert before blurring so onBlur sees the original value.
-            e.currentTarget.value = String(value);
-            e.currentTarget.blur();
+          else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            nudge(1);
+          } else if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            nudge(-1);
+          } else if (e.key === 'Escape') {
+            const field = e.currentTarget;
+            setDraft(String(value));
+            // Blur after the revert renders, so the blur commit is a no-op.
+            requestAnimationFrame(() => field.blur());
           }
         }}
       />
-      {unit && <span className="w-6 text-xs text-muted-foreground">{unit}</span>}
+      {/* Unit sits inside the box so every control shares the same right edge. */}
+      {unit && <span className="flex items-center pr-2 text-muted-foreground">{unit}</span>}
+      <div className="flex w-5 flex-col border-l border-input opacity-60 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+        {stepButton(1)}
+        <div className="h-px bg-input" />
+        {stepButton(-1)}
+      </div>
     </div>
   );
 }

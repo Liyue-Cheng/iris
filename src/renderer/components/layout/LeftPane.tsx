@@ -58,7 +58,9 @@ import {
 } from '@renderer/components/ui/lucide-dynamic-icon';
 import { runProjectToolbarAction } from '@renderer/lib/project-command-actions';
 import { alertDialog } from '@renderer/components/ui/confirm-dialog';
-import { useLeftPanePrefs } from '@renderer/lib/left-pane-prefs';
+import { useLeftPanePrefs, type LeftPaneMode } from '@renderer/lib/left-pane-prefs';
+import { useSettings } from '@renderer/stores/settings-store';
+import { RunningSessionsPanel } from './RunningSessionsPanel';
 
 function EmptyState({ children }: { children: React.ReactNode }): JSX.Element {
   return (
@@ -226,6 +228,122 @@ export function LeftPane(): JSX.Element {
     }
   };
 
+  // Left-pane presentation settings (Appearance → Left pane).
+  const leftPaneSettings = useSettings()?.appearance.leftPane;
+  const viewsLayout = leftPaneSettings?.headerLayout === 'views';
+  const showNewWorkspace = leftPaneSettings?.showNewWorkspace ?? true;
+  // The compact layout only shows a query while its row is open. A query typed
+  // in the tool-row layout's box would otherwise keep filtering unseen after
+  // switching back, so drop it.
+  useEffect(() => {
+    if (!viewsLayout && !filterOpen && filter !== '') lensPrefs.setFilter('');
+  }, [viewsLayout, filterOpen, filter]);
+  // Sort and filter act on the document / file list only.
+  const toolsApply = !gitOpen && phase === 'ready' && !!scan?.hasIris;
+
+  const switchMode = (next: LeftPaneMode): void => {
+    void projectStore.setLeftPaneMode(next).catch((err) => {
+      console.warn('[left-pane] view switch failed', err);
+    });
+  };
+
+  const sortButton = (disabled: boolean): JSX.Element => (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-7 w-7 shrink-0"
+          aria-label={sortLabel}
+          disabled={disabled}
+          onClick={() => lensPrefs.toggleSort()}
+        >
+          {sort === 'mtime' ? <Clock className="!size-4" /> : <ArrowDownAZ className="!size-4" />}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{sortLabel}</TooltipContent>
+    </Tooltip>
+  );
+
+  // Tool-row layout only: the filter box is always there — type straight into
+  // it. Quiet until used: no fill at rest, a fill on hover, a border on focus.
+  // px-[5px] + the 1px border puts the 16px icon on the header icons' column.
+  const filterBox = (
+    <label className="flex h-7 min-w-0 flex-1 cursor-text items-center gap-1.5 rounded-md border border-transparent px-[5px] hover:bg-muted focus-within:border-ring">
+      <Search className="size-4 shrink-0 text-muted-foreground" />
+      <input
+        value={filter}
+        placeholder={t(filesOpen ? 'layout.fileFilterPlaceholder' : 'layout.filterPlaceholder')}
+        aria-label={filterLabel}
+        onChange={(e) => lensPrefs.setFilter(e.target.value.toLowerCase())}
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape') return;
+          lensPrefs.setFilter('');
+          e.currentTarget.blur();
+        }}
+        className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-muted-foreground/60"
+      />
+      {filter !== '' && (
+        <button
+          type="button"
+          aria-label={t('common.clear')}
+          onClick={() => lensPrefs.setFilter('')}
+          className="shrink-0 rounded-sm p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          <X className="size-3.5" />
+        </button>
+      )}
+    </label>
+  );
+
+  // Files and Git are toggles in both layouts: a second click returns to documents.
+  const filesButton = (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          className={cn('h-7 w-7', filesOpen && 'bg-accent text-accent-foreground')}
+          aria-label={t('layout.fileTree')}
+          aria-pressed={filesOpen}
+          onClick={() => switchMode(filesOpen ? 'documents' : 'files')}
+        >
+          <Files className="!size-4" />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{t('layout.fileTree')}</TooltipContent>
+    </Tooltip>
+  );
+
+  const gitButton = (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          disabled={phase !== 'ready'}
+          className={cn(
+            'relative h-7 w-7',
+            gitOpen && 'bg-accent text-accent-foreground',
+            (gitLoading || gitPending) && 'text-primary',
+          )}
+          aria-label={t('layout.gitAria', { branch: gitBranch })}
+          aria-pressed={gitOpen}
+          aria-busy={gitLoading || !!gitPending}
+          onClick={() => switchMode(gitOpen ? 'documents' : 'git')}
+        >
+          <GitBranch className={cn('!size-4', (gitLoading || gitPending) && 'animate-pulse')} />
+          <CountBadge count={gitCount} />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>
+        {gitSnapshot?.branch
+          ? t('layout.gitSummary', { branch: gitSnapshot.branch, count: gitCount })
+          : t('git.sourceControl')}
+      </TooltipContent>
+    </Tooltip>
+  );
+
   return (
     <div className="flex h-full flex-col">
       {/*
@@ -233,7 +351,10 @@ export function LeftPane(): JSX.Element {
         tree's interactive root node (and always-visible in the title-bar crumb),
         so the name is NOT repeated here — that collapsed the stacked "iris ×3".
       */}
-      <div className="flex h-11 shrink-0 items-center gap-1 px-2">
+      {/* Views layout: pr-[13px] puts the rightmost 28px button's center 27px from
+          the pane edge — the same column as the tool row's sort button and the
+          tree's "+" buttons (see the tool row comment below). */}
+      <div className={cn('flex h-11 shrink-0 items-center gap-1', viewsLayout ? 'pl-2 pr-[13px]' : 'px-2')}>
         <div className="flex items-center">
           <DropdownMenu onOpenChange={(open) => open && void refreshRecentProjects()}>
             <Tooltip>
@@ -302,44 +423,26 @@ export function LeftPane(): JSX.Element {
           </DropdownMenu>
           {phase === 'ready' && scan?.hasIris && (
             <>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-7 w-7"
-                    onClick={() => setWsOpen(true)}
-                  >
-                    <FolderPlus className="!size-4" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>{t('layout.newWorkspaceHuman')}</TooltipContent>
-              </Tooltip>
-              {hasLens && (
+              {showNewWorkspace && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-7 w-7"
+                      onClick={() => setWsOpen(true)}
+                    >
+                      <FolderPlus className="!size-4" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>{t('layout.newWorkspaceHuman')}</TooltipContent>
+                </Tooltip>
+              )}
+              {!viewsLayout && hasLens && (
                 <>
                   {/* Sort and filter only apply to documents/files; in Git view they stay
                       in place but disabled so the buttons after them don't shift. */}
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-7 w-7"
-                        aria-label={sortLabel}
-                        disabled={gitOpen}
-                        onClick={() => lensPrefs.toggleSort()}
-                      >
-                        {sort === 'mtime' ? (
-                          <Clock className="!size-4" />
-                        ) : (
-                          <ArrowDownAZ className="!size-4" />
-                        )}
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      {sortLabel}
-                    </TooltipContent>
-                  </Tooltip>
+                  {sortButton(gitOpen)}
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <Button
@@ -359,26 +462,21 @@ export function LeftPane(): JSX.Element {
                     </TooltipTrigger>
                     <TooltipContent>{filterLabel}</TooltipContent>
                   </Tooltip>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className={cn('h-7 w-7', filesOpen && 'bg-accent text-accent-foreground')}
-                        aria-label={t('layout.fileTree')}
-                        aria-pressed={filesOpen}
-                        onClick={() => {
-                          void projectStore.setLeftPaneMode(filesOpen ? 'documents' : 'files').catch((err) => {
-                            console.warn('[left-pane] file tree refresh failed', err);
-                          });
-                        }}
-                      >
-                        <Files className="!size-4" />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>{t('layout.fileTree')}</TooltipContent>
-                  </Tooltip>
+                  {filesButton}
                 </>
+              )}
+              {viewsLayout && (
+                // Documents is the resting view and has no button of its own:
+                // Files and Git light up while open, and a second click goes
+                // back to documents. Both keep their place in every view.
+                <div
+                  role="group"
+                  aria-label={t('layout.leftPaneViews')}
+                  className="ml-1 flex items-center gap-px"
+                >
+                  {hasLens && filesButton}
+                  {gitButton}
+                </div>
               )}
               {hasLens && (
                 <Tooltip>
@@ -388,6 +486,7 @@ export function LeftPane(): JSX.Element {
                       size="icon"
                       className={cn(
                         'relative h-7 w-7',
+                        viewsLayout && 'ml-1',
                         view.kind === 'todos' && 'bg-accent text-accent-foreground',
                       )}
                       aria-label={t('layout.todosHint')}
@@ -401,47 +500,15 @@ export function LeftPane(): JSX.Element {
                   <TooltipContent>{t('layout.todosHint')}</TooltipContent>
                 </Tooltip>
               )}
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    disabled={phase !== 'ready'}
-                    className={cn(
-                      'relative h-7 w-7',
-                      gitOpen && 'bg-accent text-accent-foreground',
-                      (gitLoading || gitPending) && 'text-primary',
-                    )}
-                    aria-label={t('layout.gitAria', { branch: gitBranch })}
-                    aria-busy={gitLoading || !!gitPending}
-                    onClick={() => {
-                      void projectStore.setLeftPaneMode(gitOpen ? 'documents' : 'git').catch((err) => {
-                        console.warn('[left-pane] git view refresh failed', err);
-                      });
-                    }}
-                  >
-                    <GitBranch
-                      className={cn(
-                        '!size-4',
-                        (gitLoading || gitPending) && 'animate-pulse',
-                      )}
-                    />
-                    <CountBadge count={gitCount} />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  {gitSnapshot?.branch
-                    ? t('layout.gitSummary', { branch: gitSnapshot.branch, count: gitCount })
-                    : t('git.sourceControl')}
-                </TooltipContent>
-              </Tooltip>
+              {!viewsLayout && gitButton}
             </>
           )}
         </div>
         <ProjectToolbarActions />
       </div>
 
-      {!gitOpen && phase === 'ready' && scan?.hasIris && filterOpen && (
+      {/* Compact layout: unchanged — the magnifier opens this row. */}
+      {!viewsLayout && toolsApply && filterOpen && (
         <div className="flex h-8 shrink-0 items-center gap-1 px-2">
           <Search className="size-3.5 shrink-0 text-muted-foreground" />
           <input
@@ -468,12 +535,28 @@ export function LeftPane(): JSX.Element {
         </div>
       )}
 
+      {/* Tool-row layout: view-local tools belong to the list below, so they
+          switch with it; the header row above never changes shape between views.
+          The row's pr-[13px] centers the sort icon on the tree's "+" column:
+          10px reserved scrollbar gutter + LensTree px-1 + row pr-1 + half the
+          18px "+" button = 27px = 13px + half of the 28px sort button
+          (13 = 10 + 4 + 4 + 9 − 14). */}
+      {viewsLayout && toolsApply && (
+        <div className="flex h-9 shrink-0 items-center gap-1 pb-1 pl-2 pr-[13px]">
+          {filterBox}
+          {sortButton(false)}
+        </div>
+      )}
+
       {gitOpen ? (
         <div className="min-h-0 flex-1">
           <SourceControlPanel mode="view" refreshOnReady={false} />
         </div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        // Views layout always reserves the scrollbar gutter, so the tree's "+"
+        // column (and the sort button aligned to it) does not shift when the
+        // list starts or stops overflowing.
+        <div className={cn('min-h-0 flex-1 overflow-y-auto', viewsLayout && '[scrollbar-gutter:stable]')}>
           {phase === 'idle' && (
             <EmptyState>
               <p>{t('layout.startOpenProject')}</p>
@@ -551,6 +634,8 @@ export function LeftPane(): JSX.Element {
           )}
         </div>
       )}
+
+      <RunningSessionsPanel />
 
       <InitDialog
         open={initOpen}

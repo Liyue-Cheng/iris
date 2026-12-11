@@ -21,10 +21,13 @@ export interface LeftPaneProjectPrefs {
   directories: Readonly<Record<string, boolean>>;
   /** Expanded External directories, keyed by externalDirKey(). Open-only. */
   external: Readonly<Record<string, boolean>>;
+  /** Running-sessions area at the bottom of the pane is collapsed. */
+  runningCollapsed?: boolean;
 }
 
 interface StoredProjectPrefs {
   mode?: LeftPaneMode;
+  runningCollapsed?: boolean;
   workspaces?: Record<string, boolean>;
   types?: Record<string, boolean>;
   sections?: Record<string, boolean>;
@@ -78,6 +81,7 @@ function load(storage: StorageLike | undefined): Record<string, StoredProjectPre
         const candidate = value as Record<string, unknown>;
         return [[projectRoot, {
           ...(isMode(candidate.mode) ? { mode: candidate.mode } : {}),
+          ...(candidate.runningCollapsed === true ? { runningCollapsed: true } : {}),
           workspaces: booleanRecord(candidate.workspaces),
           types: booleanRecord(candidate.types),
           sections: booleanRecord(candidate.sections),
@@ -108,6 +112,7 @@ export function externalDirKey(workspacePath: string, storedPath: string, childP
 
 function hasStoredValues(prefs: StoredProjectPrefs): boolean {
   return prefs.mode !== undefined ||
+    prefs.runningCollapsed === true ||
     Object.keys(prefs.workspaces ?? {}).length > 0 ||
     Object.keys(prefs.types ?? {}).length > 0 ||
     Object.keys(prefs.sections ?? {}).length > 0 ||
@@ -227,6 +232,12 @@ export class LeftPanePrefsStore {
     this.replace(projectRoot, mode === 'documents' ? withoutMode : { ...withoutMode, mode });
   }
 
+  setRunningCollapsed(projectRoot: string, collapsed: boolean): void {
+    const current = this.projects[projectRoot] ?? {};
+    const { runningCollapsed: _current, ...rest } = current;
+    this.replace(projectRoot, collapsed ? { ...rest, runningCollapsed: true } : rest);
+  }
+
   setWorkspaceOpen(
     projectRoot: string,
     workspacePath: string,
@@ -311,6 +322,7 @@ export class LeftPanePrefsStore {
   private replace(projectRoot: string, prefs: StoredProjectPrefs): void {
     const normalized: StoredProjectPrefs = {
       ...(prefs.mode ? { mode: prefs.mode } : {}),
+      ...(prefs.runningCollapsed ? { runningCollapsed: true } : {}),
       workspaces: prefs.workspaces ?? {},
       types: prefs.types ?? {},
       sections: prefs.sections ?? {},

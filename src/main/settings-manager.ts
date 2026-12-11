@@ -17,6 +17,7 @@ import {
   type AgentConfig,
   type DeepPartial,
   type LocalePreference,
+  RUNNING_SESSION_KINDS,
   type Settings,
   type ThemeId,
 } from '@shared/types';
@@ -59,6 +60,24 @@ export const DEFAULT_SETTINGS: Settings = {
     terminalFontSize: 13,
     terminalLineHeight: 1.2,
     uiZoom: 1.0,
+    leftPane: {
+      headerLayout: 'compact',
+      showNewWorkspace: true,
+      runningSessions: {
+        enabled: true,
+        include: {
+          blocked: true,
+          working: true,
+          idle: false,
+          error: false,
+          done: false,
+          unreportedActive: false,
+          unreportedIdle: false,
+        },
+        show: 'hidden',
+        maxRows: 5,
+      },
+    },
   },
   behavior: {
     restoreProjectsOnStartup: false,
@@ -103,6 +122,7 @@ export const DEFAULT_SETTINGS: Settings = {
     onDone: true,
     doneMinSeconds: 30,
     flashTaskbar: true,
+    sound: true,
   },
   advanced: {
     activeIdleThresholdSeconds: 2,
@@ -398,14 +418,14 @@ export function validateSettings(s: Settings): void {
       { field: 'appearance.theme', got: s.appearance.theme, allowed: VALID_THEMES },
     );
   }
-  if (!['cards', 'layered', 'columns'].includes(s.appearance.paneStyle)) {
+  if (!['cards', 'layered', 'columns', 'floating'].includes(s.appearance.paneStyle)) {
     throw new SettingsError(
       'InvalidSettings',
-      `appearance.paneStyle="${s.appearance.paneStyle}" must be cards, layered or columns`,
+      `appearance.paneStyle="${s.appearance.paneStyle}" must be cards, layered, columns or floating`,
       {
         field: 'appearance.paneStyle',
         got: s.appearance.paneStyle,
-        allowed: ['cards', 'layered', 'columns'],
+        allowed: ['cards', 'layered', 'columns', 'floating'],
       },
     );
   }
@@ -433,6 +453,50 @@ export function validateSettings(s: Settings): void {
     throw new SettingsError(
       'InvalidSettings',
       `appearance.uiZoom=${zoom} out of range [0.75, 1.5]`,
+    );
+  }
+  const leftPane = s.appearance.leftPane;
+  if (!leftPane || typeof leftPane !== 'object') {
+    throw new SettingsError('InvalidSettings', 'appearance.leftPane must be an object');
+  }
+  if (!['compact', 'views'].includes(leftPane.headerLayout)) {
+    throw new SettingsError(
+      'InvalidSettings',
+      `appearance.leftPane.headerLayout="${leftPane.headerLayout}" must be compact or views`,
+    );
+  }
+  if (typeof leftPane.showNewWorkspace !== 'boolean') {
+    throw new SettingsError('InvalidSettings', 'appearance.leftPane.showNewWorkspace must be a boolean');
+  }
+  const running = leftPane.runningSessions;
+  if (!running || typeof running !== 'object') {
+    throw new SettingsError('InvalidSettings', 'appearance.leftPane.runningSessions must be an object');
+  }
+  if (typeof running.enabled !== 'boolean') {
+    throw new SettingsError('InvalidSettings', 'appearance.leftPane.runningSessions.enabled must be a boolean');
+  }
+  const include = running.include;
+  if (!include || typeof include !== 'object' || Array.isArray(include)) {
+    throw new SettingsError('InvalidSettings', 'appearance.leftPane.runningSessions.include must be an object');
+  }
+  for (const kind of RUNNING_SESSION_KINDS) {
+    if (typeof include[kind] !== 'boolean') {
+      throw new SettingsError(
+        'InvalidSettings',
+        `appearance.leftPane.runningSessions.include.${kind} must be a boolean`,
+      );
+    }
+  }
+  if (!['hidden', 'all'].includes(running.show)) {
+    throw new SettingsError(
+      'InvalidSettings',
+      `appearance.leftPane.runningSessions.show="${running.show}" must be hidden or all`,
+    );
+  }
+  if (!Number.isInteger(running.maxRows) || running.maxRows < 1 || running.maxRows > 20) {
+    throw new SettingsError(
+      'InvalidSettings',
+      `appearance.leftPane.runningSessions.maxRows=${running.maxRows} out of range [1, 20]`,
     );
   }
   if (typeof s.behavior.restoreProjectsOnStartup !== 'boolean') {
@@ -624,7 +688,7 @@ export function validateSettings(s: Settings): void {
   if (!notifications || typeof notifications !== 'object' || Array.isArray(notifications)) {
     throw new SettingsError('InvalidSettings', 'notifications must be an object');
   }
-  for (const key of ['enabled', 'onAttention', 'onError', 'onDone', 'flashTaskbar'] as const) {
+  for (const key of ['enabled', 'onAttention', 'onError', 'onDone', 'flashTaskbar', 'sound'] as const) {
     if (typeof notifications[key] !== 'boolean') {
       throw new SettingsError('InvalidSettings', `notifications.${key} must be a boolean`);
     }

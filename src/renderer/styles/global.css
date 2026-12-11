@@ -1033,9 +1033,8 @@ button:focus-visible .iris-status-badge {
  *   --theme-font-ui       sidebars, buttons, document body
  *   --theme-font-heading  document headings (defaults to the UI font)
  *
- * Resolution at the use sites: settings.appearance.uiFontFamily (exposed as
- * --ui-font-family on <body>, only when non-empty) > theme font > default
- * below. Code / editor monospace fonts stay outside the theme on purpose.
+ * Resolution at the use sites: --ui-font-family (unset; the UI-font setting
+ * was removed) > theme font > default below. Code / editor monospace fonts stay outside the theme on purpose.
  *
  * To give a theme its own font, override the tokens in a per-theme block in
  * the "Per-theme fonts" section below. No theme sets one yet.
@@ -1663,3 +1662,14 @@ button:focus-visible .iris-status-badge {
 .mac-caption:focus-visible > svg { opacity: 1; }
 .mac-caption:active::before { filter: brightness(0.85); }
 .mac-caption-group[data-focused='false']:not(:hover) .mac-caption::before { background: #a8a8a8; }
+
+/* Native number spinners are unstyled; Iris number fields draw their own
+   steppers (settings NumberCommitInput) or none at all. */
+input[type='number']::-webkit-outer-spin-button,
+input[type='number']::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type='number'] {
+  -moz-appearance: textfield;
+}

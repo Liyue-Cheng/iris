@@ -27,7 +27,12 @@
  *     document header is the first row. All three columns are flush and
  *     full-height with one always-visible 1px seam in each gap, so the seams
  *     run through the title row to the window's top edge. The left/right
- *     columns therefore keep their own header rows as the SECOND row.
+ *     columns therefore keep their own header rows as the SECOND row;
+ *   - 'floating' (issue 2026-12-11-实现新新的布局方式2) is layered with the
+ *     WHOLE right area (document + terminal, or the todo list) raised as one
+ *     sheet: no divider beside the left pane (the sheet's border is the
+ *     handle) and a hairline between document and terminal inside it. The
+ *     collection browser keeps the layered framing there.
  *
  * The class decisions live in lib/pane-layout.ts, not in this file, so each
  * style stays independently testable.
@@ -56,9 +61,12 @@ import {
   backdropClass,
   paneFrameInnerClass,
   paneFrameOuterClass,
+  rightAreaInnerClass,
+  rightAreaOuterClass,
   seamProps,
   type PaneColumnEdge,
   type PaneRole,
+  type SeamLane,
 } from '@renderer/lib/pane-layout';
 import { projectStore, useProject, type MiddleView } from '@renderer/stores/project-store';
 import { usePaneStyle } from '@renderer/stores/settings-store';
@@ -148,8 +156,16 @@ function PaneColumn({
  *  (issue 2026-11-30-取消分层模式右边的分割线). Between cards the gutter
  *  separates them and the default hover hairline stays. The columns style
  *  keeps one always-visible hairline in every gap. */
-function Seam({ paneStyle, bothFlat }: { paneStyle: PaneStyle; bothFlat: boolean }): JSX.Element {
-  const { edge, className } = seamProps(paneStyle, bothFlat);
+function Seam({
+  paneStyle,
+  bothFlat,
+  lane = 'outer',
+}: {
+  paneStyle: PaneStyle;
+  bothFlat: boolean;
+  lane?: SeamLane;
+}): JSX.Element {
+  const { edge, className } = seamProps(paneStyle, bothFlat, lane);
   return <ResizableHandle edge={edge} className={className} />;
 }
 
@@ -199,7 +215,7 @@ function RightArea({
               <MiddlePane />
             </PaneColumn>
           </ResizablePanel>
-          <Seam paneStyle={paneStyle} bothFlat={false} />
+          <Seam paneStyle={paneStyle} bothFlat={false} lane="inner" />
         </>
       )}
       <ResizablePanel id="doc-terminal" order={2} defaultSize={isDoc ? 36 : 100} minSize={24} className="p-0">
@@ -281,7 +297,10 @@ export function ThreePane(): JSX.Element {
   const paneStyle = usePaneStyle();
 
   if (view.kind === 'collection') {
-    return <DocumentCollectionShell paneStyle={paneStyle} />;
+    // The collection browser is already "flat list + raised detail"; the
+    // floating style frames it exactly like layered.
+    const collectionStyle = paneStyle === 'floating' ? 'layered' : paneStyle;
+    return <DocumentCollectionShell paneStyle={collectionStyle} />;
   }
 
   // ONE outer group for every main view (doc / hub / todos): the left panel
@@ -300,7 +319,13 @@ export function ThreePane(): JSX.Element {
       </ResizablePanel>
       <Seam paneStyle={paneStyle} bothFlat={leftSeamFlat} />
       <ResizablePanel id="shell-right" order={2} defaultSize={75} minSize={30} className="p-0">
-        <RightArea view={view} paneStyle={paneStyle} />
+        {/* Rendered on every style (classes only change) so toggling the
+            floating sheet never remounts the live terminal inside. */}
+        <div className={rightAreaOuterClass(paneStyle)}>
+          <div className={rightAreaInnerClass(paneStyle)}>
+            <RightArea view={view} paneStyle={paneStyle} />
+          </div>
+        </div>
       </ResizablePanel>
     </ResizablePanelGroup>
   );

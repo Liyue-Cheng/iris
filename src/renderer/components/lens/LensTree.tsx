@@ -128,6 +128,7 @@ import { ExternalSection } from './ExternalSection';
 import { projectStore, useProject } from '@renderer/stores/project-store';
 import { compareDisplayText } from '@renderer/lib/locale';
 import { sessionViewStore, useSelectedSessionView } from '@renderer/stores/session-view-store';
+import { matchesFilter, workspaceContentOpen } from '@renderer/lib/lens-visibility';
 import {
   aggregateSessionBadge,
   sessionProjectionAnchorKey,
@@ -169,28 +170,6 @@ function sortDocs(docs: IrisDoc[], sort: LensSort): IrisDoc[] {
     out.sort((a, b) => compareDisplayText(docDisplayTitle(a), docDisplayTitle(b)));
   }
   return out;
-}
-
-/** Text filter over file name + display title (case-insensitive). */
-function matchesFilter(doc: IrisDoc, filter: string): boolean {
-  if (filter === '') return true;
-  return (
-    doc.name.toLowerCase().includes(filter) ||
-    docDisplayTitle(doc).toLowerCase().includes(filter)
-  );
-}
-
-/** A document or its section name matches the text filter. */
-function matchesLensFilter(doc: IrisDoc, filter: string): boolean {
-  return matchesFilter(doc, filter) || sectionMatchesFilter(doc.sectionPath, filter);
-}
-
-/** Whether a workspace holds anything the current text filter keeps. */
-function workspaceHasFilterHit(ws: IrisWorkspace, filter: string): boolean {
-  return (
-    ws.docs.some((doc) => matchesLensFilter(doc, filter)) ||
-    ws.sections.some((section) => sectionMatchesFilter(section.path, filter))
-  );
 }
 
 interface LensActions {
@@ -1264,8 +1243,7 @@ function WorkspaceSection({ ws }: { ws: IrisWorkspace }): JSX.Element {
   const workspacePath = ws.path;
   // While searching, a folded workspace with hits opens for the duration —
   // like types and sections do; the stored fold returns with an empty query.
-  const sectionsOpen =
-    (filter !== '' && workspaceHasFilterHit(ws, filter)) || (prefs.workspaces[workspacePath] ?? isDefault);
+  const sectionsOpen = workspaceContentOpen(ws, prefs, filter);
   const toggleSections = (): void => {
     if (scope) leftPanePrefs.setWorkspaceOpen(scope.root, workspacePath, isDefault, !sectionsOpen);
   };
