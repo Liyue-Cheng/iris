@@ -7,7 +7,7 @@ import { useSettings } from '@renderer/stores/settings-store';
 import {
   Notice,
   PanelHeader,
-  Segmented,
+  SelectMenu,
   SettingGroup,
   SettingRow,
   ToggleSwitch,
@@ -115,16 +115,15 @@ export function NotificationsPanel({ setError }: { setError: SetError }): JSX.El
           />
         </SettingRow>
         <SettingRow label={t('settings.notifyDoneMin')} hint={t('settings.notifyDoneMinHint')}>
-          <fieldset disabled={!enabled || !(notifications?.onDone ?? true)} className="disabled:pointer-events-none disabled:opacity-50">
-            <Segmented
-              value={String(doneMin)}
-              options={doneMinOptions.map((seconds) => ({
-                value: String(seconds),
-                label: durationLabel(seconds),
-              }))}
-              onChange={(v) => void updateSettings({ notifications: { doneMinSeconds: Number(v) } }, setError)}
-            />
-          </fieldset>
+          <SelectMenu
+            disabled={!enabled || !(notifications?.onDone ?? true)}
+            value={String(doneMin)}
+            options={doneMinOptions.map((seconds) => ({
+              value: String(seconds),
+              label: durationLabel(seconds),
+            }))}
+            onChange={(v) => void updateSettings({ notifications: { doneMinSeconds: Number(v) } }, setError)}
+          />
         </SettingRow>
         <SettingRow label={t('settings.notifyFlash')} hint={t('settings.notifyFlashHint')}>
           <ToggleSwitch

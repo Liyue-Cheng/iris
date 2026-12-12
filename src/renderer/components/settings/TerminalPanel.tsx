@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { useSettings } from '@renderer/stores/settings-store';
+import { getXtermTheme } from '@renderer/theme/xterm-themes';
 import {
   CommitInput,
   NumberCommitInput,
@@ -12,16 +13,47 @@ import {
   type SetError,
 } from './primitives';
 
+/** A static type specimen using the terminal palette. No shell is started. */
+function TerminalSample(): JSX.Element {
+  const appearance = useSettings()?.appearance;
+  const colors = getXtermTheme(appearance?.theme);
+  return (
+    <div
+      aria-hidden
+      className="flex select-none flex-wrap items-center justify-between gap-3 rounded-b-xl px-[18px] py-4"
+      style={{
+        backgroundColor: colors.background,
+        color: colors.foreground,
+        fontFamily: appearance?.terminalFontFamily || 'monospace',
+        fontSize: appearance?.terminalFontSize,
+        lineHeight: appearance?.terminalLineHeight,
+      }}
+    >
+      <div>
+        <span style={{ color: colors.blue }}>~/iris</span>{' '}
+        <span style={{ color: colors.green }}>❯</span> echo <span style={{ color: colors.magenta }}>"Hello, Iris!"</span>
+        <br />
+        Hello, Iris!
+      </div>
+      <div className="flex gap-1.5">
+        {(['red', 'yellow', 'green', 'cyan', 'blue', 'magenta'] as const).map((color) => (
+          <span key={color} className="size-3 rounded-[3px]" style={{ backgroundColor: colors[color] }} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function TerminalPanel({ setError }: { setError: SetError }): JSX.Element {
   const { t } = useTranslation();
   const settings = useSettings();
 
   return (
     <div>
-      <PanelHeader heading={t('settings.terminal')} description={t('settings.terminalDescription')} />
+      <PanelHeader heading={t('settings.terminal')} />
 
       <SettingGroup title={t('settings.fonts')}>
-        <SettingRow label={t('settings.terminalFont')} hint={t('settings.terminalFontHint')} stack>
+        <SettingRow label={t('settings.terminalFont')} stack>
           <CommitInput
             mono
             value={settings?.appearance.terminalFontFamily ?? ''}
@@ -36,19 +68,22 @@ export function TerminalPanel({ setError }: { setError: SetError }): JSX.Element
             max={24}
             step={1}
             unit="px"
-            onCommit={(v) => void updateSettings({ appearance: { terminalFontSize: v } }, setError)}
+            setError={setError}
+            patch={(terminalFontSize) => ({ appearance: { terminalFontSize } })}
           />
         </SettingRow>
-        <SettingRow label={t('settings.terminalLineHeight')} hint={t('settings.terminalLineHeightHint')}>
+        <SettingRow label={t('settings.terminalLineHeight')}>
           <NumberCommitInput
             value={settings?.appearance.terminalLineHeight ?? 1.2}
             min={1.0}
             max={2.0}
             step={0.1}
             unit="×"
-            onCommit={(v) => void updateSettings({ appearance: { terminalLineHeight: v } }, setError)}
+            setError={setError}
+            patch={(terminalLineHeight) => ({ appearance: { terminalLineHeight } })}
           />
         </SettingRow>
+        <TerminalSample />
       </SettingGroup>
 
       <SettingGroup title={t('settings.behavior')}>
@@ -100,7 +135,7 @@ export function AdvancedPanel({ setError }: { setError: SetError }): JSX.Element
 
   return (
     <div>
-      <PanelHeader heading={t('settings.advanced')} description={t('settings.advancedDescription')} />
+      <PanelHeader heading={t('settings.advanced')} />
 
       <SettingGroup title={t('settings.behavior')}>
         <SettingRow label={t('settings.restoreProjects')} hint={t('settings.restoreProjectsHint')}>
@@ -128,7 +163,8 @@ export function AdvancedPanel({ setError }: { setError: SetError }): JSX.Element
             max={60}
             step={0.1}
             unit="s"
-            onCommit={(v) => void updateSettings({ advanced: { activeIdleThresholdSeconds: v } }, setError)}
+            setError={setError}
+            patch={(activeIdleThresholdSeconds) => ({ advanced: { activeIdleThresholdSeconds } })}
           />
         </SettingRow>
       </SettingGroup>

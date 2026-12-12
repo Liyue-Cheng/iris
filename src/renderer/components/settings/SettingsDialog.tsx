@@ -17,23 +17,26 @@
  * case in CategoryPanel. New persisted fields first go into Settings +
  * DEFAULT_SETTINGS + validateSettings (src/main/settings-manager.ts).
  */
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import {
   Bell,
-  Bot,
+  Blocks,
   FileText,
   FolderCog,
   Info,
-  KeyRound,
   Palette,
+  Rocket,
   ScrollText,
+  SlidersHorizontal,
   SquareTerminal,
   Wrench,
   X,
 } from 'lucide-react';
 import { DialogOverlay, DialogPortal } from '@renderer/components/ui/dialog';
+import { OverflowTooltip } from '@renderer/components/ui/tooltip';
+import { IrisMark } from '@renderer/components/layout/IrisMark';
 import { useProject } from '@renderer/stores/project-store';
 import { editorStore } from '@renderer/stores/editor-store';
 import { runUserAction } from '@renderer/lib/action-runtime';
@@ -128,10 +131,10 @@ const NAV: Array<{
       { id: 'appearance', icon: Palette, labelKey: 'settings.appearance' },
       { id: 'editor', icon: FileText, labelKey: 'settings.editorGroup' },
       { id: 'terminal', icon: SquareTerminal, labelKey: 'settings.terminal' },
-      { id: 'agents', icon: Bot, labelKey: 'settings.agents' },
-      { id: 'iris-agent', icon: KeyRound, labelKey: 'settings.irisAgent' },
+      { id: 'agents', icon: Rocket, labelKey: 'settings.agents' },
+      { id: 'iris-agent', icon: Blocks, labelKey: 'settings.irisAgent' },
       { id: 'notifications', icon: Bell, labelKey: 'settings.notifications' },
-      { id: 'advanced', icon: Wrench, labelKey: 'settings.advanced' },
+      { id: 'advanced', icon: SlidersHorizontal, labelKey: 'settings.advanced' },
     ],
   },
   {
@@ -164,14 +167,14 @@ function NavItem({
       disabled={disabled}
       onClick={onClick}
       className={cn(
-        'flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[13px] transition-colors disabled:pointer-events-none disabled:opacity-40',
+        'flex min-h-9 w-full items-center gap-3 rounded-lg px-3 py-1.5 text-left text-[13px] leading-[17px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60 disabled:pointer-events-none disabled:opacity-40 max-lg:gap-2.5 max-lg:px-2',
         active
-          ? 'bg-primary/10 font-medium text-foreground'
-          : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+          ? 'bg-primary/[0.11] font-semibold text-[color:color-mix(in_srgb,var(--primary)_78%,var(--foreground))]'
+          : 'text-foreground/80 hover:bg-foreground/5 hover:text-foreground',
       )}
     >
-      <Icon className={cn('h-4 w-4 shrink-0', active && 'text-primary')} />
-      <span className="truncate">{label}</span>
+      <Icon aria-hidden className={cn('size-[17px] shrink-0', !active && 'text-foreground/60')} strokeWidth={active ? 2 : 1.7} />
+      <span>{label}</span>
     </button>
   );
 }
@@ -229,6 +232,7 @@ export function SettingsDialog(): JSX.Element {
   const projectOpen = phase === 'ready' && (scan?.hasIris ?? false);
   const projectName = scan?.projectName;
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const title = useRef<HTMLHeadingElement>(null);
 
   // An error belongs to the page that produced it.
   useEffect(() => setErrorMsg(null), [active, isOpen]);
@@ -236,11 +240,19 @@ export function SettingsDialog(): JSX.Element {
   return (
     <DialogPrimitive.Root open={isOpen} onOpenChange={(next) => { if (!next) closeSettings(); }}>
       <DialogPortal>
-        {/* Light overlay: theme and font changes stay visible behind the dialog. */}
-        <DialogOverlay className="bg-black/25" />
+        <DialogOverlay className="bg-black/25 backdrop-blur-[3px]" />
         <DialogPrimitive.Content
           aria-describedby={undefined}
+          onOpenAutoFocus={(event) => {
+            // Announce the dialog before its categories, regardless of the last page.
+            event.preventDefault();
+            title.current?.focus();
+          }}
           onEscapeKeyDown={(event) => {
+              if (event.isComposing || event.keyCode === 229) {
+                event.preventDefault();
+                return;
+              }
             // First Esc leaves a focused field (fields revert their own draft);
             // the next one closes the dialog.
             const focused = document.activeElement;
@@ -251,23 +263,26 @@ export function SettingsDialog(): JSX.Element {
               }, 0);
             }
           }}
-          className="iris-dialog-content fixed left-1/2 top-1/2 z-50 flex h-[min(760px,88vh)] w-[min(1040px,94vw)] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-xl border border-subtle bg-background text-foreground shadow-2xl outline-none"
+          className="iris-dialog-content fixed left-1/2 top-1/2 z-50 flex h-[min(760px,90vh)] w-[min(1000px,95vw)] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-2xl bg-background text-foreground shadow-2xl ring-1 ring-foreground/10 outline-none"
         >
           <nav
             aria-label={t('settings.categories')}
-            className="flex w-52 shrink-0 flex-col gap-4 overflow-y-auto border-r border-subtle bg-muted/30 px-3 py-4"
+            className="flex w-[clamp(184px,22vw,224px)] shrink-0 flex-col gap-6 overflow-y-auto border-r border-foreground/[0.08] bg-shell px-3.5 pb-4 pt-7 max-lg:px-2.5 [@media(max-height:690px)]:gap-3 [@media(max-height:690px)]:py-3"
           >
-            <DialogPrimitive.Title className="px-2.5 text-sm font-semibold">
+            <DialogPrimitive.Title ref={title} tabIndex={-1} className="flex items-center gap-2.5 px-2 text-[17px] font-semibold outline-none">
+              <IrisMark className="size-8 rounded-lg shadow-sm" />
               {t('settings.title')}
             </DialogPrimitive.Title>
             {NAV.map((group) => (
               <div key={group.scope} className="space-y-0.5">
-                <div className="mb-1 flex items-baseline gap-1.5 px-2.5 text-[11px] font-medium text-muted-foreground">
+                <div className="mb-1.5 flex items-baseline gap-1.5 px-3 text-[11px] font-semibold tracking-wide text-foreground/65 max-lg:px-2">
                   <span className="shrink-0">{group.scope === 'app' ? t('settings.scopeApp') : t('settings.scopeProject')}</span>
                   {group.scope === 'project' && (
-                    <span className="truncate font-normal opacity-80">
-                      · {projectOpen && projectName ? projectName : t('settings.noProjectOpen')}
-                    </span>
+                    <OverflowTooltip content={projectOpen ? projectName : undefined}>
+                      <span className="truncate font-normal tracking-normal">
+                        · {projectOpen && projectName ? projectName : t('settings.noProjectOpen')}
+                      </span>
+                    </OverflowTooltip>
                   )}
                 </div>
                 {group.items.map((item) => (
@@ -282,7 +297,7 @@ export function SettingsDialog(): JSX.Element {
                 ))}
               </div>
             ))}
-            <div className="mt-auto border-t border-subtle pt-3">
+            <div className="mt-auto border-t border-foreground/10 pt-3">
               <NavItem icon={Info} label={t('settings.about')} active={active === 'about'} onClick={() => setCategory('about')} />
             </div>
           </nav>
@@ -290,7 +305,7 @@ export function SettingsDialog(): JSX.Element {
           <div className="relative flex min-w-0 flex-1 flex-col">
             <DialogPrimitive.Close
               aria-label={t('settings.close')}
-              className="absolute right-3 top-3 z-10 inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              className="absolute right-3.5 top-3.5 z-10 inline-flex size-7 items-center justify-center rounded-full text-foreground/60 outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
               <X className="h-4 w-4" />
             </DialogPrimitive.Close>
@@ -306,8 +321,8 @@ export function SettingsDialog(): JSX.Element {
                 </button>
               </div>
             )}
-            <main className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
-              <div className="mx-auto w-full max-w-[720px] px-8 pb-12 pt-8">
+            <main key={active} className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
+              <div className="mx-auto w-full max-w-[744px] px-10 pb-12 pt-7 max-lg:pl-5">
                 <CategoryPanel categoryId={active} setError={setErrorMsg} />
               </div>
             </main>

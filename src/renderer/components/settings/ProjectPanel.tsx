@@ -164,7 +164,24 @@ export function ProjectPanel({ setError }: { setError: SetError }): JSX.Element 
     });
   };
 
-  const header = <PanelHeader heading={t('projectSettings.toolbarActions')} description={t('projectSettings.description')} />;
+  const header = (
+    <PanelHeader
+      heading={t('projectSettings.toolbarActions')}
+      description={t('projectSettings.description')}
+      actions={projectOpen && !(loading && !snapshot) && (
+        <Button
+          size="sm"
+          variant="outline"
+          aria-expanded={showAdd}
+          disabled={!!snapshot?.error}
+          onClick={() => setShowAdd((v) => !v)}
+        >
+          <Plus />
+          {t('projectSettings.addAction')}
+        </Button>
+      )}
+    />
+  );
 
   if (!projectOpen) {
     return (
@@ -185,20 +202,56 @@ export function ProjectPanel({ setError }: { setError: SetError }): JSX.Element 
       {loading && !snapshot ? (
         <Placeholder>{t('common.loading')}</Placeholder>
       ) : (
-        <SettingGroup
-          action={
-            <Button size="sm" variant="outline" disabled={!!snapshot?.error} onClick={() => setShowAdd((v) => !v)}>
-              <Plus />
-              {t('projectSettings.addAction')}
-            </Button>
-          }
-        >
+        <SettingGroup>
+          {showAdd && (
+            <div className="rounded-t-xl bg-muted/40 p-4">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label={t('projectSettings.icon')}>
+                  <IconNameInput value={newIcon} onCommit={setNewIcon} />
+                </Field>
+                <Field label={t('projectSettings.actionDescription')}>
+                  <Input
+                    value={newDescription}
+                    placeholder={t('projectSettings.descriptionPlaceholder')}
+                    onChange={(event) => setNewDescription(event.target.value)}
+                  />
+                </Field>
+                <Field label={t('projectSettings.command')} className="sm:col-span-2">
+                  <Input
+                    value={newCommand}
+                    className="font-mono text-xs"
+                    placeholder={t('projectSettings.commandPlaceholder')}
+                    onChange={(event) => setNewCommand(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') addAction();
+                    }}
+                  />
+                </Field>
+              </div>
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                <Segmented value={newTerminal} options={terminalOptions} onChange={setNewTerminal} />
+                <div className="flex gap-2">
+                  <Button size="sm" variant="ghost" onClick={() => setShowAdd(false)}>
+                    {t('common.cancel')}
+                  </Button>
+                  <Button
+                    size="sm"
+                    disabled={!!snapshot?.error || !isLucideIconName(newIcon) || !newDescription.trim() || !newCommand.trim()}
+                    onClick={addAction}
+                  >
+                    <Plus />
+                    {t('projectSettings.addAction')}
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
           {actions.map((action, index) => (
             <ListRow
               key={`${index}:${action.icon}:${action.description}`}
               leading={
-                <span className="flex h-8 w-8 items-center justify-center rounded-md bg-muted">
-                  <LucideDynamicIcon name={action.icon} className="h-4 w-4 text-foreground" />
+                <span className="flex size-8 items-center justify-center rounded-lg bg-primary/10">
+                  <LucideDynamicIcon name={action.icon} className="size-4 text-primary" />
                 </span>
               }
               heading={action.description}
@@ -263,49 +316,6 @@ export function ProjectPanel({ setError }: { setError: SetError }): JSX.Element 
             </ListRow>
           ))}
           {actions.length === 0 && !showAdd && <EmptyRow>{t('projectSettings.noActions')}</EmptyRow>}
-          {showAdd && (
-            <div className="bg-muted/30 px-4 py-4">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Field label={t('projectSettings.icon')}>
-                  <IconNameInput value={newIcon} onCommit={setNewIcon} />
-                </Field>
-                <Field label={t('projectSettings.actionDescription')}>
-                  <Input
-                    value={newDescription}
-                    placeholder={t('projectSettings.descriptionPlaceholder')}
-                    onChange={(event) => setNewDescription(event.target.value)}
-                  />
-                </Field>
-                <Field label={t('projectSettings.command')} className="sm:col-span-2">
-                  <Input
-                    value={newCommand}
-                    className="font-mono text-xs"
-                    placeholder={t('projectSettings.commandPlaceholder')}
-                    onChange={(event) => setNewCommand(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter') addAction();
-                    }}
-                  />
-                </Field>
-              </div>
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-                <Segmented value={newTerminal} options={terminalOptions} onChange={setNewTerminal} />
-                <div className="flex gap-2">
-                  <Button size="sm" variant="ghost" onClick={() => setShowAdd(false)}>
-                    {t('common.cancel')}
-                  </Button>
-                  <Button
-                    size="sm"
-                    disabled={!!snapshot?.error || !isLucideIconName(newIcon) || !newDescription.trim() || !newCommand.trim()}
-                    onClick={addAction}
-                  >
-                    <Plus />
-                    {t('projectSettings.addAction')}
-                  </Button>
-                </div>
-              </div>
-            </div>
-          )}
         </SettingGroup>
       )}
     </div>

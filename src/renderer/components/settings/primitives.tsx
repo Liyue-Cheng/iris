@@ -14,18 +14,12 @@
  * settings-store re-renders. Validation failures land in the dialog's error
  * strip and the control snaps back on the next broadcast.
  */
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { DeepPartial, Settings } from '@shared/types';
 import { pipeline } from '@renderer/cpu';
-import { Check, ChevronDown, ChevronUp } from 'lucide-react';
-import { useTranslation } from 'react-i18next';
 import { Input } from '@renderer/components/ui/input';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@renderer/components/ui/dropdown-menu';
+import { NumberInput, type NumberInputProps } from '@renderer/components/ui/number-input';
+import { Select, type SelectProps } from '@renderer/components/ui/select';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip';
 import { cn } from '@renderer/lib/utils';
 import { translate } from '@renderer/i18n';
@@ -73,11 +67,11 @@ export function PanelHeader({
   actions?: ReactNode;
 }): JSX.Element {
   return (
-    <div className="mb-7 flex items-start gap-4">
-      <div className="min-w-0 flex-1">
-        <h2 className="text-lg font-semibold tracking-tight text-foreground">{heading}</h2>
+    <div className="mb-5 flex flex-wrap items-start gap-x-4 gap-y-2">
+      <div className="min-w-0 flex-1 break-words">
+        <h2 className="text-[22px] font-semibold leading-8 tracking-tight text-foreground">{heading}</h2>
         {description && (
-          <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">{description}</p>
+          <p className="mt-1.5 text-[13px] leading-relaxed text-foreground/65">{description}</p>
         )}
       </div>
       {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
@@ -99,24 +93,28 @@ export function SettingGroup({
   className?: string;
 }): JSX.Element {
   return (
-    <section className={cn('mb-8 last:mb-0', className)}>
+    <section className={cn('mb-7 last:mb-0', className)}>
       {(title || action) && (
-        <div className="mb-2 flex items-end gap-3 px-1">
-          <div className="min-w-0 flex-1">
-            {title && <h3 className="text-[13px] font-semibold text-foreground">{title}</h3>}
+        <div className="mb-2.5 flex flex-wrap items-center gap-x-4 gap-y-2">
+          <div className="min-w-0 flex-1 basis-52">
+            {title && <h3 className="text-sm font-semibold text-foreground">{title}</h3>}
             {description && (
-              <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{description}</p>
+              <p className="mt-1 text-xs leading-relaxed text-foreground/65">{description}</p>
             )}
           </div>
-          {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
+          {action && <div className="ml-auto flex flex-wrap items-center gap-2">{action}</div>}
         </div>
       )}
-      <div className="divide-y divide-subtle overflow-visible rounded-lg border border-subtle bg-card">
+      <div className="divide-y divide-foreground/[0.08] overflow-visible rounded-xl border border-foreground/[0.12] bg-shell/50">
         {children}
       </div>
     </section>
   );
 }
+
+// Associate a compact control with its visible row label, including when
+// responsive wrapping puts the control on the next line.
+const RowLabelId = createContext<string | undefined>(undefined);
 
 /**
  * One setting = one row. Compact controls align right of the label; `stack`
@@ -133,24 +131,16 @@ export function SettingRow({
   children: ReactNode;
   stack?: boolean;
 }): JSX.Element {
-  const text = (
-    <div className="min-w-0">
-      <div className="select-none text-[13px] font-medium leading-snug text-foreground">{label}</div>
-      {hint && <div className="mt-0.5 break-words text-xs leading-relaxed text-muted-foreground">{hint}</div>}
-    </div>
-  );
-  if (stack) {
-    return (
-      <div className="px-4 py-3.5">
-        {text}
-        <div className="mt-2.5 min-w-0">{children}</div>
-      </div>
-    );
-  }
+  const labelId = useId();
   return (
-    <div className="flex items-center gap-6 px-4 py-3.5">
-      <div className="min-w-0 flex-1">{text}</div>
-      <div className="flex shrink-0 items-center justify-end">{children}</div>
+    <div className={cn('px-[18px]', stack ? 'py-3.5' : 'flex min-h-[54px] flex-wrap items-center gap-x-5 gap-y-2 py-3')}>
+      <div className="min-w-0 flex-1 basis-28">
+        <div id={labelId} className="select-none text-[13px] font-medium leading-5 text-foreground">{label}</div>
+        {hint && <div className="mt-0.5 break-words text-xs leading-[18px] text-foreground/[0.68]">{hint}</div>}
+      </div>
+      <div className={stack ? 'mt-2.5 min-w-0' : 'ml-auto flex max-w-full items-center justify-end'}>
+        <RowLabelId.Provider value={labelId}>{children}</RowLabelId.Provider>
+      </div>
     </div>
   );
 }
@@ -181,8 +171,8 @@ export function ListRow({
     </>
   );
   return (
-    <div className="px-4 py-3">
-      <div className="flex items-center gap-3">
+    <div className="px-4 py-3.5">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         {onClick ? (
           <button
             type="button"
@@ -194,7 +184,7 @@ export function ListRow({
         ) : (
           head
         )}
-        {trailing && <div className="flex shrink-0 items-center gap-0.5">{trailing}</div>}
+        {trailing && <div className="ml-auto flex max-w-full flex-wrap items-center gap-0.5">{trailing}</div>}
       </div>
       {children && <div className="mt-3">{children}</div>}
     </div>
@@ -304,7 +294,7 @@ export function Field({
 }): JSX.Element {
   return (
     <label className={cn('block min-w-0', className)}>
-      <span className="mb-1.5 block text-xs font-medium text-muted-foreground">{label}</span>
+      <span className="mb-1.5 block text-xs font-medium text-foreground/75">{label}</span>
       {children}
       {hint && <span className="mt-1 block text-[11px] leading-relaxed text-muted-foreground">{hint}</span>}
     </label>
@@ -336,6 +326,7 @@ export function CommitInput({
   mono?: boolean;
 }): JSX.Element {
   const [draft, setDraft] = useState(value);
+  const labelId = useContext(RowLabelId);
   const [focused, setFocused] = useState(false);
   const reverting = useRef(false);
 
@@ -348,8 +339,9 @@ export function CommitInput({
       value={draft}
       placeholder={placeholder}
       aria-label={ariaLabel}
+      aria-labelledby={ariaLabel ? undefined : labelId}
       spellCheck={false}
-      className={cn(mono && 'font-mono text-xs', className)}
+      className={cn('border-foreground/20 bg-background text-[13px] shadow-none', CONTROL_FOCUS, mono && 'font-mono text-xs', className)}
       onChange={(e) => setDraft(e.target.value)}
       onFocus={() => setFocused(true)}
       onBlur={() => {
@@ -385,23 +377,25 @@ export function ToggleSwitch({
   label?: string;
   disabled?: boolean;
 }): JSX.Element {
+  const labelId = useContext(RowLabelId);
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
       aria-label={label}
+      aria-labelledby={label ? undefined : labelId}
       disabled={disabled}
       onClick={() => onChange(!checked)}
       className={cn(
-        'relative h-5 w-9 shrink-0 rounded-full p-0.5 transition-colors',
-        checked ? 'bg-primary' : 'bg-input',
+        'relative h-5 w-9 shrink-0 rounded-full p-0.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+        checked ? 'bg-primary hover:bg-primary/90' : 'bg-foreground/25 hover:bg-foreground/35',
         disabled && 'cursor-not-allowed opacity-50',
       )}
     >
       <span
         className={cn(
-          'block h-4 w-4 rounded-full bg-background shadow-sm transition-transform',
+          'block h-4 w-4 rounded-full bg-background shadow-[0_1px_3px_#0003] motion-safe:transition-transform',
           checked && 'translate-x-4',
         )}
       />
@@ -411,15 +405,14 @@ export function ToggleSwitch({
 
 /**
  * Compact right-hand controls share one box: same height, same corner radius,
- * same border, so a column of rows lines up. Dropdowns and number fields also
- * share one width; segmented controls size to their labels.
+ * same border. A group can set --control-width to align a mix of controls.
  */
-const CONTROL_BOX = 'h-7 rounded-md border border-input text-[12px]';
-const CONTROL_WIDTH = 'w-36';
+const CONTROL_BOX = 'h-[30px] rounded-[7px] border border-foreground/20 text-xs hover:border-foreground/30';
+const CONTROL_WIDTH = 'w-[var(--control-width,9rem)]';
 /** Apple-style focus: accent border plus a soft halo outside the field. */
-const CONTROL_FOCUS = 'focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30';
+const CONTROL_FOCUS = 'focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/20';
 
-/** Options at or above this count render as a dropdown instead of segments. */
+/** Larger sets render as a dropdown instead of segments. */
 const SEGMENTED_MAX = 3;
 
 /**
@@ -435,6 +428,7 @@ export function Segmented<T extends string>({
   options: Array<{ value: T; label: string; hint?: string }>;
   onChange: (v: T) => void;
 }): JSX.Element {
+  const labelId = useContext(RowLabelId);
   if (options.length > SEGMENTED_MAX) {
     return <SelectMenu value={value} options={options} onChange={onChange} />;
   }
@@ -443,7 +437,8 @@ export function Segmented<T extends string>({
     // segments, the selected segment filled edge to edge (no inner pill).
     <div
       role="radiogroup"
-      className={cn(CONTROL_BOX, 'inline-flex items-stretch divide-x divide-input overflow-hidden bg-muted/60')}
+      aria-labelledby={labelId}
+      className={cn(CONTROL_BOX, 'inline-flex w-[var(--control-width,auto)] items-stretch divide-x divide-foreground/15 overflow-hidden bg-muted transition-colors')}
     >
       {options.map((o) => {
         const selected = value === o.value;
@@ -456,10 +451,10 @@ export function Segmented<T extends string>({
             aria-checked={selected}
             onClick={() => onChange(o.value)}
             className={cn(
-              'whitespace-nowrap px-3 outline-none transition-colors focus-visible:relative focus-visible:z-10 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring',
+              'flex-1 whitespace-nowrap px-2.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
               selected
-                ? 'bg-background font-medium text-foreground'
-                : 'text-muted-foreground hover:bg-background/50 hover:text-foreground',
+                ? 'bg-background font-semibold text-foreground'
+                : 'text-foreground/70 hover:bg-background/60 hover:text-foreground',
             )}
           >
             {o.label}
@@ -470,204 +465,44 @@ export function Segmented<T extends string>({
   );
 }
 
-/** Dropdown enum picker for longer option lists; immediate commit. */
-export function SelectMenu<T extends string>({
-  value,
-  options,
-  onChange,
-  ariaLabel,
-  className,
-}: {
-  value: T;
-  options: Array<{ value: T; label: string; hint?: string }>;
-  onChange: (v: T) => void;
-  ariaLabel?: string;
-  className?: string;
-}): JSX.Element {
-  const current = options.find((o) => o.value === value);
+/** Compact selector aligned with the other controls in a settings row. */
+export function SelectMenu<T extends string>(props: SelectProps<T>): JSX.Element {
+  const labelId = useContext(RowLabelId);
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          aria-label={ariaLabel}
-          className={cn(
-            CONTROL_BOX,
-            CONTROL_WIDTH,
-            CONTROL_FOCUS,
-            'inline-flex items-center justify-between gap-2 bg-background pl-2.5 pr-2 text-foreground outline-none transition-colors hover:bg-muted/40 data-[state=open]:border-ring data-[state=open]:ring-[3px] data-[state=open]:ring-ring/30',
-            className,
-          )}
-        >
-          <span className="truncate">{current?.label ?? value}</span>
-          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-[var(--radix-dropdown-menu-trigger-width)]">
-        {options.map((o) => (
-          <DropdownMenuItem
-            key={o.value}
-            aria-label={o.hint}
-            onSelect={() => {
-              if (o.value !== value) onChange(o.value);
-            }}
-            className="text-[12px]"
-          >
-            <span className="flex-1">{o.label}</span>
-            <Check className={cn('h-3.5 w-3.5 text-primary', o.value !== value && 'invisible')} />
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <Select
+      {...props}
+      labelledBy={props.ariaLabel ? undefined : labelId}
+      className={cn(CONTROL_BOX, CONTROL_WIDTH, 'text-[13px]', props.className)}
+    />
   );
 }
 
-/** Decimal places in `step`, so stepping 0.05 never yields 1.1500000000000001. */
-function stepPrecision(step: number): number {
-  const text = String(step);
-  const dot = text.indexOf('.');
-  return dot < 0 ? 0 : text.length - dot - 1;
-}
-
-/**
- * Number field with its own stepper buttons (the native spinner is hidden).
- * Commits on blur / Enter / step; out-of-range entries are clamped before they
- * reach main's validator. Esc reverts the draft.
- */
-export function NumberCommitInput({
-  value,
-  min,
-  max,
-  step,
-  unit,
-  onCommit,
-}: {
-  value: number;
-  min: number;
-  max: number;
+type NumberCommitInputProps = Pick<NumberInputProps, 'value' | 'min' | 'unit' | 'integer'> & {
   step: number;
-  unit?: string;
-  onCommit: (v: number) => void;
-}): JSX.Element {
-  const { t } = useTranslation();
-  const [draft, setDraft] = useState(String(value));
-  const [focused, setFocused] = useState(false);
-  const precision = stepPrecision(step);
+  max: number;
+  patch: (value: number) => DeepPartial<Settings>;
+  setError: SetError;
+};
 
-  useEffect(() => {
-    if (!focused) setDraft(String(value));
-  }, [value, focused]);
-
-  const clamp = (n: number): number => Math.min(max, Math.max(min, Number(n.toFixed(precision))));
-  const commit = (n: number): void => {
-    const v = clamp(n);
-    setDraft(String(v));
-    if (v !== value) onCommit(v);
+export function NumberCommitInput({ value, patch, setError, ...props }: NumberCommitInputProps): JSX.Element {
+  const labelId = useContext(RowLabelId);
+  // Settings writes are serialized. Rapid steps must start at the most recent
+  // request, even while older values are being broadcast back to this window.
+  const [pending, setPending] = useState<{ value: number } | null>(null);
+  const commit = (next: number): void => {
+    const request = { value: next };
+    setPending(request);
+    void updateSettings(patch(next), setError).finally(() => {
+      setPending((latest) => latest === request ? null : latest);
+    });
   };
-  const commitDraft = (): void => {
-    const parsed = Number.parseFloat(draft);
-    if (Number.isFinite(parsed)) commit(parsed);
-    else setDraft(String(value));
-  };
-  const nudge = (dir: 1 | -1): void => {
-    const parsed = Number.parseFloat(draft);
-    commit((Number.isFinite(parsed) ? parsed : value) + dir * step);
-  };
-
-  const stepButton = (dir: 1 | -1): JSX.Element => {
-    const disabled = dir > 0 ? value >= max : value <= min;
-    const Icon = dir > 0 ? ChevronUp : ChevronDown;
-    return (
-      <button
-        type="button"
-        tabIndex={-1}
-        aria-label={t(dir > 0 ? 'settings.increase' : 'settings.decrease')}
-        disabled={disabled}
-        // Keep focus in the field so a step mid-edit doesn't trigger a blur commit first.
-        onMouseDown={(e) => e.preventDefault()}
-        onClick={() => nudge(dir)}
-        className="flex flex-1 items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-30"
-      >
-        <Icon className="h-3 w-3" />
-      </button>
-    );
-  };
-
   return (
-    <div
-      className={cn(
-        CONTROL_BOX,
-        CONTROL_WIDTH,
-        'group inline-flex items-stretch overflow-hidden bg-background transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/30',
-      )}
-    >
-      <input
-        type="text"
-        inputMode="decimal"
-        value={draft}
-        spellCheck={false}
-        className="min-w-0 flex-1 bg-transparent pl-2.5 pr-1 text-right tabular-nums text-foreground outline-none"
-        onChange={(e) => setDraft(e.target.value)}
-        onFocus={() => setFocused(true)}
-        onBlur={() => {
-          setFocused(false);
-          commitDraft();
-        }}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') e.currentTarget.blur();
-          else if (e.key === 'ArrowUp') {
-            e.preventDefault();
-            nudge(1);
-          } else if (e.key === 'ArrowDown') {
-            e.preventDefault();
-            nudge(-1);
-          } else if (e.key === 'Escape') {
-            const field = e.currentTarget;
-            setDraft(String(value));
-            // Blur after the revert renders, so the blur commit is a no-op.
-            requestAnimationFrame(() => field.blur());
-          }
-        }}
-      />
-      {/* Unit sits inside the box so every control shares the same right edge. */}
-      {unit && <span className="flex items-center pr-2 text-muted-foreground">{unit}</span>}
-      <div className="flex w-5 flex-col border-l border-input opacity-60 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
-        {stepButton(1)}
-        <div className="h-px bg-input" />
-        {stepButton(-1)}
-      </div>
-    </div>
-  );
-}
-
-/** Native select styled like Input. */
-export function Select({
-  value,
-  onChange,
-  disabled,
-  ariaLabel,
-  className,
-  children,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-  disabled?: boolean;
-  ariaLabel?: string;
-  className?: string;
-  children: ReactNode;
-}): JSX.Element {
-  return (
-    <select
-      value={value}
-      disabled={disabled}
-      aria-label={ariaLabel}
-      onChange={(event) => onChange(event.target.value)}
-      className={cn(
-        'h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:ring-1 focus:ring-ring disabled:opacity-50',
-        className,
-      )}
-    >
-      {children}
-    </select>
+    <NumberInput
+      {...props}
+      value={pending?.value ?? value}
+      onCommit={commit}
+      labelledBy={labelId}
+      className={cn(CONTROL_BOX, CONTROL_WIDTH, 'text-[13px]')}
+    />
   );
 }
