@@ -442,7 +442,10 @@ exports.verify = async (contents, fixture) => {
   await evaluate(() => document.querySelector('svg.lucide-cog').closest('button').click());
   await waitFor(() => evaluate(() => [...document.querySelectorAll('[role="dialog"] button')].some((b) => /^(Maintenance|维护)$/.test(b.textContent.trim()))), 'maintenance settings category');
   await evaluate(() => [...document.querySelectorAll('[role="dialog"] button')].find((b) => /^(Maintenance|维护)$/.test(b.textContent.trim())).click());
-  await evaluate(() => [...document.querySelectorAll('[role="dialog"] button')].find((b) => /^(Organize filenames and references|整理文件名与引用)$/.test(b.textContent.trim())).click());
+  await waitFor(() => evaluate(() => [...document.querySelectorAll('[role="dialog"] button')]
+    .some(b => /^(Preview changes|预览改动)$/.test(b.textContent.trim()))), 'maintenance preview action');
+  await evaluate(() => [...document.querySelectorAll('[role="dialog"] button')]
+    .find(b => /^(Preview changes|预览改动)$/.test(b.textContent.trim())).click());
   await waitFor(() => evaluate(() => !!document.querySelector('input[aria-label=".iris/default/status/second.md"]')), 'shared dialog from settings');
   assert.equal(await evaluate((path) => !!document.querySelector(`input[aria-label="${path}"]`), fixture.next), false);
   return { emptyTitle: placeholder, checkboxLayoutStates: geometry.length, checkboxKeyboardAndHover: true, renamed: 1, uncheckedPreserved: true, stalePreviewRejected: true, refreshRetainedSelection: true, newReferenceRewritten: true, crossWorkspaceReference: true, companionMoved: true, navigationFollowed: true, settingsEntry: true };

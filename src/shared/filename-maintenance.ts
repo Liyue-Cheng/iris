@@ -1,5 +1,5 @@
 import { slugify } from './markdown-utils';
-import type { DocMove } from './types';
+import type { DocMove, DocType } from './types';
 
 export type FilenameSkipReason = 'aligned' | 'live-session' | 'missing-title' | 'path-too-long' | 'shared-assets';
 export interface FilenameProposal extends DocMove {
@@ -61,4 +61,18 @@ export function isAlignedFilename(path: string, base: string): boolean {
   if (stem === base) return true;
   if (!stem.startsWith(`${base}-`)) return false;
   return /^(?:[2-9]|[1-9]\d+)$/.test(stem.slice(base.length + 1));
+}
+
+export type StructureChange =
+  | { kind: 'document'; path: string; sectionPath: string; targetWorkspace?: string | undefined }
+  | { kind: 'rename'; workspacePath: string; type: DocType; sectionPath: string; newName: string }
+  | { kind: 'lift'; workspacePath: string; type: DocType; sectionPath: string };
+
+export interface StructurePreview {
+  id: string;
+  paths: Array<DocMove & { files: number; folders: number }>;
+  moves: DocMove[];
+  files: FilenameReferenceFile[];
+  crossWorkspace: boolean;
+  unscanned: string[];
 }

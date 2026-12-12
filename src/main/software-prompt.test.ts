@@ -172,15 +172,12 @@ describe('software prompt invariants', () => {
     expect(SOFTWARE_PROMPT_TEMPLATE).toContain('one unchecked GFM task');
     expect(SOFTWARE_PROMPT_TEMPLATE).toContain('Use standard Markdown');
     expect(SOFTWARE_PROMPT_TEMPLATE).toContain('<name>.assets/');
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('`links.txt`');
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('`external.txt`');
-    // The path-base rule (protocol v2, reworded in v4): each relative path is anchored on the
-    // file it belongs to, never on the project root. Losing these sentences
-    // would bring back the ambiguity this text exists to remove.
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain("Relative paths in both document links and `links.txt` resolve from the document's directory, not the assets directory");
-        expect(SOFTWARE_PROMPT_TEMPLATE).toContain('A workspace-root `external.txt`');
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('not a PM document or write-back target');
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('Relative paths resolve from the workspace directory');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('`<name>.assets/artifacts.txt`');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('`quick-access.txt`');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('from the project root containing');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('`../../../dist/app.zip` in the body and `dist/app.zip` in either list');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('A workspace-root `quick-access.txt`');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('proactively register');
     expect(SOFTWARE_PROMPT_TEMPLATE).toContain('never deletes external targets');
     expect(SOFTWARE_PROMPT_TEMPLATE).toContain('Removing a reference does not authorize deleting its asset');
     expect(SOFTWARE_PROMPT_TEMPLATE).toContain('Write PM results');

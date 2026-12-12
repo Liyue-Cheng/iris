@@ -18,6 +18,18 @@ import { parseDocPath } from '@shared/layout';
 import { projectScopeRead } from './project-resources';
 
 export const docISA: Record<string, InstructionDefinition> = {
+  'structure.preview': {
+    meta: {
+      description: 'Preview structural moves and all affected references',
+      category: 'task',
+      priority: 5,
+      resourceIdentifier: () => [projectScopeRead(), 'filename-maintenance'],
+      schedulingStrategy: 'read-write',
+      timeout: 120000,
+    },
+    executor: 'ipc',
+    config: { channel: CHANNELS.STRUCTURE_PREVIEW, projectScoped: true },
+  },
   'filenames.preview': {
     meta: {
       description: 'Preview document filenames and affected references',
@@ -89,7 +101,7 @@ export const docISA: Record<string, InstructionDefinition> = {
 
   'doc.move': {
     meta: {
-      description: 'Move a document to another section of its workspace + type (human gesture)',
+      description: 'Move a document to a same-type section across workspaces (human gesture)',
       category: 'task',
       // Same resource as doc.save/doc.delete so a queued save of this doc
       // lands before the rename. The type folder resource orders it with
@@ -106,7 +118,7 @@ export const docISA: Record<string, InstructionDefinition> = {
       },
       schedulingStrategy: 'read-write',
       priority: 5,
-      timeout: 10000,
+      timeout: 120000,
     },
     executor: 'ipc',
     config: { channel: CHANNELS.DOC_MOVE, projectScoped: true },
@@ -138,7 +150,7 @@ export const docISA: Record<string, InstructionDefinition> = {
       ],
       schedulingStrategy: 'read-write',
       priority: 5,
-      timeout: 10000,
+      timeout: 120000,
     },
     executor: 'ipc',
     config: { channel: CHANNELS.SECTION_RENAME, projectScoped: true },
@@ -170,7 +182,7 @@ export const docISA: Record<string, InstructionDefinition> = {
       ],
       schedulingStrategy: 'read-write',
       priority: 5,
-      timeout: 30000,
+      timeout: 120000,
     },
     executor: 'ipc',
     config: { channel: CHANNELS.SECTION_DELETE, projectScoped: true },

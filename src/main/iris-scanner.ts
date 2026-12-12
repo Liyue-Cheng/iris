@@ -55,10 +55,10 @@ import {
 } from '@shared/layout';
 import { parseSectionOrder, sectionRanks, SECTION_ORDER_FILE } from '@shared/section-order';
 import { logger } from './logger';
-import { ExternalPathManager } from './external-path-manager';
+import { QuickAccessManager } from './quick-access-manager';
 import { readDocumentText } from './document-read';
 
-const externalPathManager = new ExternalPathManager();
+const quickAccessManager = new QuickAccessManager();
 
 /** Companion asset directories are opaque leaves to the PM projection. */
 function isAssetDir(name: string): boolean {
@@ -438,7 +438,7 @@ async function scanWorkspaceDir(
     isDefault,
     docs: [],
     sections: [],
-    external: await externalPathManager.list(projectRoot, wsRel),
+    quickAccess: await quickAccessManager.list(projectRoot, wsRel),
   };
   const perType = await Promise.all(
     typedDirs.map((d) => collectTypedDocs(ctx, d.abs, d.name, wsRel, '', ws.sections)),

@@ -49,6 +49,12 @@ export async function withStructureLock<T>(root: string, fn: () => Promise<T>): 
   }
 }
 
+// Watchers in every window must defer removals until moves and any
+// rollback finish. The lock owner retargets sessions before the next tick.
+export function structureBusy(root: string): boolean {
+  return tails.has(lockKey(root));
+}
+
 /** Test hook: number of project roots with a held or queued lock. */
 export function structureLockCount(): number {
   return tails.size;

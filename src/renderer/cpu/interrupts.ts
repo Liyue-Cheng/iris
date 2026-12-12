@@ -10,9 +10,11 @@
  * writes, so every event is a genuine external change and a plain rescan is
  * correct.
  */
-import { EVENTS } from '@shared/protocol';
+import { editorStore } from '@renderer/stores/editor-store';
+import { CHANNELS, EVENTS } from '@shared/protocol';
 import type {
   FsIrisChangedEvent,
+  StructureChangeEvent,
   IrisAgentPhaseChangedPayload,
   IrisAgentSessionChangedPayload,
   IrisAgentSessionDestroyedPayload,
@@ -96,6 +98,33 @@ export function wireInterrupts(): void {
       // session.exited needs no extra handling: the state-changed broadcast
       // carries state='exited' + exitCode in the same breath.
     },
+  });
+  const peerMoves = new Map<string, string>();
+  window.api.on<StructureChangeEvent>(EVENTS.STRUCTURE_CHANGE, event => {
+    const { id, scope } = event;
+    if (event.phase === 'prepare') {
+      if (!sameProjectScope(scope, projectScopeState.get())) return;
+      const affected = new Set(event.paths);
+      const path = editorStore.get()?.path;
+      const ready = !path || !affected.has(path) || !editorStore.hasUnsavedChanges(path);
+      if (ready) peerMoves.set(id, projectStore.beginMoveTransaction(scope, candidate => affected.has(candidate)));
+      void window.api.invoke(CHANNELS.STRUCTURE_READY, { expectedScope: scope, id, ready }).catch(() => {
+        const op = peerMoves.get(id);
+        if (op) projectStore.settleOp(op, 'failure');
+        peerMoves.delete(id);
+      });
+      return;
+    }
+    const op = peerMoves.get(id);
+    peerMoves.delete(id);
+    if (!op) return;
+    if (event.phase === 'failure' || !sameProjectScope(scope, projectScopeState.get())) {
+      projectStore.settleOp(op, 'failure');
+      return;
+    }
+    void projectStore.followMovedDocs(scope, event.moves)
+      .then(() => projectStore.settleOp(op, 'success'))
+      .catch(() => projectStore.settleOp(op, 'failure'));
   });
   window.api.on<FsIrisChangedEvent>(EVENTS.FS_IRIS_CHANGED, (event) => {
     const scope = projectScopeState.get();

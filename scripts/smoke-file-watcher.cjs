@@ -58,15 +58,19 @@ exports.verify = async (contents, { project }) => {
   put(assetsPath + '/second.txt', 'asset');
   await until(() => evaluate(() => document.querySelector('[role="dialog"]')?.textContent.includes('second.txt')), 'open asset panel refresh');
   await until(() => countIs(2), 'second asset updates badge');
-  put(assetsPath + '/links.txt', './Markdown 监听测试.md\n');
+  put('dist/release/preview.html', '<p>preview</p>');
+  put(assetsPath + '/artifacts.txt', '# Deliverables\ndist/release\n');
   await until(() => countIs(3), 'external association updates badge');
-  await until(() => evaluate(() => Boolean(document.querySelector('[role="dialog"] [aria-label="./Markdown 监听测试.md"]'))), 'external association updates panel');
+  await until(() => evaluate(() => Boolean(document.querySelector('[role="dialog"] [aria-label="dist/release"]'))), 'external association updates panel');
+  await evaluate(() => document.querySelector('[role="dialog"] [aria-label="dist/release"]').click());
+  await until(() => evaluate(() => document.querySelector('[role="dialog"]')?.textContent.includes('preview.html')), 'artifact folder expands');
+  await until(() => countIs(3), 'expanding leaves the top-level count unchanged');
   // This directory is created above, strictly below the isolated fixture project.
   rmSync(join(project, assetsPath), { recursive: true, force: true });
   await until(() => countIs(0), 'asset directory removal clears badge');
   await until(() => evaluate(() => {
     const panel = document.querySelector('[role="dialog"]');
-    return panel && !panel.querySelector('[aria-label="first.txt"], [aria-label="second.txt"], [aria-label="./Markdown 监听测试.md"]');
+    return panel && !panel.querySelector('[aria-label="first.txt"], [aria-label="second.txt"], [aria-label="dist/release"]');
   }), 'asset directory removal clears panel');
 
   // Drop only the filesystem push channel; reads and every other IPC stay real.

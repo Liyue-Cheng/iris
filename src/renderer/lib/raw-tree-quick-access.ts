@@ -1,24 +1,24 @@
 import type { IrisWorkspace } from '@shared/types';
 
-export interface RawTreeExternalConnection {
+export interface RawTreeQuickAccessConnection {
   workspacePath: string;
   workspaceName: string;
-  entry: IrisWorkspace['external']['entries'][number];
+  entry: IrisWorkspace['quickAccess']['entries'][number];
 }
 
-export function externalTargetKey(path: string, windows = navigator.platform.toLowerCase().includes('win')): string {
+export function quickAccessTargetKey(path: string, windows = navigator.platform.toLowerCase().includes('win')): string {
   return windows ? path.toLowerCase() : path;
 }
 
-export function indexExternalConnections(
+export function indexQuickAccessConnections(
   workspaces: readonly IrisWorkspace[],
   windows = navigator.platform.toLowerCase().includes('win'),
-): Map<string, RawTreeExternalConnection[]> {
-  const index = new Map<string, RawTreeExternalConnection[]>();
+): Map<string, RawTreeQuickAccessConnection[]> {
+  const index = new Map<string, RawTreeQuickAccessConnection[]>();
   for (const workspace of workspaces) {
-    for (const entry of workspace.external.entries) {
+    for (const entry of workspace.quickAccess.entries) {
       if (!entry.absolutePath) continue;
-      const key = externalTargetKey(entry.absolutePath, windows);
+      const key = quickAccessTargetKey(entry.absolutePath, windows);
       const current = index.get(key) ?? [];
       current.push({ workspacePath: workspace.path, workspaceName: workspace.name, entry });
       index.set(key, current);

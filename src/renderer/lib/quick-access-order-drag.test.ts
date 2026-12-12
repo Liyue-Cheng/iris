@@ -1,18 +1,18 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import type { ExternalPathEntry } from '@shared/types';
+import type { PathListEntry } from '@shared/types';
 import {
-  IRIS_EXTERNAL_ORDER_MIME,
-  beginExternalOrderDrag,
+  IRIS_QUICK_ACCESS_ORDER_MIME,
+  beginQuickAccessOrderDrag,
   dropPlacement,
-  endExternalOrderDrag,
+  endQuickAccessOrderDrag,
   entryDropPlacement,
-  externalOrderSource,
+  quickAccessOrderSource,
   isNoopMove,
   reorderEntries,
-} from './external-order-drag';
-import { IRIS_EXTERNAL_PATH_MIME, resolveEditorPathDrop, setExternalPathDragData } from './doc-drag';
+} from './quick-access-order-drag';
+import { IRIS_QUICK_ACCESS_PATH_MIME, resolveEditorPathDrop, setQuickAccessPathDragData } from './doc-drag';
 
-function entry(name: string, line: number): ExternalPathEntry {
+function entry(name: string, line: number): PathListEntry {
   return { name, storedPath: name, absolutePath: `C:/${name}`, kind: 'file', exists: true, line, error: null };
 }
 
@@ -27,7 +27,7 @@ function transfer(): DataTransfer {
   } as unknown as DataTransfer;
 }
 
-afterEach(() => endExternalOrderDrag());
+afterEach(() => endQuickAccessOrderDrag());
 
 describe('external order drag', () => {
   const entries = [entry('a', 0), entry('b', 2), entry('c', 3)];
@@ -58,15 +58,15 @@ describe('external order drag', () => {
 
   it('only reorders within the source workspace and keeps the path payload for editors', () => {
     const dt = transfer();
-    setExternalPathDragData(dt, 'C:/a');
-    beginExternalOrderDrag(dt, { workspacePath: '.iris', storedPath: 'a', line: 0 });
+    setQuickAccessPathDragData(dt, 'C:/a');
+    beginQuickAccessOrderDrag(dt, { workspacePath: '.iris', storedPath: 'a', line: 0 });
 
-    expect(dt.types).toEqual([IRIS_EXTERNAL_PATH_MIME, 'text/plain', IRIS_EXTERNAL_ORDER_MIME]);
-    expect(externalOrderSource(dt, '.iris')).toMatchObject({ line: 0 });
-    expect(externalOrderSource(dt, '.iris/child')).toBeNull();
-    expect(resolveEditorPathDrop(dt, () => '')).toEqual({ source: 'iris-external', paths: ['C:/a'] });
+    expect(dt.types).toEqual([IRIS_QUICK_ACCESS_PATH_MIME, 'text/plain', IRIS_QUICK_ACCESS_ORDER_MIME]);
+    expect(quickAccessOrderSource(dt, '.iris')).toMatchObject({ line: 0 });
+    expect(quickAccessOrderSource(dt, '.iris/child')).toBeNull();
+    expect(resolveEditorPathDrop(dt, () => '')).toEqual({ source: 'iris-quick-access', paths: ['C:/a'] });
 
-    endExternalOrderDrag();
-    expect(externalOrderSource(dt, '.iris')).toBeNull();
+    endQuickAccessOrderDrag();
+    expect(quickAccessOrderSource(dt, '.iris')).toBeNull();
   });
 });

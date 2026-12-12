@@ -11,6 +11,8 @@
  * Imperative calls share one FIFO queue. A later request never settles or
  * overwrites the user's earlier decision.
  */
+import type { StructurePreview } from '@shared/filename-maintenance';
+import { MoveDetails } from './ReferenceChanges';
 import { useSyncExternalStore } from 'react';
 import { Button } from '@renderer/components/ui/button';
 import {
@@ -23,6 +25,7 @@ import {
 import { translate } from '@renderer/i18n';
 
 interface ConfirmRequest {
+  preview?: StructurePreview | undefined;
   kind: 'confirm';
   title: string;
   message: string;
@@ -64,6 +67,7 @@ function emit(): void {
 }
 
 export interface ConfirmOptions {
+  preview?: StructurePreview;
   title: string;
   message: string;
   confirmText?: string;
@@ -75,6 +79,7 @@ export function confirmDialog(opts: ConfirmOptions): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
     queue = [...queue, {
       kind: 'confirm',
+      preview: opts.preview,
       title: opts.title,
       message: opts.message,
       confirmText: opts.confirmText ?? translate('dialog.defaultConfirm'),
@@ -209,13 +214,14 @@ export function ConfirmDialog(): JSX.Element | null {
 
   return (
     <Dialog open onOpenChange={(open) => !open && settle(false)}>
-      <DialogContent className="max-w-md">
+      <DialogContent className={req.preview ? 'max-w-3xl' : 'max-w-md'}>
         <DialogHeader>
           <DialogTitle>{req.title}</DialogTitle>
         </DialogHeader>
         <p className="max-h-[50vh] overflow-y-auto whitespace-pre-wrap break-words text-sm text-muted-foreground">
           {req.message}
         </p>
+        {req.preview && <MoveDetails preview={req.preview} />}
         <DialogFooter>
           <Button variant="ghost" onClick={() => settle(false)}>
             {req.cancelText}

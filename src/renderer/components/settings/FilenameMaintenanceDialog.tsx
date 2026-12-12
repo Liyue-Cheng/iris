@@ -1,3 +1,4 @@
+import { ReferenceChanges } from '@renderer/components/ui/ReferenceChanges';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CircleCheck, FilePenLine } from 'lucide-react';
@@ -261,15 +262,7 @@ function MaintenanceContent({ current }: { current: Request }): JSX.Element {
           </table>
         </div>}
         {/* Keep the summary (including zero) in the grid when selection changes. */}
-        <details className="text-xs">
-          <summary className="cursor-pointer">{t('maintenance.affected', { count: preview.files.length })}</summary>
-          <div className="mt-2 space-y-3">{preview.files.map((file) => <details key={file.from}>
-            <summary className="cursor-pointer break-all">{file.from}{file.to !== file.from && ` → ${file.to}`} ({file.references.length})</summary>
-            <ul className="mt-2 space-y-1 pl-4">{file.references.map((ref) => <li key={ref.start} className="break-all">
-              <del className="text-destructive">{ref.before}</del> → <ins className="text-primary">{ref.after}</ins>
-            </li>)}</ul>
-          </details>)}</div>
-        </details>
+        <ReferenceChanges files={preview.files} />
       </>}
       {skipped.length > 0 && <details className="text-xs text-muted-foreground">
         <summary className="cursor-pointer">{t('maintenance.skipped', { count: skipped.length })}</summary>

@@ -1,6 +1,6 @@
 /**
  * Live asset count for the document header badge. The count is the same
- * figure the asset panel shows: internal files plus `links.txt` associations.
+ * figure the asset panel shows: internal files plus `artifacts.txt` associations.
  *
  * Kept out of the panel on purpose — the badge must be right before the panel
  * is ever opened. One `ASSET_LIST` read per document open, refreshed when the
@@ -38,7 +38,7 @@ export function useAssetCount(docPath: string, enabled = true): number | null {
       try {
         const inventory = await listAssets(docPath);
         if (isCurrent()) {
-          setCount(inventory.assets.length + inventory.associated.length);
+          setCount(inventory.assets.length + inventory.artifacts.length);
         }
       } catch {
         // A failed read leaves the badge hidden rather than showing a stale one.

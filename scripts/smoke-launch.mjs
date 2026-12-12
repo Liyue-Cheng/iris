@@ -32,6 +32,7 @@ const probeNames = {
   '--reading-position': 'smoke-reading-position.cjs',
   '--filename-maintenance': 'smoke-filename-maintenance.cjs',
   '--file-watcher': 'smoke-file-watcher.cjs',
+  '--artifacts': 'smoke-artifacts.cjs',
 };
 const probePath = Object.hasOwn(probeNames, process.argv[3])
   ? join(projectRoot, 'scripts', probeNames[process.argv[3]]) : null;
@@ -121,6 +122,7 @@ for (const name of ['home', 'appData', 'userData', 'sessionData']) {
 app.getAppPath = () => appRoot;
 app.getVersion = () => JSON.parse(readFileSync(join(appRoot, 'package.json'), 'utf8')).version;
 let finished = false;
+let primaryWindowId;
 function finish(code, message) {
   if (finished) return;
   finished = true;
@@ -133,6 +135,7 @@ app.on('child-process-gone', (_event, details) => finish(1, JSON.stringify(detai
 // Hide only the test window; production window code is left unchanged.
 BrowserWindow.prototype.show = function () {};
 app.on('browser-window-created', (_event, win) => {
+  primaryWindowId ??= win.id;
   const contents = win.webContents;
   if (${readingCheck || watcherCheck}) {
     // A never-presented Chromium surface can suspend animation frames on Windows.
@@ -153,6 +156,7 @@ app.on('browser-window-created', (_event, win) => {
     if (${htmlCheck} && /Content Security Policy|sandboxed|Not allowed to load local resource/.test(details.message)) return;
     if (details.level === 'error') finish(1, details.message);
   });
+  if (win.id !== primaryWindowId) return;
   contents.once('did-finish-load', () => {
     if (${systemGpu}) console.log('[smoke] GPU compositing: ' + app.getGPUFeatureStatus().gpu_compositing);
     console.log('[smoke] renderer loaded; observing for 5 seconds');
@@ -196,7 +200,8 @@ try {
     const text = chunk.toString();
     process.stdout.write(text);
     output += text;
-    passed = output.includes('[smoke] PASS');
+    passed = output.includes('[smoke] PASS') &&
+      !(process.argv[3] === '--artifacts' && /\[ipc\] (?:doc:read|asset:list) failed/.test(output));
   };
   child.stdout.on('data', inspect);
   child.stderr.on('data', inspect);

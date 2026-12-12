@@ -22,14 +22,13 @@ import type {
   AssetImportPayload,
   AssetImportResult,
   AssetInventory,
-  AssociatedPathEntry,
+  ArtifactEntry,
   ContextPreview,
-  ExternalChildIdentity,
-  ExternalDirListing,
-  ExternalMoveRequest,
-  ExternalPathEntry,
-  ExternalPathIdentity,
-  WorkspaceExternalPaths,
+  QuickAccessChildIdentity,
+  DirectoryListing,
+  QuickAccessMove,
+  PathListEntry,
+  QuickAccessIdentity,
   DocContent,
   DocImageResult,
   DocMoveResult,
@@ -58,12 +57,8 @@ import {
   isInsideIris,
   isValidWorkspacePath,
   normalizeSectionPath,
-  parentSectionPath,
-  sectionLeafName,
-  parseDocPath,
   LAYOUT_VERSION,
   PROJECT_SETTINGS_PATH,
-  rebaseMarkdownLinks,
   sectionDirPath,
   validateWorkspaceName,
   workspaceRootPath,
@@ -109,22 +104,20 @@ import {
   parseProjectBlocks,
 } from './software-prompt';
 import {
-  compareRankedSections,
   parseSectionOrder,
   removeFromSectionOrder,
-  renameInSectionOrder,
-  sectionRanks,
   serializeSectionOrder,
-  spliceIntoSectionOrder,
   SECTION_ORDER_FILE,
 } from '@shared/section-order';
 import { logger } from './logger';
 import { AssetManager } from './asset-manager';
-import { EXTERNAL_PATHS_FILE, ExternalPathManager } from './external-path-manager';
+import { QuickAccessManager } from './quick-access-manager';
+import { QUICK_ACCESS_FILE } from './path-list';
 import { mainT } from './i18n';
 import { writeFileAtomic } from './atomic-write';
-import { withStructureLock } from './structure-lock';
-import { mkdirNoReplace, renameNoReplace, TargetExistsError } from './no-replace-rename';
+import type { StructureChange, StructurePreview } from '@shared/filename-maintenance';
+import { planStructure, applyStructure, type StructurePlan } from './structure-change';
+import { structureBusy, withStructureLock } from './structure-lock';
 import {
   ensureProjectLayoutVersion,
   MISSING_PROJECT_SETTINGS_REVISION,
@@ -218,8 +211,9 @@ export class ProjectManager extends EventEmitter {
   }
 
   private readonly assetManager = new AssetManager();
-  private readonly externalPathManager = new ExternalPathManager();
+  private readonly quickAccessManager = new QuickAccessManager();
   private projectRoot: string | null = null;
+  private structurePlan: StructurePlan | null = null;
   private filenamePlan: FilenamePlan | null = null;
   private watcher: FSWatcher | null = null;
   private pendingChanges: FsIrisChangedEvent['changes'] = [];
@@ -312,6 +306,7 @@ export class ProjectManager extends EventEmitter {
   }
 
   async close(): Promise<void> {
+    this.structurePlan = null;
     this.filenamePlan = null;
     if (this.flushTimer) {
       clearTimeout(this.flushTimer);
@@ -494,48 +489,52 @@ export class ProjectManager extends EventEmitter {
     return this.assetManager.list(this.requireRoot(), docPath);
   }
 
+  listAssetFolder(request: import('@shared/types').AssetFolderRequest) {
+    return this.assetManager.listFolder(this.requireRoot(), request);
+  }
+
+  countManagedAssets(docPath: string) {
+    return this.assetManager.managedFileCount(this.requireRoot(), docPath);
+  }
+
+  createAssetFolder(docPath: string, name: string, source?: string): Promise<void> {
+    return this.structural(() => this.assetManager.createFolder(this.requireRoot(), docPath, name, source));
+  }
+
   async importAsset(payload: AssetImportPayload): Promise<AssetImportResult> {
     return this.structural(() => this.assetManager.import(this.requireRoot(), payload));
   }
 
-  async addAssociatedPath(docPath: string, targetPath: string): Promise<AssociatedPathEntry> {
-    return this.structural(() => this.assetManager.addAssociated(this.requireRoot(), docPath, targetPath));
+  async addArtifactPath(docPath: string, targetPath: string): Promise<ArtifactEntry> {
+    return this.structural(() => this.assetManager.addArtifact(this.requireRoot(), docPath, targetPath));
   }
 
-  async removeAssociatedPath(docPath: string, targetPath: string): Promise<void> {
-    return this.structural(() => this.assetManager.removeAssociated(this.requireRoot(), docPath, targetPath));
+  async removeArtifactPath(docPath: string, targetPath: string): Promise<void> {
+    return this.structural(() => this.assetManager.removeArtifact(this.requireRoot(), docPath, targetPath));
   }
 
-  async resolveAssociatedPath(docPath: string, targetPath: string): Promise<string> {
-    return this.assetManager.resolveAssociated(this.requireRoot(), docPath, targetPath);
+  async resolveArtifactPath(docPath: string, targetPath: string, childPath = ''): Promise<string> {
+    return this.assetManager.resolveArtifact(this.requireRoot(), docPath, targetPath, childPath);
   }
 
-  listExternalPaths(workspacePath: string): Promise<WorkspaceExternalPaths> {
-    return this.externalPathManager.list(this.requireRoot(), workspacePath);
+  addQuickAccessPath(workspacePath: string, targetPath: string): Promise<PathListEntry> {
+    return this.structural(() => this.quickAccessManager.add(this.requireRoot(), workspacePath, targetPath), false);
   }
 
-  addExternalPath(workspacePath: string, targetPath: string): Promise<ExternalPathEntry> {
-    return this.externalPathManager.add(this.requireRoot(), workspacePath, targetPath);
+  removeQuickAccessPath(identity: QuickAccessIdentity): Promise<void> {
+    return this.structural(() => this.quickAccessManager.remove(this.requireRoot(), identity), false);
   }
 
-  removeExternalPath(identity: ExternalPathIdentity): Promise<void> {
-    return this.externalPathManager.remove(this.requireRoot(), identity);
+  moveQuickAccessPath(request: QuickAccessMove): Promise<void> {
+    return this.structural(() => this.quickAccessManager.move(this.requireRoot(), request), false);
   }
 
-  resolveExternalPath(identity: ExternalPathIdentity): Promise<ExternalPathEntry> {
-    return this.externalPathManager.resolve(this.requireRoot(), identity);
+  resolveQuickAccessChild(identity: QuickAccessChildIdentity): ReturnType<QuickAccessManager['resolveChild']> {
+    return this.quickAccessManager.resolveChild(this.requireRoot(), identity);
   }
 
-  moveExternalPath(request: ExternalMoveRequest): Promise<void> {
-    return this.externalPathManager.move(this.requireRoot(), request);
-  }
-
-  resolveExternalChild(identity: ExternalChildIdentity): ReturnType<ExternalPathManager['resolveChild']> {
-    return this.externalPathManager.resolveChild(this.requireRoot(), identity);
-  }
-
-  listExternalDir(identity: ExternalChildIdentity): Promise<ExternalDirListing> {
-    return this.externalPathManager.listDir(this.requireRoot(), identity);
+  listQuickAccessDir(identity: QuickAccessChildIdentity): Promise<DirectoryListing> {
+    return this.quickAccessManager.listDir(this.requireRoot(), identity);
   }
 
   /** Compare-and-swap a document. expectedContent is the renderer's baseline;
@@ -718,90 +717,32 @@ export class ProjectManager extends EventEmitter {
     return { path: relPath, assetCount };
   }
 
-  /**
-   * Move a document to another section of the SAME workspace and type
-   * (doc.move — a human gesture; '' = the type root). The companion
-   * `.assets/` directory moves with it, and the document's own relative
-   * links are rebased so they keep resolving from the new depth. Changing
-   * the type or the workspace is not a move.
-   */
-  private async moveDocUnlocked(payload: { path: string; sectionPath: string }): Promise<DocMoveResult> {
+  async previewStructure(request: StructureChange): Promise<StructurePreview> {
+    return this.structural(async () => {
+      const root = this.requireRoot();
+      await this.requireValidLayout(root);
+      this.structurePlan = await planStructure(root, request);
+      return this.structurePlan.preview;
+    }, false);
+  }
+
+  pendingStructurePaths(id: string): string[] {
+    const preview = this.structurePlan?.preview;
+    if (!preview || preview.id !== id) throw new ProjectError('WriteConflict', mainT('maintenance.previewChanged', { path: '' }));
+    return [...new Set([...preview.moves, ...preview.files].map(item => item.from))];
+  }
+
+  private async executeStructure(request: StructureChange, previewId?: string): Promise<StructurePlan> {
     const root = this.requireRoot();
-    const parsed = typeof payload?.path === 'string' ? parseDocPath(payload.path) : null;
-    const target = typeof payload?.sectionPath === 'string' ? normalizeSectionPath(payload.sectionPath) : null;
-    if (!parsed || target === null || !isIrisDocFileName(parsed.fileName)) {
-      throw new ProjectError('InvalidPayload', mainT('error.projectMovePayload'));
-    }
     await this.requireValidLayout(root);
-    if (target === parsed.sectionPath) return { moves: [] };
-
-    const from = payload.path.replace(/\\/g, '/');
-    const toDir = sectionDirPath(parsed.workspacePath, parsed.type, target);
-    const to = `${toDir}/${parsed.fileName}`;
-    const fromAbs = this.resolveInside(root, from);
-    const toAbs = this.resolveInside(root, to);
-    const companionFrom = this.assetManager.companionPath(from);
-    const companionTo = this.assetManager.companionPath(to);
-    const companionFromAbs = this.resolveInside(root, companionFrom);
-    const companionToAbs = this.resolveInside(root, companionTo);
-
-    const stat = await fs.lstat(fromAbs).catch(() => null);
-    if (!stat?.isFile()) {
-      throw new ProjectError('WriteFailed', mainT('error.projectMoveMissing', { path: from }));
+    const plan = previewId ? this.structurePlan : await planStructure(root, request);
+    if (!plan || plan.snapshot.root !== root || (previewId && (previewId !== plan.preview.id ||
+        JSON.stringify(plan.request, Object.keys(plan.request).sort()) !== JSON.stringify(request, Object.keys(request).sort())))) {
+      throw new ProjectError('WriteConflict', mainT('maintenance.previewChanged', { path: request.sectionPath }));
     }
-    const companionStat = await fs.lstat(companionFromAbs).catch(() => null);
-    if (companionStat && (!companionStat.isDirectory() || companionStat.isSymbolicLink())) {
-      throw new ProjectError('InvalidPayload', mainT('error.projectUnsafeCompanion', { path: companionFrom }));
-    }
-    // A sibling of either format claims the shared `<name>.assets/` folder,
-    // so any same-stem document or companion at the target is a conflict.
-    const stem = parsed.fileName.replace(/\.(md|html?)$/i, '');
-    const occupied = await Promise.all(
-      [...['.md', '.html', '.htm'].map((ext) => join(dirname(toAbs), stem + ext)), companionToAbs].map(exists),
-    );
-    if (occupied.some(Boolean)) {
-      throw new ProjectError('WriteConflict', mainT('error.projectMoveExists', { path: to }));
-    }
-
-    await fs.mkdir(dirname(toAbs), { recursive: true });
-    // The checks above only give a friendly error: an agent or sync tool can
-    // still create the target before the write. Both steps below refuse an
-    // existing target instead of replacing it.
-    const conflict = (): ProjectError =>
-      new ProjectError('WriteConflict', mainT('error.projectMoveExists', { path: to }));
-    let companionClaimed = false;
-    if (companionStat) {
-      try {
-        await mkdirNoReplace(companionToAbs);
-        companionClaimed = true;
-      } catch (err) {
-        if (err instanceof TargetExistsError) throw conflict();
-        throw new ProjectError('WriteFailed', mainT('error.projectMoveFailed', { path: from, error: errorText(err) }));
-      }
-    }
-    try {
-      await renameNoReplace(fromAbs, toAbs);
-    } catch (err) {
-      if (companionClaimed) await fs.rmdir(companionToAbs).catch(() => {});
-      if (err instanceof TargetExistsError) throw conflict();
-      throw new ProjectError('WriteFailed', mainT('error.projectMoveFailed', { path: from, error: errorText(err) }));
-    }
-    if (companionStat) {
-      try {
-        // Onto the empty directory claimed above (renameDirRobust merges
-        // entry by entry where the platform refuses to replace a directory).
-        await renameDirRobust(companionFromAbs, companionToAbs);
-      } catch (err) {
-        await renameNoReplace(toAbs, fromAbs).catch((rollbackErr) => {
-          logger.error('project', `could not move ${to} back to ${from} after a failed companion move`, rollbackErr);
-        });
-        throw new ProjectError('WriteFailed', mainT('error.projectMoveFailed', { path: from, error: errorText(err) }));
-      }
-    }
-    await this.rebaseMovedDocLinks(toAbs, from, to, companionFrom, companionTo);
-    // The source section stays even when emptied: sections are folders the
-    // user created, not a side effect of their documents.
-    return { moves: [{ from, to }] };
+    this.structurePlan = null;
+    try { await applyStructure(plan); } finally { clearScanCache(root); }
+    return plan;
   }
 
   /**
@@ -913,71 +854,12 @@ export class ProjectManager extends EventEmitter {
     return { sectionPath };
   }
 
-  /**
-   * Rename one section folder in place (section.rename). Only the leaf name
-   * changes, so every document keeps its depth and relative links stay
-   * valid. The target name must not exist yet.
-   */
   private async renameSectionUnlocked(payload: {
-    workspacePath: string;
-    type: DocType;
-    sectionPath: string;
-    newName: string;
+    workspacePath: string; type: DocType; sectionPath: string; newName: string; previewId?: string;
   }): Promise<DocMoveResult & { sectionPath: string }> {
-    const root = this.requireRoot();
-    const { workspacePath, type } = payload ?? {};
-    const sectionPath = typeof payload?.sectionPath === 'string' ? normalizeSectionPath(payload.sectionPath) : null;
-    const newName = typeof payload?.newName === 'string' ? normalizeSectionPath(payload.newName) : null;
-    if (
-      typeof workspacePath !== 'string' || !isValidWorkspacePath(workspacePath) ||
-      typeof type !== 'string' || !isDocType(type) ||
-      !sectionPath || !newName || newName.includes('/')
-    ) {
-      throw new ProjectError('InvalidPayload', mainT('error.sectionRenamePayload'));
-    }
-    await this.requireValidLayout(root);
-    const parent = parentSectionPath(sectionPath);
-    const nextPath = parent === '' ? newName : `${parent}/${newName}`;
-    if (nextPath === sectionPath) return { moves: [], sectionPath };
-
-    const fromRel = sectionDirPath(workspacePath, type, sectionPath);
-    const toRel = sectionDirPath(workspacePath, type, nextPath);
-    const fromAbs = this.resolveInside(root, fromRel);
-    const toAbs = this.resolveInside(root, toRel);
-    const stat = await fs.lstat(fromAbs).catch(() => null);
-    if (!stat?.isDirectory() || stat.isSymbolicLink()) {
-      throw new ProjectError('WriteFailed', mainT('error.sectionMissing', { path: fromRel }));
-    }
-    // Case-only renames are legal (`auth` → `Auth`); anything else that
-    // already exists — on any file system — is a conflict.
-    const caseOnly = nextPath.toLowerCase() === sectionPath.toLowerCase();
-    const siblings = await fs.readdir(dirname(toAbs)).catch(() => [] as string[]);
-    if (!caseOnly && siblings.some((name) => name.toLowerCase() === newName.toLowerCase())) {
-      throw new ProjectError('WriteConflict', mainT('error.sectionExists', { path: toRel }));
-    }
-
-    const docs = await listSectionDocs(fromAbs, fromRel);
-
-    try {
-      if (caseOnly) {
-        // Windows/macOS treat both spellings as one entry: hop through a
-        // temporary name so the case change actually lands.
-        const hop = `${fromAbs}.rename-${process.pid}-${randomUUID()}`;
-        await renameDirRobust(fromAbs, hop);
-        await renameDirRobust(hop, toAbs);
-      } else {
-        await renameDirRobust(fromAbs, toAbs);
-      }
-    } catch (err) {
-      throw new ProjectError('WriteFailed', mainT('error.sectionRenameFailed', { path: fromRel, error: errorText(err) }));
-    }
-    await this.updateSectionOrder(dirname(toAbs), (names) =>
-      renameInSectionOrder(names, sectionLeafName(sectionPath), newName),
-    );
-    return {
-      sectionPath: nextPath,
-      moves: docs.map((from) => ({ from, to: `${toRel}${from.slice(fromRel.length)}` })),
-    };
+    const { workspacePath, type, sectionPath, newName, previewId } = payload;
+    const plan = await this.executeStructure({ kind: 'rename', workspacePath, type, sectionPath, newName }, previewId);
+    return { moves: plan.preview.moves, sectionPath: plan.sectionPath };
   }
 
   /**
@@ -994,6 +876,7 @@ export class ProjectManager extends EventEmitter {
       type: DocType;
       sectionPath: string;
       mode: SectionDeleteMode;
+      previewId?: string;
     },
     trashItem: (absolutePath: string) => Promise<void> = (path) => fs.rm(path, { recursive: true }),
   ): Promise<SectionDeleteResult> {
@@ -1014,9 +897,8 @@ export class ProjectManager extends EventEmitter {
     if (!stat?.isDirectory() || stat.isSymbolicLink()) {
       throw new ProjectError('WriteFailed', mainT('error.sectionMissing', { path: rel }));
     }
-    const docs = await listSectionDocs(abs, rel);
-
     if (mode === 'all') {
+      const docs = await listSectionDocs(abs, rel);
       try {
         await trashItem(abs);
       } catch (err) {
@@ -1026,101 +908,8 @@ export class ProjectManager extends EventEmitter {
       return { moves: [], deleted: docs };
     }
 
-    const parentRel = sectionDirPath(workspacePath, type, parentSectionPath(sectionPath));
-    const parentAbs = dirname(abs);
-    // The section's own order.txt is merged into the parent's, not lifted.
-    const ownOrderAbs = join(abs, SECTION_ORDER_FILE);
-    const ownOrderText = await fs.readFile(ownOrderAbs, 'utf8').catch(() => null);
-    const entries = (await fs.readdir(abs)).filter((name) => name !== SECTION_ORDER_FILE);
-    const taken = new Set(
-      (await fs.readdir(parentAbs))
-        .filter((name) => name !== basename(abs))
-        .map((name) => name.toLowerCase()),
-    );
-    const clashes = entries.filter((name) => taken.has(name.toLowerCase()));
-    if (clashes.length > 0) {
-      throw new ProjectError(
-        'WriteConflict',
-        mainT('error.sectionDeleteConflict', { path: parentRel, names: clashes.join(', ') }),
-      );
-    }
-
-    const moved: Array<{ name: string; dir: boolean }> = [];
-    try {
-      for (const name of entries) {
-        const from = join(abs, name);
-        const to = join(parentAbs, name);
-        const entryStat = await fs.lstat(from);
-        const dir = entryStat.isDirectory() && !entryStat.isSymbolicLink();
-        if (dir) await mkdirNoReplace(to).then(() => renameDirRobust(from, to));
-        else await renameNoReplace(from, to);
-        moved.push({ name, dir });
-      }
-      if (ownOrderText !== null) await fs.rm(ownOrderAbs, { force: true });
-      await fs.rmdir(abs);
-    } catch (err) {
-      // Put back whatever already moved so the section is left as it was.
-      for (const { name, dir } of moved.reverse()) {
-        const back = dir ? renameDirRobust : fs.rename;
-        await back(join(parentAbs, name), join(abs, name)).catch(() => {});
-      }
-      if (ownOrderText !== null && !(await exists(ownOrderAbs))) {
-        await fs.writeFile(ownOrderAbs, ownOrderText, 'utf8').catch(() => {});
-      }
-      throw new ProjectError('WriteFailed', mainT('error.sectionDeleteFailed', { path: rel, error: errorText(err) }));
-    }
-
-    // Lifted subsections take the deleted section's place in the parent's
-    // order: the ones it listed first, then the rest by name.
-    const ownRanks = sectionRanks(parseSectionOrder(ownOrderText ?? ''));
-    const liftedOrder = moved
-      .filter((entry) => entry.dir && isSectionDirName(entry.name))
-      .map((entry) => ({ name: entry.name, rank: ownRanks.get(entry.name) ?? null }))
-      .sort(compareRankedSections)
-      .map((entry) => entry.name);
-    await this.updateSectionOrder(parentAbs, (names) =>
-      spliceIntoSectionOrder(names, basename(abs), liftedOrder),
-    );
-
-    const lift = (target: string): string =>
-      target === rel || target.startsWith(`${rel}/`) ? parentRel + target.slice(rel.length) : target;
-    const moves = docs.map((from) => ({ from, to: lift(from) }));
-    for (const move of moves) {
-      if (docFormatOf(move.to) !== 'markdown') continue;
-      const docAbs = this.resolveInside(root, move.to);
-      try {
-        const text = await fs.readFile(docAbs, 'utf8');
-        const next = rebaseMarkdownLinks(text, move.from, move.to, lift);
-        if (next !== text) await writeFileAtomic(docAbs, next);
-      } catch (err) {
-        logger.warn('project', `link rebase failed after lifting ${move.from} -> ${move.to}`, err);
-      }
-    }
-    return { moves, deleted: [] };
-  }
-
-  /** Rebase a moved Markdown document's relative links; best effort. */
-  private async rebaseMovedDocLinks(
-    abs: string,
-    from: string,
-    to: string,
-    companionFrom: string,
-    companionTo: string,
-  ): Promise<void> {
-    if (docFormatOf(to) !== 'markdown') return;
-    try {
-      const text = await fs.readFile(abs, 'utf8');
-      const next = rebaseMarkdownLinks(text, from, to, (target) =>
-        target === from
-          ? to
-          : target === companionFrom || target.startsWith(`${companionFrom}/`)
-            ? companionTo + target.slice(companionFrom.length)
-            : target,
-      );
-      if (next !== text) await writeFileAtomic(abs, next);
-    } catch (err) {
-      logger.warn('project', `link rebase failed after moving ${from} -> ${to}`, err);
-    }
+    const plan = await this.executeStructure({ kind: 'lift', workspacePath, type, sectionPath }, payload.previewId);
+    return { moves: plan.preview.moves, deleted: [] };
   }
 
   // ── Structure-locked entry points ─────────────────────────────────
@@ -1155,8 +944,12 @@ export class ProjectManager extends EventEmitter {
     return this.structural(() => this.deleteDocUnlocked(relPath, trashItem));
   }
 
-  moveDoc(payload: { path: string; sectionPath: string }): Promise<DocMoveResult> {
-    return this.structural(() => this.moveDocUnlocked(payload));
+  moveDoc(payload: { path: string; sectionPath: string; targetWorkspace?: string; previewId?: string }): Promise<DocMoveResult> {
+    return this.structural(async () => {
+      const { path, sectionPath, targetWorkspace, previewId } = payload;
+      const plan = await this.executeStructure({ kind: 'document', path, sectionPath, targetWorkspace }, previewId);
+      return { moves: plan.preview.moves };
+    });
   }
 
   previewFilenames(live: ReadonlySet<string>): Promise<import('@shared/filename-maintenance').FilenamePreview> {
@@ -1252,9 +1045,9 @@ export class ProjectManager extends EventEmitter {
       }
     }
 
-    const externalPath = join(defaultAbs, EXTERNAL_PATHS_FILE);
-    const createdExternalFile = !(await exists(externalPath));
-    if (createdExternalFile) await writeFileAtomic(externalPath, '');
+    const quickAccessPath = join(defaultAbs, QUICK_ACCESS_FILE);
+    const createdQuickAccessFile = !(await exists(quickAccessPath));
+    if (createdQuickAccessFile) await writeFileAtomic(quickAccessPath, '');
 
     await this.initializeProjectSettings(root);
     if (this.projectPromptConflicts.length === 0) await ensureProjectLayoutVersion(root);
@@ -1303,7 +1096,7 @@ export class ProjectManager extends EventEmitter {
     );
     const result: ProjectInitResult = {
       createdFolders,
-      createdExternalFile,
+      createdQuickAccessFile,
       agentsMd,
       vendorEntries,
       foreignEntries,
@@ -1638,7 +1431,7 @@ export class ProjectManager extends EventEmitter {
   /**
    * Create a peer workspace `.iris/<name>/` (workspace.create — a HUMAN
    * gesture, agents never create workspaces unasked). Workspaces never nest
-   * and always start with the four typed folders plus external.txt, so a
+   * and always start with the four typed folders plus quick-access.txt, so a
    * new workspace is immediately visible.
    */
   private async createWorkspaceUnlocked(payload: { name: string }): Promise<{ path: string }> {
@@ -1664,7 +1457,7 @@ export class ProjectManager extends EventEmitter {
     for (const t of DOC_TYPES) {
       await fs.mkdir(join(wsAbs, t), { recursive: true });
     }
-    await writeFileAtomic(join(wsAbs, EXTERNAL_PATHS_FILE), '');
+    await writeFileAtomic(join(wsAbs, QUICK_ACCESS_FILE), '');
     return { path: wsPath };
   }
 
@@ -1977,6 +1770,12 @@ export class ProjectManager extends EventEmitter {
       this.batchStartedAt = 0;
       if (!this.projectRoot) return;
       const root = this.projectRoot;
+      if (structureBusy(root) && this.pendingChanges.some(e => e.kind === 'unlink' || e.kind === 'unlinkDir')) {
+        // A large move can outlive FLUSH_MAX_WAIT_MS. Keep the complete batch
+        // together so terminals never see the old name disappear mid-move.
+        this.scheduleFlush();
+        return;
+      }
       const irisChanges = this.pendingChanges;
       const promptChanges = this.pendingPromptChanges;
       this.pendingChanges = [];
@@ -2020,12 +1819,6 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/**
- * Rename a directory. On Windows a watched directory (chokidar holds a
- * handle on it) refuses `rename` with EPERM/EACCES/EBUSY even though its
- * entries can still be moved; fall back to moving the entries one by one
- * and removing the emptied source.
- */
 /** Every Iris document below a section folder (companion `.assets/` skipped). */
 async function listSectionDocs(abs: string, rel: string): Promise<string[]> {
   const docs: string[] = [];
@@ -2045,26 +1838,6 @@ async function listSectionDocs(abs: string, rel: string): Promise<string[]> {
 /** Folder names the scanner projects as sections (not hidden, not `.assets`). */
 function isSectionDirName(name: string): boolean {
   return !name.startsWith('.') && !name.toLowerCase().endsWith('.assets');
-}
-
-export async function renameDirRobust(from: string, to: string): Promise<void> {
-  try {
-    await fs.rename(from, to);
-    return;
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    if (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY') throw err;
-  }
-  await fs.mkdir(to, { recursive: true });
-  for (const entry of await fs.readdir(from, { withFileTypes: true })) {
-    const src = join(from, entry.name);
-    const dst = join(to, entry.name);
-    if (entry.isDirectory()) await renameDirRobust(src, dst);
-    else await fs.rename(src, dst);
-  }
-  await fs.rmdir(from).catch((err) => {
-    logger.warn('project', `could not remove emptied directory ${from}`, err);
-  });
 }
 
 async function exists(path: string): Promise<boolean> {

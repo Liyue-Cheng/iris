@@ -120,8 +120,10 @@ export const CHANNELS = {
   DOC_WRITE: 'doc:write',
   DOC_CREATE: 'doc:create',
   DOC_DELETE: 'doc:delete',
-  /** Verb: move a doc to another section of the same workspace + type. */
+  /** Verb: move a doc to a same-type section in this or another workspace. */
   DOC_MOVE: 'doc:move',
+  STRUCTURE_PREVIEW: 'structure:preview',
+  STRUCTURE_READY: 'structure:ready',
   FILENAMES_PREVIEW: 'filenames:preview',
   FILENAMES_APPLY: 'filenames:apply',
   /** Verb: create an empty section folder below a typed folder. */
@@ -135,25 +137,27 @@ export const CHANNELS = {
   /** Managed companion assets for one Markdown document. List is a query;
    *  import/trash are human editing gestures routed through the CPU. */
   ASSET_LIST: 'asset:list',
+  ASSET_FOLDER: 'asset:folder',
+  ASSET_CREATE_FOLDER: 'asset:create-folder',
+  ASSET_COUNT: 'asset:count',
   ASSET_IMPORT: 'asset:import',
-  ASSET_LINK_ADD: 'asset:link-add',
-  ASSET_LINK_REMOVE: 'asset:link-remove',
-  ASSET_LINK_OPEN: 'asset:link-open',
-  ASSET_LINK_REVEAL: 'asset:link-reveal',
-  /** Workspace-level external.txt references. */
-  EXTERNAL_LIST: 'external:list',
-  EXTERNAL_ADD: 'external:add',
-  EXTERNAL_REMOVE: 'external:remove',
+  ARTIFACT_ADD: 'artifact:add',
+  ARTIFACT_REMOVE: 'artifact:remove',
+  ARTIFACT_OPEN: 'artifact:open',
+  ARTIFACT_REVEAL: 'artifact:reveal',
+  /** Workspace-level quick-access.txt references. */
+  QUICK_ACCESS_ADD: 'quick-access:add',
+  QUICK_ACCESS_REMOVE: 'quick-access:remove',
   /** Reorder entry lines; comments and blank lines keep their positions. */
-  EXTERNAL_MOVE: 'external:move',
+  QUICK_ACCESS_MOVE: 'quick-access:move',
   /** One level of a directory entry (or a directory below it). Query only. */
-  EXTERNAL_LIST_DIR: 'external:list-dir',
-  EXTERNAL_OPEN: 'external:open',
-  EXTERNAL_REVEAL: 'external:reveal',
+  QUICK_ACCESS_LIST_DIR: 'quick-access:list-dir',
+  QUICK_ACCESS_OPEN: 'quick-access:open',
+  QUICK_ACCESS_REVEAL: 'quick-access:reveal',
   /** UI helper: native folder picker (returns a path or null; no side effect). */
   DIALOG_PICK_FOLDER: 'dialog:pick-folder',
-  DIALOG_PICK_ASSET_PATH: 'dialog:pick-asset-path',
-  DIALOG_PICK_EXTERNAL_PATH: 'dialog:pick-external-path',
+  DIALOG_PICK_ARTIFACT_PATH: 'dialog:pick-artifact-path',
+  DIALOG_PICK_QUICK_ACCESS_PATH: 'dialog:pick-quick-access-path',
   /** Session verbs (instruction-backed). */
   SESSION_OPEN: 'session:open',
   SESSION_CLOSE: 'session:close',
@@ -249,6 +253,7 @@ export const EVENTS = {
   /** Maximize/restore state for the custom title bar's caption button. */
   WINDOW_MAXIMIZED_CHANGED: 'evt:window:maximized-changed',
   /** Batched .iris/ tree changes (chokidar, debounced in main). */
+  STRUCTURE_CHANGE: 'evt:structure:change',
   FS_IRIS_CHANGED: 'evt:fs:iris-changed',
   PROMPT_CHANGED: 'evt:prompt:changed',
   GIT_CHANGED: 'evt:git:changed',

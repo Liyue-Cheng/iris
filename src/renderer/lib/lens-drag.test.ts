@@ -39,7 +39,7 @@ describe('lens drag lifecycle', () => {
     expect(droppableSectionDrag(ws, 'issue', '', 'b')).toEqual(section);
   });
 
-  it('only accepts sibling sections and same-type/workspace document moves', () => {
+  it('keeps section reordering local and accepts same-type cross-workspace documents', () => {
     beginLensSectionDrag(section, source);
     expect(droppableSectionDrag(ws, 'issue', '', 'a')).toBeNull();
     expect(droppableSectionDrag('.iris/other', 'issue', '', 'b')).toBeNull();
@@ -48,7 +48,8 @@ describe('lens drag lifecycle', () => {
     beginLensDocDrag(doc, source);
     expect(droppableLensDrag(ws, 'issue', 'a')).toBeNull();
     expect(droppableLensDrag(ws, 'report', 'b')).toBeNull();
-    expect(droppableLensDrag('.iris/other', 'issue', 'b')).toBeNull();
+    expect(droppableLensDrag('.iris/other', 'issue', 'a')).toEqual(doc);
+    expect(droppableLensDrag('.iris/other', 'issue', 'b')).toEqual(doc);
     expect(droppableLensDrag(ws, 'issue', '')).toEqual(doc);
   });
 

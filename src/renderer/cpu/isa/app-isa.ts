@@ -50,9 +50,9 @@ export const appISA: Record<string, InstructionDefinition> = {
     config: { channel: CHANNELS.SHELL_OPEN_PATH, projectScoped: true },
   },
 
-  'shell.open-associated-path': {
+  'shell.open-artifact-path': {
     meta: {
-      description: 'Open a registered external document asset with the system default application',
+      description: 'Open a registered artifact with the system default application',
       category: 'system',
       resourceIdentifier: (p: { docPath: string }) => [projectScopeRead(), `doc:${p.docPath}`],
       schedulingStrategy: 'read-write',
@@ -60,12 +60,12 @@ export const appISA: Record<string, InstructionDefinition> = {
       timeout: 5000,
     },
     executor: 'ipc',
-    config: { channel: CHANNELS.ASSET_LINK_OPEN, projectScoped: true },
+    config: { channel: CHANNELS.ARTIFACT_OPEN, projectScoped: true },
   },
 
-  'shell.reveal-associated-path': {
+  'shell.reveal-artifact-path': {
     meta: {
-      description: 'Reveal a registered external document asset in the system file manager',
+      description: 'Reveal a registered artifact in the system file manager',
       category: 'system',
       resourceIdentifier: (p: { docPath: string }) => [projectScopeRead(), `doc:${p.docPath}`],
       schedulingStrategy: 'read-write',
@@ -73,33 +73,33 @@ export const appISA: Record<string, InstructionDefinition> = {
       timeout: 5000,
     },
     executor: 'ipc',
-    config: { channel: CHANNELS.ASSET_LINK_REVEAL, projectScoped: true },
+    config: { channel: CHANNELS.ARTIFACT_REVEAL, projectScoped: true },
   },
 
-  'shell.open-workspace-external': {
+  'shell.open-quick-access': {
     meta: {
-      description: 'Open a registered workspace external path',
+      description: 'Open a registered Quick Access target',
       category: 'system',
-      resourceIdentifier: (p: { workspacePath: string }) => [projectScopeRead(), `external:${p.workspacePath}`],
+      resourceIdentifier: (p: { workspacePath: string }) => [projectScopeRead(), `quick-access:${p.workspacePath}`],
       schedulingStrategy: 'read-write',
       priority: 5,
       timeout: 5000,
     },
     executor: 'ipc',
-    config: { channel: CHANNELS.EXTERNAL_OPEN, projectScoped: true },
+    config: { channel: CHANNELS.QUICK_ACCESS_OPEN, projectScoped: true },
   },
 
-  'shell.reveal-workspace-external': {
+  'shell.reveal-quick-access': {
     meta: {
-      description: 'Reveal a registered workspace external path',
+      description: 'Reveal a registered Quick Access target',
       category: 'system',
-      resourceIdentifier: (p: { workspacePath: string }) => [projectScopeRead(), `external:${p.workspacePath}`],
+      resourceIdentifier: (p: { workspacePath: string }) => [projectScopeRead(), `quick-access:${p.workspacePath}`],
       schedulingStrategy: 'read-write',
       priority: 5,
       timeout: 5000,
     },
     executor: 'ipc',
-    config: { channel: CHANNELS.EXTERNAL_REVEAL, projectScoped: true },
+    config: { channel: CHANNELS.QUICK_ACCESS_REVEAL, projectScoped: true },
   },
 
   'shell.open-external-url': {

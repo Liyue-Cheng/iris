@@ -35,11 +35,11 @@ import type {
   DeepPartial,
   DocContent,
   DocumentSessionTarget,
-  ExternalPathEntry,
-  ExternalChildIdentity,
-  ExternalDirListing,
-  ExternalMoveRequest,
-  ExternalPathIdentity,
+  PathListEntry,
+  QuickAccessChildIdentity,
+  DirectoryListing,
+  QuickAccessMove,
+  QuickAccessIdentity,
   FsIrisChangedEvent,
   GitChangedEvent,
   GitSnapshot,
@@ -77,7 +77,6 @@ import type {
   Settings,
   SettingsChangedEvent,
   WindowBootstrapState,
-  WorkspaceExternalPaths,
 } from '@shared/types';
 import { appDataDir, type SettingsManager } from './settings-manager';
 import type { ProjectManager } from './project-manager';
@@ -859,19 +858,76 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
     },
   );
 
+  ipcMain.handle(CHANNELS.STRUCTURE_PREVIEW, async (event,
+    payload: ProjectScopedPayload & { request: import('@shared/filename-maintenance').StructureChange }) => {
+    const ctx = requireContext(event);
+    requireProjectScope(ctx, payload, CHANNELS.STRUCTURE_PREVIEW);
+    const preview = await ctx.projectManager.previewStructure(payload.request);
+    requireProjectScope(ctx, payload, CHANNELS.STRUCTURE_PREVIEW);
+    return preview;
+  });
+
+  // Send a prepare event before the first unlink. A peer guards the old
+  // paths from watcher deletion and vetoes the operation if a draft is dirty.
+  const pendingMoves = new Map<string, (ctx: WindowContext, ready: boolean) => void>();
+  ipcMain.handle(CHANNELS.STRUCTURE_READY, (event, payload: ProjectScopedPayload & { id: string; ready: boolean }) => {
+    const ctx = requireContext(event);
+    requireProjectScope(ctx, payload, CHANNELS.STRUCTURE_READY);
+    pendingMoves.get(payload.id)?.(ctx, payload.ready === true);
+  });
+
+  async function commitMove<T extends import('@shared/types').DocMoveResult>(
+    ctx: WindowContext, scope: ProjectScope, paths: () => Promise<string[]> | string[], apply: () => Promise<T>,
+  ): Promise<T> {
+    const peers = allContexts().filter(peer => peer !== ctx && peer.projectScope?.root === scope.root && !peer.closing)
+      .map(peer => ({ peer, scope: peer.projectScope!, epoch: peer.rendererEpoch, id: randomUUID() }));
+    let result: T | undefined;
+    try {
+      if (peers.length) {
+        const affected = await paths();
+        const ready = await Promise.all(peers.map(({ peer, scope, epoch, id }) => new Promise<boolean>(resolve => {
+          const timer = setTimeout(() => finish(false), 5000);
+          function finish(ok: boolean): void {
+            clearTimeout(timer);
+            pendingMoves.delete(id);
+            resolve(ok);
+          }
+          pendingMoves.set(id, (sender, ok) => {
+            if (sender === peer && sender.rendererEpoch === epoch && sameScope(sender.projectScope, scope)) finish(ok);
+          });
+          if (!sendToWindow(peer.win, EVENTS.STRUCTURE_CHANGE, {
+            id, scope, phase: 'prepare', paths: affected,
+          } satisfies import('@shared/types').StructureChangeEvent)) finish(false);
+        })));
+        if (!ready.every(Boolean)) throw new AppError('project', 'WriteConflict', mainT('maintenance.peerBusy'));
+        requireProjectScope(ctx, { expectedScope: scope }, CHANNELS.STRUCTURE_PREVIEW);
+      }
+      result = await apply();
+      for (const window of allContexts()) {
+        if (window.projectScope?.root === scope.root) window.terminalSessionManager.retargetDocuments(result.moves, window.projectScope);
+      }
+      return result;
+    } finally {
+      for (const { peer, scope, id, epoch } of peers) {
+        if (peer.rendererEpoch !== epoch || !sameScope(peer.projectScope, scope)) continue;
+        sendToWindow(peer.win, EVENTS.STRUCTURE_CHANGE, result
+          ? { id, scope, phase: 'success', moves: result.moves }
+          : { id, scope, phase: 'failure' });
+      }
+    }
+  }
+
   ipcMain.handle(
     CHANNELS.DOC_MOVE,
     async (
       event,
-      payload: { path: string; sectionPath: string } & ProjectScopedPayload,
+      payload: { path: string; sectionPath: string; targetWorkspace?: string; previewId: string } & ProjectScopedPayload,
     ): Promise<import('@shared/types').DocMoveResult> => {
       const ctx = requireContext(event);
       const scope = requireProjectScope(ctx, payload, CHANNELS.DOC_MOVE);
-      const result = await ctx.projectManager.moveDoc(payload);
-      // Retarget live sessions BEFORE the watcher reports the unlink, so a
-      // moved document never orphans its terminals.
-      ctx.terminalSessionManager.retargetDocuments(result.moves, scope);
-      return result;
+      if (!payload.previewId) throw new Error('Refresh the move preview');
+      return commitMove(ctx, scope, () => ctx.projectManager.pendingStructurePaths(payload.previewId),
+        () => ctx.projectManager.moveDoc(payload));
     },
   );
 
@@ -911,13 +967,10 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
     const scope = requireProjectScope(ctx, payload, CHANNELS.FILENAMES_APPLY);
     const live = await filenameSessionPaths(scope.root);
     requireProjectScope(ctx, payload, CHANNELS.FILENAMES_APPLY);
-    const result = await ctx.projectManager.applyFilenames(payload.id, payload.selected, live);
-    for (const window of allContexts()) {
-      if (window.projectScope?.root === scope.root) {
-        window.terminalSessionManager.retargetDocuments(result.moves, window.projectScope);
-      }
-    }
-    return result;
+    return commitMove(ctx, scope, async () => {
+      const preview = await ctx.projectManager.previewFilenameSelection(payload.id, payload.selected);
+      return [...new Set([...payload.selected, ...preview.files.map(file => file.from)])];
+    }, () => ctx.projectManager.applyFilenames(payload.id, payload.selected, live));
   });
 
   ipcMain.handle(
@@ -945,13 +998,14 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
         type: import('@shared/types').DocType;
         sectionPath: string;
         newName: string;
+        previewId: string;
       } & ProjectScopedPayload,
     ): Promise<import('@shared/types').DocMoveResult & { sectionPath: string }> => {
       const ctx = requireContext(event);
       const scope = requireProjectScope(ctx, payload, CHANNELS.SECTION_RENAME);
-      const result = await ctx.projectManager.renameSection(payload);
-      ctx.terminalSessionManager.retargetDocuments(result.moves, scope);
-      return result;
+      if (!payload.previewId) throw new Error('Refresh the move preview');
+      return commitMove(ctx, scope, () => ctx.projectManager.pendingStructurePaths(payload.previewId),
+        () => ctx.projectManager.renameSection(payload));
     },
   );
 
@@ -981,15 +1035,40 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
         type: import('@shared/types').DocType;
         sectionPath: string;
         mode: import('@shared/types').SectionDeleteMode;
+        previewId?: string;
       } & ProjectScopedPayload,
     ): Promise<import('@shared/types').SectionDeleteResult> => {
       const ctx = requireContext(event);
       const scope = requireProjectScope(ctx, payload, CHANNELS.SECTION_DELETE);
-      const result = await ctx.projectManager.deleteSection(payload, (path) => shell.trashItem(path));
-      ctx.terminalSessionManager.retargetDocuments(result.moves, scope);
-      return result;
+      if (payload.mode === 'keep-docs' && !payload.previewId) throw new Error('Refresh the move preview');
+      const apply = () => ctx.projectManager.deleteSection(payload, (path) => shell.trashItem(path));
+      return payload.mode === 'keep-docs'
+        ? commitMove(ctx, scope, () => ctx.projectManager.pendingStructurePaths(payload.previewId!), apply)
+        : apply();
     },
   );
+
+  ipcMain.handle(CHANNELS.ASSET_FOLDER, (event, payload: import('@shared/types').AssetFolderRequest & ProjectScopedPayload) => {
+    const ctx = requireContext(event);
+    requireProjectScope(ctx, payload, CHANNELS.ASSET_FOLDER);
+    return ctx.projectManager.listAssetFolder(payload);
+  });
+
+  ipcMain.handle(CHANNELS.ASSET_COUNT, (event, payload: { docPath: string } & ProjectScopedPayload) => {
+    const ctx = requireContext(event);
+    requireProjectScope(ctx, payload, CHANNELS.ASSET_COUNT);
+    return ctx.projectManager.countManagedAssets(payload.docPath);
+  });
+
+  ipcMain.handle(CHANNELS.ASSET_CREATE_FOLDER, async (event,
+    payload: { docPath: string; name: string; importFolder: boolean } & ProjectScopedPayload) => {
+    const ctx = requireContext(event);
+    requireProjectScope(ctx, payload, CHANNELS.ASSET_CREATE_FOLDER);
+    const source = payload.importFolder ? await pickQuickAccessPath(event, { kind: 'directory' }) : undefined;
+    if (source === null) return;
+    requireProjectScope(ctx, payload, CHANNELS.ASSET_CREATE_FOLDER);
+    return ctx.projectManager.createAssetFolder(payload.docPath, payload.name, source);
+  });
 
   ipcMain.handle(
     CHANNELS.ASSET_LIST,
@@ -1010,112 +1089,103 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
   );
 
   ipcMain.handle(
-    CHANNELS.ASSET_LINK_ADD,
+    CHANNELS.ARTIFACT_ADD,
     (event, payload: { docPath: string; targetPath: string } & ProjectScopedPayload) => {
       const ctx = requireContext(event);
-      requireProjectScope(ctx, payload, CHANNELS.ASSET_LINK_ADD);
-      return ctx.projectManager.addAssociatedPath(payload.docPath, payload.targetPath);
+      requireProjectScope(ctx, payload, CHANNELS.ARTIFACT_ADD);
+      return ctx.projectManager.addArtifactPath(payload.docPath, payload.targetPath);
     },
   );
 
   ipcMain.handle(
-    CHANNELS.ASSET_LINK_REMOVE,
+    CHANNELS.ARTIFACT_REMOVE,
     async (event, payload: { docPath: string; targetPath: string } & ProjectScopedPayload): Promise<void> => {
       const ctx = requireContext(event);
-      requireProjectScope(ctx, payload, CHANNELS.ASSET_LINK_REMOVE);
-      await ctx.projectManager.removeAssociatedPath(payload.docPath, payload.targetPath);
+      requireProjectScope(ctx, payload, CHANNELS.ARTIFACT_REMOVE);
+      await ctx.projectManager.removeArtifactPath(payload.docPath, payload.targetPath);
     },
   );
 
   ipcMain.handle(
-    CHANNELS.ASSET_LINK_OPEN,
-    async (event, payload: { docPath: string; targetPath: string } & ProjectScopedPayload): Promise<void> => {
+    CHANNELS.ARTIFACT_OPEN,
+    async (event, payload: { docPath: string; targetPath: string; childPath?: string } & ProjectScopedPayload): Promise<void> => {
       const ctx = requireContext(event);
-      requireProjectScope(ctx, payload, CHANNELS.ASSET_LINK_OPEN);
-      const target = await ctx.projectManager.resolveAssociatedPath(payload.docPath, payload.targetPath);
+      requireProjectScope(ctx, payload, CHANNELS.ARTIFACT_OPEN);
+      const target = await ctx.projectManager.resolveArtifactPath(payload.docPath, payload.targetPath, payload.childPath);
       const error = await shell.openPath(target);
-      if (error) throw new Error(`[${CHANNELS.ASSET_LINK_OPEN}] ${error}`);
+      if (error) throw new Error(`[${CHANNELS.ARTIFACT_OPEN}] ${error}`);
     },
   );
 
   ipcMain.handle(
-    CHANNELS.ASSET_LINK_REVEAL,
-    async (event, payload: { docPath: string; targetPath: string } & ProjectScopedPayload): Promise<void> => {
+    CHANNELS.ARTIFACT_REVEAL,
+    async (event, payload: { docPath: string; targetPath: string; childPath?: string } & ProjectScopedPayload): Promise<void> => {
       const ctx = requireContext(event);
-      requireProjectScope(ctx, payload, CHANNELS.ASSET_LINK_REVEAL);
-      const target = await ctx.projectManager.resolveAssociatedPath(payload.docPath, payload.targetPath);
+      requireProjectScope(ctx, payload, CHANNELS.ARTIFACT_REVEAL);
+      const target = await ctx.projectManager.resolveArtifactPath(payload.docPath, payload.targetPath, payload.childPath);
       shell.showItemInFolder(target);
     },
   );
 
   ipcMain.handle(
-    CHANNELS.EXTERNAL_LIST,
-    (event, payload: { workspacePath: string } & ProjectScopedPayload): Promise<WorkspaceExternalPaths> => {
+    CHANNELS.QUICK_ACCESS_ADD,
+    (event, payload: { workspacePath: string; targetPath: string } & ProjectScopedPayload): Promise<PathListEntry> => {
       const ctx = requireContext(event);
-      requireProjectScope(ctx, payload, CHANNELS.EXTERNAL_LIST);
-      return ctx.projectManager.listExternalPaths(payload.workspacePath);
+      requireProjectScope(ctx, payload, CHANNELS.QUICK_ACCESS_ADD);
+      return ctx.projectManager.addQuickAccessPath(payload.workspacePath, payload.targetPath);
     },
   );
 
   ipcMain.handle(
-    CHANNELS.EXTERNAL_ADD,
-    (event, payload: { workspacePath: string; targetPath: string } & ProjectScopedPayload): Promise<ExternalPathEntry> => {
+    CHANNELS.QUICK_ACCESS_REMOVE,
+    async (event, payload: QuickAccessIdentity & ProjectScopedPayload): Promise<void> => {
       const ctx = requireContext(event);
-      requireProjectScope(ctx, payload, CHANNELS.EXTERNAL_ADD);
-      return ctx.projectManager.addExternalPath(payload.workspacePath, payload.targetPath);
+      requireProjectScope(ctx, payload, CHANNELS.QUICK_ACCESS_REMOVE);
+      await ctx.projectManager.removeQuickAccessPath(payload);
     },
   );
 
   ipcMain.handle(
-    CHANNELS.EXTERNAL_REMOVE,
-    async (event, payload: ExternalPathIdentity & ProjectScopedPayload): Promise<void> => {
+    CHANNELS.QUICK_ACCESS_MOVE,
+    async (event, payload: QuickAccessMove & ProjectScopedPayload): Promise<void> => {
       const ctx = requireContext(event);
-      requireProjectScope(ctx, payload, CHANNELS.EXTERNAL_REMOVE);
-      await ctx.projectManager.removeExternalPath(payload);
+      requireProjectScope(ctx, payload, CHANNELS.QUICK_ACCESS_MOVE);
+      await ctx.projectManager.moveQuickAccessPath(payload);
     },
   );
 
   ipcMain.handle(
-    CHANNELS.EXTERNAL_MOVE,
-    async (event, payload: ExternalMoveRequest & ProjectScopedPayload): Promise<void> => {
+    CHANNELS.QUICK_ACCESS_LIST_DIR,
+    (event, payload: QuickAccessChildIdentity & ProjectScopedPayload): Promise<DirectoryListing> => {
       const ctx = requireContext(event);
-      requireProjectScope(ctx, payload, CHANNELS.EXTERNAL_MOVE);
-      await ctx.projectManager.moveExternalPath(payload);
-    },
-  );
-
-  ipcMain.handle(
-    CHANNELS.EXTERNAL_LIST_DIR,
-    (event, payload: ExternalChildIdentity & ProjectScopedPayload): Promise<ExternalDirListing> => {
-      const ctx = requireContext(event);
-      requireProjectScope(ctx, payload, CHANNELS.EXTERNAL_LIST_DIR);
-      return ctx.projectManager.listExternalDir(payload);
+      requireProjectScope(ctx, payload, CHANNELS.QUICK_ACCESS_LIST_DIR);
+      return ctx.projectManager.listQuickAccessDir(payload);
     },
   );
 
   // An optional childPath addresses an item inside a directory entry; the
   // manager confines it to that entry before anything is opened.
   ipcMain.handle(
-    CHANNELS.EXTERNAL_OPEN,
-    async (event, payload: ExternalPathIdentity & { childPath?: string } & ProjectScopedPayload): Promise<void> => {
+    CHANNELS.QUICK_ACCESS_OPEN,
+    async (event, payload: QuickAccessIdentity & { childPath?: string } & ProjectScopedPayload): Promise<void> => {
       const ctx = requireContext(event);
-      requireProjectScope(ctx, payload, CHANNELS.EXTERNAL_OPEN);
-      const target = await ctx.projectManager.resolveExternalChild({ ...payload, childPath: payload.childPath ?? '' });
+      requireProjectScope(ctx, payload, CHANNELS.QUICK_ACCESS_OPEN);
+      const target = await ctx.projectManager.resolveQuickAccessChild({ ...payload, childPath: payload.childPath ?? '' });
       const error = await shell.openPath(target.absolutePath);
-      if (error) throw new Error(`[${CHANNELS.EXTERNAL_OPEN}] ${error}`);
+      if (error) throw new Error(`[${CHANNELS.QUICK_ACCESS_OPEN}] ${error}`);
     },
   );
 
   ipcMain.handle(
-    CHANNELS.EXTERNAL_REVEAL,
-    async (event, payload: ExternalPathIdentity & { childPath?: string } & ProjectScopedPayload): Promise<void> => {
+    CHANNELS.QUICK_ACCESS_REVEAL,
+    async (event, payload: QuickAccessIdentity & { childPath?: string } & ProjectScopedPayload): Promise<void> => {
       const ctx = requireContext(event);
-      requireProjectScope(ctx, payload, CHANNELS.EXTERNAL_REVEAL);
+      requireProjectScope(ctx, payload, CHANNELS.QUICK_ACCESS_REVEAL);
       const childPath = payload.childPath ?? '';
-      const target = await ctx.projectManager.resolveExternalChild({ ...payload, childPath });
+      const target = await ctx.projectManager.resolveQuickAccessChild({ ...payload, childPath });
       if (childPath === '' && target.kind === 'directory') {
         const error = await shell.openPath(target.absolutePath);
-        if (error) throw new Error(`[${CHANNELS.EXTERNAL_REVEAL}] ${error}`);
+        if (error) throw new Error(`[${CHANNELS.QUICK_ACCESS_REVEAL}] ${error}`);
       } else {
         shell.showItemInFolder(target.absolutePath);
       }
@@ -1946,26 +2016,26 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
     return result.filePaths[0] ?? null;
   });
 
-  const pickExternalPath = async (
+  const pickQuickAccessPath = async (
     event: Electron.IpcMainInvokeEvent,
     payload: { kind: 'file' | 'directory' },
   ): Promise<string | null> => {
     const parent = senderWindow(event);
     const properties: Array<'openFile' | 'openDirectory'> = payload?.kind === 'directory' ? ['openDirectory'] : ['openFile'];
-    const options = { title: mainT(payload?.kind === 'directory' ? 'app.addAssociatedFolder' : 'app.addAssociatedFile'), properties };
+    const options = { title: mainT(payload?.kind === 'directory' ? 'app.addArtifactFolder' : 'app.addArtifactFile'), properties };
     const result = await (parent ? dialog.showOpenDialog(parent, options) : dialog.showOpenDialog(options));
     if (result.canceled || result.filePaths.length === 0) return null;
     return result.filePaths[0] ?? null;
   };
 
   ipcMain.handle(
-    CHANNELS.DIALOG_PICK_ASSET_PATH,
-    pickExternalPath,
+    CHANNELS.DIALOG_PICK_ARTIFACT_PATH,
+    pickQuickAccessPath,
   );
 
   ipcMain.handle(
-    CHANNELS.DIALOG_PICK_EXTERNAL_PATH,
-    pickExternalPath,
+    CHANNELS.DIALOG_PICK_QUICK_ACCESS_PATH,
+    pickQuickAccessPath,
   );
 
   logger.info('ipc', 'handlers registered');

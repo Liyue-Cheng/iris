@@ -26,7 +26,7 @@ const FILES = [
     .filter((name) => name.endsWith('-actions.ts'))
     .map((name) => join('src/renderer/lib', name)),
   'src/renderer/components/doc/CreateDocDialog.tsx',
-  'src/renderer/components/lens/ExternalSection.tsx',
+  'src/renderer/components/lens/QuickAccessSection.tsx',
 ];
 
 const CURRENT_SCOPE_READS = [

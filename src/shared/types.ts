@@ -534,58 +534,59 @@ export interface IrisDoc {
   mtimeMs: number;
 }
 
-export type ExternalPathKind = 'file' | 'directory';
+export type PathListKind = 'file' | 'directory';
 
-export type ExternalPathError =
+export type PathListError =
   | 'invalid'
   | 'missing'
   | 'unreadable'
   | 'unsupported-platform';
 
-export interface ExternalPathEntry {
-  /** Exact trimmed line stored in the workspace's external.txt. */
+export interface PathListEntry {
+  /** Trimmed path from artifacts.txt or quick-access.txt. */
   storedPath: string;
+  size?: number;
   /** Resolved OS path; null when this platform cannot interpret the line. */
   absolutePath: string | null;
   name: string;
-  kind: ExternalPathKind | null;
+  kind: PathListKind | null;
   exists: boolean;
   /** Zero-based line index, used with storedPath as a compare-and-swap identity. */
   line: number;
-  error: ExternalPathError | null;
+  error: PathListError | null;
 }
 
-export interface WorkspaceExternalPaths {
+export interface WorkspaceQuickAccess {
   workspacePath: string;
   manifestPath: string;
   exists: boolean;
-  entries: ExternalPathEntry[];
+  entries: PathListEntry[];
   diagnostics: Array<{ line: number | null; message: string }>;
 }
 
-export interface ExternalPathIdentity {
+export interface QuickAccessIdentity {
   workspacePath: string;
   storedPath: string;
   line: number;
 }
 
-/** Drop placement relative to another external.txt entry. */
-export type ExternalMovePlacement = 'before' | 'after';
+/** Drop placement relative to another quick-access.txt entry. */
+export type QuickAccessPlacement = 'before' | 'after';
 
-export interface ExternalMoveRequest {
-  source: ExternalPathIdentity;
+export interface QuickAccessMove {
+  source: QuickAccessIdentity;
   /** Anchor entry in the same workspace; both lines are compare-and-swap checked. */
-  target: Pick<ExternalPathIdentity, 'storedPath' | 'line'>;
-  placement: ExternalMovePlacement;
+  target: Pick<QuickAccessIdentity, 'storedPath' | 'line'>;
+  placement: QuickAccessPlacement;
 }
 
 /** A path inside a directory entry. `childPath` is portable ('/'-separated)
  *  and relative to the entry; '' addresses the entry itself. */
-export interface ExternalChildIdentity extends ExternalPathIdentity {
+export interface QuickAccessChildIdentity extends QuickAccessIdentity {
   childPath: string;
 }
 
-export interface ExternalDirChild {
+export interface DirectoryChild {
   name: string;
   /** Portable path relative to the external directory entry. */
   childPath: string;
@@ -593,9 +594,9 @@ export interface ExternalDirChild {
   kind: 'file' | 'directory' | 'other';
 }
 
-export interface ExternalDirListing {
+export interface DirectoryListing {
   childPath: string;
-  children: ExternalDirChild[];
+  children: DirectoryChild[];
   /** Number of directory items before truncation. */
   total: number;
   truncated: boolean;
@@ -616,8 +617,8 @@ export interface IrisWorkspace {
   docs: IrisDoc[];
   /** Every section folder below each typed folder, including empty ones. */
   sections: IrisSection[];
-  /** Workspace-level references from the direct child external.txt. */
-  external: WorkspaceExternalPaths;
+  /** Workspace-level references from the direct child quick-access.txt. */
+  quickAccess: WorkspaceQuickAccess;
 }
 
 /** A section folder: `.iris/<ws>/<type>/<path>`. Exists on disk, docs or not. */
@@ -634,6 +635,12 @@ export interface DocMove {
   from: string;
   to: string;
 }
+
+export type StructureChangeEvent = { id: string; scope: ProjectScope } & (
+  | { phase: 'prepare'; paths: string[] }
+  | { phase: 'success'; moves: DocMove[] }
+  | { phase: 'failure' }
+);
 
 export interface DocMoveResult {
   moves: DocMove[];
@@ -775,8 +782,8 @@ export interface EntrySync {
 
 export interface ProjectInitResult {
   createdFolders: string[];
-  /** True only when initialization created .iris/external.txt. */
-  createdExternalFile: boolean;
+  /** True only when initialization created .iris/quick-access.txt. */
+  createdQuickAccessFile: boolean;
   /** 'appended'/'updated' when AGENTS.md pre-existed; 'created' when written
    *  fresh; 'already-has-section' when its block was already current. */
   agentsMd: 'created' | 'appended' | 'updated' | 'already-has-section';
@@ -1587,15 +1594,17 @@ export interface IrisAgentAttachmentData {
 // Document companion assets
 // ──────────────────────────────────────────────────────────────────
 
-export type AssetKind = 'image' | 'attachment';
+export type AssetKind = 'image' | 'attachment' | 'directory';
 
-export type AssociatedPathKind = 'file' | 'directory';
-
-export interface AssociatedPathEntry {
-  /** The path as stored in the document's links.txt. */
+export interface ArtifactEntry {
+  /** The path as stored in the document's artifacts.txt. */
   path: string;
   name: string;
-  kind: AssociatedPathKind | null;
+  kind: PathListKind | null;
+  origin?: 'resource' | 'document' | 'project' | 'outside';
+  projectPath?: string;
+  error?: PathListError | null;
+  markdownUrl?: string;
   exists: boolean;
   size: number | null;
 }
@@ -1613,12 +1622,24 @@ export interface AssetEntry {
   exists: boolean;
 }
 
+export interface AssetFolderRequest {
+  docPath: string;
+  /** A registered artifact or a managed resource, never a free-form directory. */
+  targetPath: string;
+  childPath: string;
+}
+
+export interface AssetFolderListing {
+  children: ArtifactEntry[];
+  total: number;
+}
+
 export interface AssetInventory {
   docPath: string;
   /** Project-relative companion directory, whether or not it exists yet. */
   directoryPath: string;
   assets: AssetEntry[];
-  associated: AssociatedPathEntry[];
+  artifacts: ArtifactEntry[];
 }
 
 export interface AssetImportPayload {

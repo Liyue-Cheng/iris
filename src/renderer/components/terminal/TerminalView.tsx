@@ -43,9 +43,9 @@ import { pipeline } from '@renderer/cpu';
 import type { ProjectScope } from '@shared/types';
 import {
   getDocDragPath,
-  getExternalDragPath,
+  getQuickAccessDragPath,
   isDocDrag,
-  isExternalPathDrag,
+  isQuickAccessPathDrag,
   resolveSystemFilePaths,
 } from '@renderer/lib/doc-drag';
 import { matchKeybinding } from '@shared/terminal-keybindings';
@@ -693,16 +693,16 @@ export function TerminalView({ sessionId }: { sessionId: string }): JSX.Element 
           onWheel={handleWheel}
           onDragOver={(e) => {
             // Internal doc drag OR an OS file drag both drop here.
-            if (isExternalPathDrag(e.dataTransfer) || isDocDrag(e.dataTransfer) || e.dataTransfer.types.includes('Files')) {
+            if (isQuickAccessPathDrag(e.dataTransfer) || isDocDrag(e.dataTransfer) || e.dataTransfer.types.includes('Files')) {
               e.preventDefault();
               e.dataTransfer.dropEffect = 'copy';
             }
           }}
           onDrop={(e) => {
-            const externalPath = getExternalDragPath(e.dataTransfer);
-            if (externalPath) {
+            const quickAccessPath = getQuickAccessDragPath(e.dataTransfer);
+            if (quickAccessPath) {
               e.preventDefault();
-              void handleFileDrop([externalPath]);
+              void handleFileDrop([quickAccessPath]);
               return;
             }
             const docPath = getDocDragPath(e.dataTransfer);

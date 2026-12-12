@@ -44,7 +44,7 @@ function openProjectState(): ProjectScope {
       name: 'project-agent',
       isDefault: true, sections: [],
       docs: [],
-      external: { workspacePath: '.iris/default', manifestPath: '.iris/default/external.txt', exists: false, entries: [], diagnostics: [] },
+      quickAccess: { workspacePath: '.iris/default', manifestPath: '.iris/default/quick-access.txt', exists: false, entries: [], diagnostics: [] },
     }],
     scannedAt: 1,
   };

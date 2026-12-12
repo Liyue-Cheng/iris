@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { ExternalPathEntry, IrisWorkspace } from '@shared/types';
+import type { PathListEntry, IrisWorkspace } from '@shared/types';
 import {
-  externalTargetKey,
-  indexExternalConnections,
-} from './raw-tree-external';
+  quickAccessTargetKey,
+  indexQuickAccessConnections,
+} from './raw-tree-quick-access';
 
-function entry(path: string, line: number): ExternalPathEntry {
+function entry(path: string, line: number): PathListEntry {
   return {
     storedPath: path,
     absolutePath: path,
@@ -20,16 +20,16 @@ function entry(path: string, line: number): ExternalPathEntry {
 function workspace(
   path: string,
   name: string,
-  entries: ExternalPathEntry[],
+  entries: PathListEntry[],
 ): IrisWorkspace {
   return {
     path,
     name,
     isDefault: path === '.iris/default', sections: [],
     docs: [],
-    external: {
+    quickAccess: {
       workspacePath: path,
-      manifestPath: `${path}/external.txt`,
+      manifestPath: `${path}/quick-access.txt`,
       exists: true,
       entries,
       diagnostics: [],
@@ -45,9 +45,9 @@ describe('RawTree external connection projection', () => {
       workspace('.iris/spike', 'spike', [entry(absolute, 0)]),
     ];
 
-    const index = indexExternalConnections(workspaces, true);
+    const index = indexQuickAccessConnections(workspaces, true);
 
-    expect(index.get(externalTargetKey('c:\\PROJECT\\src\\shared.ts', true))).toEqual([
+    expect(index.get(quickAccessTargetKey('c:\\PROJECT\\src\\shared.ts', true))).toEqual([
       expect.objectContaining({ workspacePath: '.iris/default', workspaceName: 'project' }),
       expect.objectContaining({ workspacePath: '.iris/spike', workspaceName: 'spike' }),
     ]);
@@ -57,7 +57,7 @@ describe('RawTree external connection projection', () => {
     const missing = { ...entry('/repo/src/a.ts', 0), absolutePath: null, exists: false };
     const root = workspace('.iris/default', 'project', [missing, entry('/repo/src/A.ts', 1)]);
 
-    const index = indexExternalConnections([root], false);
+    const index = indexQuickAccessConnections([root], false);
 
     expect(index.has('/repo/src/a.ts')).toBe(false);
     expect(index.get('/repo/src/A.ts')).toHaveLength(1);

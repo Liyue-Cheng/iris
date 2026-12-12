@@ -19,8 +19,8 @@ export interface LeftPaneProjectPrefs {
   /** Collapsed sections, keyed by leftPaneSectionKey(). Closed-only. */
   sections: Readonly<Record<string, boolean>>;
   directories: Readonly<Record<string, boolean>>;
-  /** Expanded External directories, keyed by externalDirKey(). Open-only. */
-  external: Readonly<Record<string, boolean>>;
+  /** Expanded Quick Access directories, keyed by quickAccessDirKey(). Open-only. */
+  quickAccess: Readonly<Record<string, boolean>>;
   /** Running-sessions area at the bottom of the pane is collapsed. */
   runningCollapsed?: boolean;
 }
@@ -32,7 +32,7 @@ interface StoredProjectPrefs {
   types?: Record<string, boolean>;
   sections?: Record<string, boolean>;
   directories?: Record<string, boolean>;
-  external?: Record<string, boolean>;
+  quickAccess?: Record<string, boolean>;
 }
 
 interface StorageLike {
@@ -47,7 +47,7 @@ const EMPTY_PROJECT_PREFS: LeftPaneProjectPrefs = Object.freeze({
   types: Object.freeze({}),
   sections: Object.freeze({}),
   directories: Object.freeze({}),
-  external: Object.freeze({}),
+  quickAccess: Object.freeze({}),
 });
 
 function browserStorage(): StorageLike | undefined {
@@ -86,7 +86,7 @@ function load(storage: StorageLike | undefined): Record<string, StoredProjectPre
           types: booleanRecord(candidate.types),
           sections: booleanRecord(candidate.sections),
           directories: booleanRecord(candidate.directories),
-          external: booleanRecord(candidate.external),
+          quickAccess: booleanRecord(candidate.quickAccess),
         } satisfies StoredProjectPrefs]];
       }),
     );
@@ -104,9 +104,9 @@ export function leftPaneSectionKey(workspacePath: string, type: DocType, section
   return `${workspacePath}\u0000${type}\u0000${sectionPath}`;
 }
 
-/** Project is implied by the per-project record; workspace + external.txt
+/** Project is implied by the per-project record; workspace + quick-access.txt
  *  line text + portable child path ('' for the entry itself). */
-export function externalDirKey(workspacePath: string, storedPath: string, childPath: string): string {
+export function quickAccessDirKey(workspacePath: string, storedPath: string, childPath: string): string {
   return `${workspacePath}\u0000${storedPath}\u0000${childPath}`;
 }
 
@@ -117,7 +117,7 @@ function hasStoredValues(prefs: StoredProjectPrefs): boolean {
     Object.keys(prefs.types ?? {}).length > 0 ||
     Object.keys(prefs.sections ?? {}).length > 0 ||
     Object.keys(prefs.directories ?? {}).length > 0 ||
-    Object.keys(prefs.external ?? {}).length > 0;
+    Object.keys(prefs.quickAccess ?? {}).length > 0;
 }
 
 function pruneRecord(
@@ -210,20 +210,20 @@ export class LeftPanePrefsStore {
     return this.getProject(projectRoot).directories[path] ?? isRoot;
   }
 
-  externalDirOpen(projectRoot: string, key: string): boolean {
-    return this.getProject(projectRoot).external[key] ?? false;
+  quickAccessDirOpen(projectRoot: string, key: string): boolean {
+    return this.getProject(projectRoot).quickAccess[key] ?? false;
   }
 
-  setExternalDirOpen(projectRoot: string, key: string, open: boolean): void {
+  setQuickAccessDirOpen(projectRoot: string, key: string, open: boolean): void {
     const current = this.projects[projectRoot] ?? {};
-    const external = { ...(current.external ?? {}) };
-    delete external[key];
-    if (open) external[key] = true;
-    const keys = Object.keys(external);
+    const quickAccess = { ...(current.quickAccess ?? {}) };
+    delete quickAccess[key];
+    if (open) quickAccess[key] = true;
+    const keys = Object.keys(quickAccess);
     for (const stale of keys.slice(0, Math.max(0, keys.length - MAX_DIRECTORY_OVERRIDES))) {
-      delete external[stale];
+      delete quickAccess[stale];
     }
-    this.replace(projectRoot, { ...current, external });
+    this.replace(projectRoot, { ...current, quickAccess });
   }
 
   setMode(projectRoot: string, mode: LeftPaneMode): void {
@@ -327,7 +327,7 @@ export class LeftPanePrefsStore {
       types: prefs.types ?? {},
       sections: prefs.sections ?? {},
       directories: prefs.directories ?? {},
-      external: prefs.external ?? {},
+      quickAccess: prefs.quickAccess ?? {},
     };
     const next = { ...this.projects };
     if (hasStoredValues(normalized)) next[projectRoot] = normalized;

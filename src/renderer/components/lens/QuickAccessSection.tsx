@@ -17,13 +17,13 @@ import {
   Trash2,
 } from 'lucide-react';
 import type {
-  ExternalChildIdentity,
-  ExternalDirChild,
-  ExternalDirListing,
-  ExternalMovePlacement,
-  ExternalPathEntry,
-  ExternalPathIdentity,
-  WorkspaceExternalPaths,
+  QuickAccessChildIdentity,
+  DirectoryChild,
+  DirectoryListing,
+  QuickAccessPlacement,
+  PathListEntry,
+  QuickAccessIdentity,
+  WorkspaceQuickAccess,
 } from '@shared/types';
 import { cn } from '@renderer/lib/utils';
 import { runProjectAction } from '@renderer/lib/action-runtime';
@@ -32,27 +32,27 @@ import { editorStore } from '@renderer/stores/editor-store';
 import { useLensPrefs } from '@renderer/stores/lens-prefs';
 import { projectScopeState, sameProjectScope } from '@renderer/stores/project-scope-state';
 import { projectStore } from '@renderer/stores/project-store';
-import { resolveSystemFilePaths, setExternalPathDragData } from '@renderer/lib/doc-drag';
+import { resolveSystemFilePaths, setQuickAccessPathDragData } from '@renderer/lib/doc-drag';
 import {
-  beginExternalOrderDrag,
-  endExternalOrderDrag,
+  beginQuickAccessOrderDrag,
+  endQuickAccessOrderDrag,
   entryDropPlacement,
-  externalOrderSource,
+  quickAccessOrderSource,
   isNoopMove,
   reorderEntries,
-} from '@renderer/lib/external-order-drag';
-import { externalDirKey, leftPanePrefs, useLeftPanePrefs } from '@renderer/lib/left-pane-prefs';
+} from '@renderer/lib/quick-access-order-drag';
+import { quickAccessDirKey, leftPanePrefs, useLeftPanePrefs } from '@renderer/lib/left-pane-prefs';
 import { fileIcon } from '@renderer/lib/file-icon';
 import {
-  addExternalPath,
-  externalIdentity,
-  listExternalDir,
-  moveExternalPath,
-  openExternalPath,
-  pickExternalPath,
-  removeExternalPath,
-  revealExternalPath,
-} from '@renderer/lib/external-actions';
+  addQuickAccessPath,
+  quickAccessIdentity,
+  listQuickAccessDir,
+  moveQuickAccessPath,
+  openQuickAccessPath,
+  pickQuickAccessPath,
+  removeQuickAccessPath,
+  revealQuickAccessPath,
+} from '@renderer/lib/quick-access-actions';
 import {
   ContextMenu,
   ContextMenuContent,
@@ -68,25 +68,33 @@ import {
   DropdownMenuTrigger,
 } from '@renderer/components/ui/dropdown-menu';
 
-interface DropIndicator {
-  line: number;
-  placement: ExternalMovePlacement;
+function openPinnedDocument(path: string): boolean {
+  const normalized = path.replace(/\\/g, '/').replace(/^\.\//, '');
+  const workspace = projectStore.get().scan?.workspaces.find(ws => ws.docs.some(d => d.path === normalized));
+  if (!workspace) return false;
+  void projectStore.selectDoc(normalized);
+  return true;
 }
 
-export function ExternalSection({
-  external,
+interface DropIndicator {
+  line: number;
+  placement: QuickAccessPlacement;
+}
+
+export function QuickAccessSection({
+  quickAccess,
 }: {
-  external: WorkspaceExternalPaths;
+  quickAccess: WorkspaceQuickAccess;
 }): JSX.Element {
   const { t } = useTranslation();
   const { filter } = useLensPrefs();
-  // The rows come from the project snapshot (the `external` prop) — the one
+  // The rows come from the project snapshot (the `quickAccess` prop) — the one
   // ordered source every projection shares. A local copy refreshed by its own
   // query could land late and overwrite a newer snapshot (issue 2026-12-02,
   // follow-up finding 10). The only local state is the order of a move still
   // in flight, shown over the snapshot until the move settles.
-  const [pendingOrder, setPendingOrder] = useState<WorkspaceExternalPaths['entries'] | null>(null);
-  const inventory = pendingOrder ? { ...external, entries: pendingOrder } : external;
+  const [pendingOrder, setPendingOrder] = useState<WorkspaceQuickAccess['entries'] | null>(null);
+  const inventory = pendingOrder ? { ...quickAccess, entries: pendingOrder } : quickAccess;
   const [open, setOpen] = useState(true);
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -124,11 +132,11 @@ export function ExternalSection({
     setBusy(true);
     try {
       await runProjectAction(
-        { title: t('external.addFailed'), dedupeKey: `external:add:${external.workspacePath}`, concurrency: 'independent' },
+        { title: t('quickAccess.addFailed'), dedupeKey: `quick-access:add:${quickAccess.workspacePath}`, concurrency: 'independent' },
         async () => {
-          const target = await pickExternalPath(kind);
+          const target = await pickQuickAccessPath(kind);
           if (!target || !sameProjectScope(scope, projectScopeState.get())) return;
-          await addExternalPath(external.workspacePath, target);
+          await addQuickAccessPath(quickAccess.workspacePath, target);
           await refresh(scope);
         },
       );
@@ -139,9 +147,9 @@ export function ExternalSection({
   };
 
   const reorder = async (
-    source: ExternalPathIdentity,
-    target: ExternalPathEntry,
-    placement: ExternalMovePlacement,
+    source: QuickAccessIdentity,
+    target: PathListEntry,
+    placement: QuickAccessPlacement,
   ): Promise<void> => {
     const scope = projectScopeState.get();
     if (!scope || moving.current || adding.current) return;
@@ -151,17 +159,17 @@ export function ExternalSection({
     setPendingOrder(reorderEntries(inventory.entries, source.line, target.line, placement));
     try {
       await runProjectAction(
-        { title: t('external.moveFailed'), dedupeKey: `external:move:${external.workspacePath}` },
+        { title: t('quickAccess.moveFailed'), dedupeKey: `quick-access:move:${quickAccess.workspacePath}` },
         async () => {
           try {
-            await moveExternalPath({
+            await moveQuickAccessPath({
               source,
               target: { line: target.line, storedPath: target.storedPath },
               placement,
             });
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            throw message.includes('WriteConflict') ? new Error(t('external.moveConflict')) : error;
+            throw message.includes('WriteConflict') ? new Error(t('quickAccess.moveConflict')) : error;
           } finally {
             if (sameProjectScope(scope, projectScopeState.get())) await refresh(scope).catch(() => undefined);
             setPendingOrder(null);
@@ -185,18 +193,18 @@ export function ExternalSection({
     setOpen(true);
     try {
       await runProjectAction(
-        { title: t('external.addFailed'), dedupeKey: `external:add:${external.workspacePath}`, concurrency: 'independent' },
+        { title: t('quickAccess.addFailed'), dedupeKey: `quick-access:add:${quickAccess.workspacePath}`, concurrency: 'independent' },
         async () => {
           const resolved = resolveSystemFilePaths(files, window.api.getPathForFile);
           const failures: string[] = [];
           if (resolved.length < files.length || files.length === 0) {
-            failures.push(t('external.dropPathFailed'));
+            failures.push(t('quickAccess.dropPathFailed'));
           }
           // Serialize writes to the same manifest and keep valid files in a mixed drop.
           for (const target of new Set(resolved)) {
             if (!sameProjectScope(scope, projectScopeState.get())) return;
             try {
-              await addExternalPath(external.workspacePath, target);
+              await addQuickAccessPath(quickAccess.workspacePath, target);
             } catch (error) {
               failures.push(`${target}: ${error instanceof Error ? error.message : String(error)}`);
             }
@@ -221,7 +229,7 @@ export function ExternalSection({
   return (
     <div
       role="region"
-      aria-label="External"
+      aria-label={t('quickAccess.title')}
       aria-busy={busy}
       className={cn(
         'group/section relative rounded-md transition-colors',
@@ -237,7 +245,7 @@ export function ExternalSection({
       onDragOver={(event) => {
         // Entry blocks stop their own reorder dragover, so one arriving here
         // is over a gap or the header: no slot, and no stale line either.
-        if (externalOrderSource(event.dataTransfer, external.workspacePath)) setIndicator(null);
+        if (quickAccessOrderSource(event.dataTransfer, quickAccess.workspacePath)) setIndicator(null);
         if (!acceptsFiles(event)) return;
         event.preventDefault();
         event.stopPropagation();
@@ -275,16 +283,16 @@ export function ExternalSection({
           className="flex min-w-0 flex-1 items-center gap-2 py-1 text-xs font-medium uppercase tracking-wider text-muted-foreground hover:text-foreground"
         >
           <Link2 className="h-3.5 w-3.5" />
-          External
+          {t('quickAccess.title')}
           <span className="ml-1 font-normal text-muted-foreground/60">{visible.length}</span>
-          {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-label={t('external.adding')} />}
+          {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-label={t('quickAccess.adding')} />}
         </button>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
               type="button"
               disabled={busy}
-              aria-label={t('external.add')}
+              aria-label={t('quickAccess.add')}
               className="rounded-sm p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -292,10 +300,10 @@ export function ExternalSection({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuItem onClick={() => void add('file').catch(() => undefined)}>
-              <FilePlus /> {t('external.addFile')}
+              <FilePlus /> {t('quickAccess.addFile')}
             </DropdownMenuItem>
             <DropdownMenuItem onClick={() => void add('directory').catch(() => undefined)}>
-              <FolderPlus /> {t('external.addFolder')}
+              <FolderPlus /> {t('quickAccess.addFolder')}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -303,9 +311,9 @@ export function ExternalSection({
       {open && (
         <div className="pb-1">
           {visible.map((entry) => (
-            <ExternalRow
+            <QuickAccessRow
               key={`${entry.line}:${entry.storedPath}`}
-              workspacePath={external.workspacePath}
+              workspacePath={quickAccess.workspacePath}
               entry={entry}
               onChanged={() => refresh()}
               indicator={indicator?.line === entry.line ? indicator.placement : null}
@@ -318,7 +326,7 @@ export function ExternalSection({
           ))}
           {visible.length === 0 && (
             <div className="mx-1 mb-1 rounded-md border border-dashed border-border px-3 py-3 text-center text-xs text-muted-foreground">
-              {t(inventory.entries.length === 0 ? 'external.dropHint' : 'common.empty')}
+              {t(inventory.entries.length === 0 ? 'quickAccess.dropHint' : 'common.empty')}
             </div>
           )}
         </div>
@@ -326,14 +334,14 @@ export function ExternalSection({
       {dragging && (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 rounded-md border border-dashed border-primary bg-background/95 px-3 py-1 text-xs font-medium text-primary" role="status">
           <Link2 className="h-4 w-4 shrink-0" />
-          <span>{t('external.dropRelease')}</span>
+          <span>{t('quickAccess.dropRelease')}</span>
         </div>
       )}
     </div>
   );
 }
 
-function InsertionLine({ placement }: { placement: ExternalMovePlacement }): JSX.Element {
+function InsertionLine({ placement }: { placement: QuickAccessPlacement }): JSX.Element {
   return (
     <div
       aria-hidden="true"
@@ -346,17 +354,17 @@ function InsertionLine({ placement }: { placement: ExternalMovePlacement }): JSX
   );
 }
 
-function useExternalDirOpen(key: string): [boolean, (open: boolean) => void] {
+function useQuickAccessDirOpen(key: string): [boolean, (open: boolean) => void] {
   const projectRoot = projectScopeState.get()?.root ?? null;
   const prefs = useLeftPanePrefs(projectRoot);
-  const open = prefs.external[key] ?? false;
+  const open = prefs.quickAccess[key] ?? false;
   const setOpen = useCallback((value: boolean) => {
-    if (projectRoot) leftPanePrefs.setExternalDirOpen(projectRoot, key, value);
+    if (projectRoot) leftPanePrefs.setQuickAccessDirOpen(projectRoot, key, value);
   }, [projectRoot, key]);
   return [open, setOpen];
 }
 
-function ExternalRow({
+function QuickAccessRow({
   workspacePath,
   entry,
   onChanged,
@@ -365,37 +373,38 @@ function ExternalRow({
   onReorder,
 }: {
   workspacePath: string;
-  entry: ExternalPathEntry;
+  entry: PathListEntry;
   onChanged: () => Promise<void>;
-  indicator: ExternalMovePlacement | null;
+  indicator: QuickAccessPlacement | null;
   onIndicator: (indicator: DropIndicator | null) => void;
-  onReorder: (source: ExternalPathIdentity, placement: ExternalMovePlacement) => void;
+  onReorder: (source: QuickAccessIdentity, placement: QuickAccessPlacement) => void;
 }): JSX.Element {
   const { t } = useTranslation();
-  const identity = externalIdentity(workspacePath, entry);
+  const identity = quickAccessIdentity(workspacePath, entry);
   const canUse = entry.exists && entry.absolutePath !== null;
   const directory = canUse && entry.kind === 'directory';
-  const [expanded, setExpanded] = useExternalDirOpen(externalDirKey(workspacePath, entry.storedPath, ''));
+  const [expanded, setExpanded] = useQuickAccessDirOpen(quickAccessDirKey(workspacePath, entry.storedPath, ''));
   const [reloadToken, setReloadToken] = useState(0);
   const rowRef = useRef<HTMLButtonElement>(null);
   const open = (): void => {
+    if (!directory && openPinnedDocument(entry.storedPath)) return;
     void editorStore.flushBeforeSwitch('before-external-action').then((ready) => {
-      if (ready) void openExternalPath(identity).catch(() => undefined);
+      if (ready) void openQuickAccessPath(identity).catch(() => undefined);
     });
   };
   const remove = async (): Promise<void> => {
     await runProjectAction(
-      { title: t('external.removeFailed'), dedupeKey: `external:remove:${workspacePath}:${entry.line}` },
+      { title: t('quickAccess.removeFailed'), dedupeKey: `quick-access:remove:${workspacePath}:${entry.line}` },
       async () => {
-        await removeExternalPath(identity);
+        await removeQuickAccessPath(identity);
         await onChanged();
       },
     );
   };
   // The drop target is the whole entry block (header + expanded children), so
   // the indicator can only ever mark the block's outer edges: the line between
-  // a header and its own children is not a slot in external.txt.
-  const placementAt = (event: DragEvent<HTMLDivElement>): ExternalMovePlacement =>
+  // a header and its own children is not a slot in quick-access.txt.
+  const placementAt = (event: DragEvent<HTMLDivElement>): QuickAccessPlacement =>
     entryDropPlacement(
       event.clientY,
       event.currentTarget.getBoundingClientRect(),
@@ -410,12 +419,12 @@ function ExternalRow({
       // Unavailable entries still occupy a line, so they can be reordered too.
       draggable
       onDragStart={(event) => {
-        if (entry.absolutePath && canUse) setExternalPathDragData(event.dataTransfer, entry.absolutePath);
-        beginExternalOrderDrag(event.dataTransfer, identity);
+        if (entry.absolutePath && canUse) setQuickAccessPathDragData(event.dataTransfer, entry.absolutePath);
+        beginQuickAccessOrderDrag(event.dataTransfer, identity);
         event.dataTransfer.effectAllowed = canUse ? 'copyMove' : 'move';
       }}
       onDragEnd={() => {
-        endExternalOrderDrag();
+        endQuickAccessOrderDrag();
         onIndicator(null);
       }}
       onClick={() => {
@@ -423,6 +432,7 @@ function ExternalRow({
         else if (canUse) open();
       }}
       aria-label={entry.absolutePath ?? entry.storedPath}
+      aria-description={entry.error === 'invalid' ? t('editor.invalidArtifact') : undefined}
       className={cn(
         'flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm leading-tight',
         canUse ? 'hover:bg-muted' : 'cursor-default text-muted-foreground/60',
@@ -432,6 +442,7 @@ function ExternalRow({
         {entry.error && <FileWarning className="h-3.5 w-3.5 text-[var(--rp-gold)]" />}
         {directory && (expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />)}
       </span>
+      {entry.error === 'invalid' && <span className="text-xs text-destructive">{t('editor.invalidArtifact')}</span>}
       <span className="min-w-0 flex-1 truncate">{entry.name}</span>
       {directory && (
         expanded
@@ -444,7 +455,7 @@ function ExternalRow({
     <div
       className="relative"
       onDragOver={(event) => {
-        const source = externalOrderSource(event.dataTransfer, workspacePath);
+        const source = quickAccessOrderSource(event.dataTransfer, workspacePath);
         if (!source) return;
         event.preventDefault();
         event.stopPropagation();
@@ -453,12 +464,12 @@ function ExternalRow({
         if (indicator !== placement) onIndicator({ line: entry.line, placement });
       }}
       onDrop={(event) => {
-        const source = externalOrderSource(event.dataTransfer, workspacePath);
+        const source = quickAccessOrderSource(event.dataTransfer, workspacePath);
         if (!source) return;
         event.preventDefault();
         event.stopPropagation();
         onReorder(source, placementAt(event));
-        endExternalOrderDrag();
+        endQuickAccessOrderDrag();
       }}
     >
       {indicator && <InsertionLine placement={indicator} />}
@@ -470,7 +481,7 @@ function ExternalRow({
             <ContextMenuItem disabled={!canUse} onClick={open}>
               <ExternalLink /> {t('common.openDefault')}
             </ContextMenuItem>
-            <ContextMenuItem disabled={!canUse} onClick={() => void revealExternalPath(identity).catch(() => undefined)}>
+            <ContextMenuItem disabled={!canUse} onClick={() => void revealQuickAccessPath(identity).catch(() => undefined)}>
               <FolderOpen /> {t('common.reveal')}
             </ContextMenuItem>
             {directory && (
@@ -485,20 +496,20 @@ function ExternalRow({
             )}
             <ContextMenuSeparator />
             <ContextMenuItem disabled={!entry.absolutePath} onClick={() => entry.absolutePath && void writeClipboardText(entry.absolutePath)}>
-              <Copy /> {t('external.copyAbsolutePath')}
+              <Copy /> {t('quickAccess.copyAbsolutePath')}
             </ContextMenuItem>
             <ContextMenuItem onClick={() => void writeClipboardText(entry.storedPath)}>
-              <Copy /> {t('external.copyStoredPath')}
+              <Copy /> {t('quickAccess.copyStoredPath')}
             </ContextMenuItem>
             <ContextMenuSeparator />
             <ContextMenuItem className="text-destructive focus:text-destructive" onClick={() => void remove().catch(() => undefined)}>
-              <Trash2 /> {t('external.remove')}
+              <Trash2 /> {t('quickAccess.remove')}
             </ContextMenuItem>
           </ContextMenuContent>
         </ContextMenu>
       </div>
       {directory && expanded && (
-        <ExternalDirChildren
+        <DirectoryChildren
           key={reloadToken}
           identity={{ ...identity, childPath: '' }}
           depth={1}
@@ -510,16 +521,16 @@ function ExternalRow({
 
 type DirState =
   | { status: 'loading' }
-  | { status: 'ready'; listing: ExternalDirListing }
+  | { status: 'ready'; listing: DirectoryListing }
   | { status: 'error'; message: string };
 
 /** One lazily read directory level. Mounting reads it; collapsing unmounts
  *  it, so re-expanding (or a manual refresh) always reads the disk again. */
-function ExternalDirChildren({
+function DirectoryChildren({
   identity,
   depth,
 }: {
-  identity: ExternalChildIdentity;
+  identity: QuickAccessChildIdentity;
   depth: number;
 }): JSX.Element {
   const { t } = useTranslation();
@@ -528,12 +539,12 @@ function ExternalDirChildren({
   useEffect(() => {
     let cancelled = false;
     setState({ status: 'loading' });
-    listExternalDir(identity)
+    listQuickAccessDir(identity)
       .then((listing) => { if (!cancelled) setState({ status: 'ready', listing }); })
       .catch((error: unknown) => {
         if (cancelled) return;
         const raw = error instanceof Error ? error.message : String(error);
-        setState({ status: 'error', message: raw.replace(/^.*\[ExternalPathManager\]\s*/, '') });
+        setState({ status: 'error', message: raw.replace(/^.*\[QuickAccessManager\]\s*/, '') });
       });
     return () => { cancelled = true; };
     // identity fields are primitives; the object itself is rebuilt each render.
@@ -550,7 +561,7 @@ function ExternalDirChildren({
   if (state.status === 'error') {
     return (
       <div role="alert" className="break-all py-1 pr-2 text-xs text-destructive" style={indent}>
-        {t('external.listDirFailed', { message: state.message })}
+        {t('quickAccess.listDirFailed', { message: state.message })}
       </div>
     );
   }
@@ -558,7 +569,7 @@ function ExternalDirChildren({
   return (
     <div>
       {listing.children.map((child) => (
-        <ExternalChildNode
+        <QuickAccessChildNode
           key={child.childPath}
           identity={identity}
           child={child}
@@ -566,41 +577,41 @@ function ExternalDirChildren({
         />
       ))}
       {listing.total === 0 && (
-        <div className="py-1 text-xs text-muted-foreground" style={indent}>{t('external.emptyDir')}</div>
+        <div className="py-1 text-xs text-muted-foreground" style={indent}>{t('quickAccess.emptyDir')}</div>
       )}
       {listing.truncated && (
         <button
           type="button"
           className="block w-full truncate py-1 pr-2 text-left text-xs text-muted-foreground hover:text-foreground hover:underline"
           style={indent}
-          onClick={() => void openExternalPath({ ...identity, childPath: listing.childPath }).catch(() => undefined)}
+          onClick={() => void openQuickAccessPath({ ...identity, childPath: listing.childPath }).catch(() => undefined)}
         >
-          {t('external.moreItems', { count: listing.total - listing.children.length })}
+          {t('quickAccess.moreItems', { count: listing.total - listing.children.length })}
         </button>
       )}
     </div>
   );
 }
 
-function ExternalChildNode({
+function QuickAccessChildNode({
   identity,
   child,
   depth,
 }: {
-  identity: ExternalChildIdentity;
-  child: ExternalDirChild;
+  identity: QuickAccessChildIdentity;
+  child: DirectoryChild;
   depth: number;
 }): JSX.Element {
   const { t } = useTranslation();
   const directory = child.kind === 'directory';
-  const target: ExternalChildIdentity = { ...identity, childPath: child.childPath };
-  const [expanded, setExpanded] = useExternalDirOpen(
-    externalDirKey(identity.workspacePath, identity.storedPath, child.childPath),
+  const target: QuickAccessChildIdentity = { ...identity, childPath: child.childPath };
+  const [expanded, setExpanded] = useQuickAccessDirOpen(
+    quickAccessDirKey(identity.workspacePath, identity.storedPath, child.childPath),
   );
   const [reloadToken, setReloadToken] = useState(0);
   const open = (): void => {
     void editorStore.flushBeforeSwitch('before-external-action').then((ready) => {
-      if (ready) void openExternalPath(target).catch(() => undefined);
+      if (ready && !openPinnedDocument(`${identity.storedPath}/${child.childPath}`)) void openQuickAccessPath(target).catch(() => undefined);
     });
   };
   const Icon = directory ? (expanded ? FolderOpen : Folder) : fileIcon(child.name);
@@ -608,7 +619,7 @@ function ExternalChildNode({
     <button
       type="button"
       draggable
-      onDragStart={(event) => setExternalPathDragData(event.dataTransfer, child.absolutePath)}
+      onDragStart={(event) => setQuickAccessPathDragData(event.dataTransfer, child.absolutePath)}
       onClick={() => {
         if (directory) setExpanded(!expanded);
         else open();
@@ -634,7 +645,7 @@ function ExternalChildNode({
           <ContextMenuItem onClick={open}>
             <ExternalLink /> {t('common.openDefault')}
           </ContextMenuItem>
-          <ContextMenuItem onClick={() => void revealExternalPath(target).catch(() => undefined)}>
+          <ContextMenuItem onClick={() => void revealQuickAccessPath(target).catch(() => undefined)}>
             <FolderOpen /> {t('common.reveal')}
           </ContextMenuItem>
           {directory && (
@@ -654,7 +665,7 @@ function ExternalChildNode({
         </ContextMenuContent>
       </ContextMenu>
       {directory && expanded && (
-        <ExternalDirChildren key={reloadToken} identity={target} depth={depth + 1} />
+        <DirectoryChildren key={reloadToken} identity={target} depth={depth + 1} />
       )}
     </div>
   );

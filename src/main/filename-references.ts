@@ -1,5 +1,6 @@
 /** Parse destinations, then splice source ranges: never serialize a document. */
 import { posix } from 'node:path';
+import { isPathListFile } from './path-list';
 import { parse as parseMarkdown, preprocess, postprocess } from 'micromark';
 import { decodeString } from 'micromark-util-decode-string';
 import { parse as parseHtml, type DefaultTreeAdapterMap } from 'parse5';
@@ -24,13 +25,15 @@ export function mappedPath(path: string, moves: readonly PathRename[]): { path: 
 type Mode = 'markdown' | 'html' | 'css' | 'list' | 'bare';
 
 export function rewriteFilenameReferences(
-  raw: string, file: string, moves: readonly PathRename[], associationBase?: string,
-  projectRoot?: string,
+  raw: string, file: string, moves: readonly PathRename[],
+  { structuredOnly = false }: { structuredOnly?: boolean } = {},
 ): { content: string; references: FilenameReference[] } {
   const references: FilenameReference[] = [];
   const destinations: Array<{ start: number; end: number }> = [];
-  const oldBase = associationBase ?? posix.dirname(file);
-  const newBase = mappedPath(oldBase, moves);
+  const list = isPathListFile(file);
+  const oldBase = posix.dirname(file);
+  const movedSource = mappedPath(file, moves);
+  const newBase = { path: posix.dirname(movedSource.path), owner: movedSource.owner };
 
   function destination(start: number, end: number, value: string, mode: Mode): void {
     if (mode !== 'bare') destinations.push({ start, end });
@@ -38,22 +41,6 @@ export function rewriteFilenameReferences(
     if (references.some((r) => start < r.end && end > r.start)) return;
     const before = raw.slice(start, end);
     const slashValue = value.replace(/\\/g, '/');
-    if (mode === 'list' && projectRoot) {
-      const root = projectRoot.replace(/\\/g, '/').replace(/\/$/, '');
-      const normalized = posix.normalize(slashValue);
-      const matches = process.platform === 'win32'
-        ? normalized.toLowerCase().startsWith(`${root.toLowerCase()}/`)
-        : normalized.startsWith(`${root}/`);
-      if (matches) {
-        const mapped = mappedPath(normalized.slice(root.length + 1), moves);
-        if (mapped.owner) {
-          let after = `${root}/${mapped.path}`;
-          if (value.includes('\\')) after = after.replace(/\//g, '\\');
-          references.push({ start, end, before, after, owners: [mapped.owner] });
-        }
-        return;
-      }
-    }
     if (/^(?:[a-z][a-z\d+.-]*:|\/|#|\?)/i.test(slashValue)) return;
     const suffixAt = mode === 'list' || mode === 'bare' ? -1 : slashValue.search(/[?#]/);
     const suffix = suffixAt < 0 ? '' : slashValue.slice(suffixAt);
@@ -61,15 +48,26 @@ export function rewriteFilenameReferences(
     let decoded: string;
     try { decoded = mode === 'list' || mode === 'bare' ? urlPath : decodeURIComponent(urlPath); }
     catch { return; }
-    const projectRelative = mode === 'bare';
+    const projectRelative = mode === 'list' || mode === 'bare';
     const target = posix.normalize(projectRelative ? decoded.replace(/^\.\//, '') : posix.join(oldBase, decoded));
     const mapped = mappedPath(target, moves);
     // Rebase relative references within a moved resource directory as well.
     const owners = [...new Set([mapped.owner, !projectRelative ? newBase.owner : undefined].filter((x): x is string => !!x))];
     if (owners.length === 0) return;
-    let next = projectRelative ? mapped.path : posix.relative(newBase.path, mapped.path);
+    // Paths are project-relative. Avoid posix.relative resolving ../ against the app's cwd.
+    const unchanged = !projectRelative && posix.normalize(posix.join(newBase.path, decoded)) === mapped.path;
+    if (unchanged && oldBase === newBase.path) return;
+    let next = projectRelative ? mapped.path : posix.relative('/' + newBase.path, '/' + mapped.path);
+    if (!projectRelative && (mapped.path === '..' || mapped.path.startsWith('../'))) {
+      next = '../'.repeat(newBase.path.split('/').length) + mapped.path;
+    }
+    if (next === '') next = '.';
     if (decoded.startsWith('./') && !next.startsWith('.')) next = `./${next}`;
     if (decoded.endsWith('/') && !next.endsWith('/')) next += '/';
+    if (mode === 'list' && next.startsWith('#')) next = './' + next;
+    // A round trip may expose a shorter relative path. Keep the original
+    // spelling for unchanged distances (including URL escapes).
+    if (unchanged && next.split('/').length >= decoded.split('/').length) return;
     if (mode !== 'list' && mode !== 'bare') {
       // Keep already encoded links encoded, and escape URL delimiters in new names.
       next = /%[\da-f]{2}/i.test(urlPath)
@@ -166,7 +164,7 @@ export function rewriteFilenameReferences(
     visit(tree);
   }
 
-  if (associationBase !== undefined) {
+  if (list) {
     let at = 0;
     for (const line of raw.split(/(?<=\n)/)) {
       const value = line.trim();
@@ -184,6 +182,7 @@ export function rewriteFilenameReferences(
       if (kind !== 'exit') continue;
       const from = fmBlock.length + token.start.offset;
       const to = fmBlock.length + token.end.offset;
+      if (['codeText', 'codeFenced', 'codeIndented'].includes(token.type)) destinations.push({ start: from, end: to });
       if (['resourceDestinationString', 'definitionDestinationString'].includes(token.type)) {
         destination(from, to, decodeString(raw.slice(from, to)), 'markdown');
       }
@@ -195,9 +194,9 @@ export function rewriteFilenameReferences(
     css(raw, 0);
   }
 
-  if (associationBase === undefined) {
+  if (!list && !structuredOnly && /\.(md|html?|css|svg)$/i.test(file)) {
     // Dragged document paths have no persisted source tag. Match only known
-    // project-relative .iris paths, even in code/history, as shown in preview.
+    // project-relative .iris paths outside code examples, as shown in preview.
     const boundary = (char: string | undefined): boolean => !char || /[\s`'"<>()[\]{},;:!?，。；：！？、]/u.test(char);
     for (const move of moves) {
       const forms = [move.from, move.from.replace(/\//g, '\\')];

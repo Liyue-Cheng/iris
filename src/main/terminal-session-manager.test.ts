@@ -410,6 +410,14 @@ describe('Iris-initiated document moves', () => {
       { root: process.cwd(), generation: 2 },
     );
     expect(manager.get(session.id)?.docPath).toBe('.iris/default/issue/auth/a.md');
+    manager.retargetDocuments(
+      [{ from: '.iris/default/issue/auth/a.md', to: '.iris/release/issue/a.md' }],
+      { root: process.cwd(), generation: 1 },
+    );
+    manager.reanchorDeletedDocuments([{ kind: 'unlinkDir', path: '.iris/default/issue/auth' }]);
+    expect(manager.get(session.id)).toMatchObject({
+      docPath: '.iris/release/issue/a.md', workspacePath: '.iris/release',
+    });
     await manager.shutdown();
   });
 });

@@ -17,6 +17,18 @@ class MemoryStorage {
 }
 
 describe('left-pane preferences', () => {
+  it('starts Quick Access with its own expansion keys and leaves other preferences intact', () => {
+    const storage = new MemoryStorage();
+    const key = 'iris.left-pane-prefs.v1';
+    storage.setItem(key, JSON.stringify({ A: { mode: 'files', external: { dist: true } } }));
+    const prefs = new LeftPanePrefsStore(storage);
+    expect(prefs.getProject('A').mode).toBe('files');
+    expect(prefs.quickAccessDirOpen('A', 'dist')).toBe(false);
+    prefs.setQuickAccessDirOpen('A', 'dist', true);
+    expect(JSON.parse(storage.getItem(key)!).A).not.toHaveProperty('external');
+    expect(new LeftPanePrefsStore(storage).quickAccessDirOpen('A', 'dist')).toBe(true);
+  });
+
   it('uses defaults and stores expansion overrides only', () => {
     const store = new LeftPanePrefsStore(new MemoryStorage());
 

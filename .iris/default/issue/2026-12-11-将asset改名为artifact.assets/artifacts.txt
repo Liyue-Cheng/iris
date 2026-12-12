@@ -1,0 +1,6 @@
+# Windows x64 · 本地验收包（未签名）
+dist/verification/clean-lists-35a35a0/Iris-0.1.19-portable.exe
+dist/verification/clean-lists-35a35a0/Iris-0.1.19-setup.exe
+
+# 手工迁移指南
+.iris/default/misc/Iris-新版手工迁移指南.md

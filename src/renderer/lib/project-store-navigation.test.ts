@@ -50,7 +50,7 @@ function scan(paths: string[]): IrisScanResult {
           todos: [],
           mtimeMs: 1,
         })),
-        external: { workspacePath: '.iris/default', manifestPath: '.iris/default/external.txt', exists: false, entries: [], diagnostics: [] },
+        quickAccess: { workspacePath: '.iris/default', manifestPath: '.iris/default/quick-access.txt', exists: false, entries: [], diagnostics: [] },
       },
     ],
   };

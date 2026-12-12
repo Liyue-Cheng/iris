@@ -14,9 +14,10 @@ import { readDocumentText } from './document-read';
 import { writeFileAtomic } from './atomic-write';
 import { renameNoReplace, mkdirNoReplace } from './no-replace-rename';
 import { mappedPath, rewriteFilenameReferences, type PathRename } from './filename-references';
+import { isPathListFile } from './path-list';
 import { mainT } from './i18n';
 
-interface SourceFile { path: string; raw: string; associationBase: string | undefined }
+interface SourceFile { path: string; raw: string }
 type EntryKind = 'file' | 'directory' | 'link' | 'other';
 export interface FilenamePlan {
   root: string;
@@ -96,7 +97,7 @@ export async function filenameSelectionPreview(plan: FilenamePlan, selected: rea
   await yieldToEventLoop();
   let sliceStarted = performance.now();
   for (const source of plan.sources) {
-    const { references } = rewriteFilenameReferences(source.raw, source.path, moves, source.associationBase, plan.root);
+    const { references } = rewriteFilenameReferences(source.raw, source.path, moves);
     if (references.length) files.push({ from: source.path, to: mappedPath(source.path, moves).path, references });
     if (performance.now() - sliceStarted >= 8) {
       await yieldToEventLoop();
@@ -134,7 +135,7 @@ function previewChanged(path: string): AppError {
   return new AppError('project', 'FilenamePreviewChanged', mainT('maintenance.previewChanged', { path }), { details: { path } });
 }
 
-async function requireContent(root: string, path: string, expected: string): Promise<void> {
+export async function requireContent(root: string, path: string, expected: string): Promise<void> {
   const absolute = join(root, path);
   // Refuse a replaced symlink/directory rather than following it to a new target.
   const stat = await fs.lstat(absolute).catch(() => null);
@@ -156,7 +157,7 @@ async function requireTree(root: string, expected: ReadonlyMap<string, EntryKind
 /** Compare the whole read set, including previously unrelated reference sources.
  * A second inventory catches additions/removals while the text was being read.
  * External writers do not take Iris's lock: this is validation, not an OS transaction. */
-async function requireSnapshot(root: string, entries: ReadonlyMap<string, EntryKind>, sources: readonly SourceFile[]): Promise<void> {
+export async function requireSnapshot(root: string, entries: ReadonlyMap<string, EntryKind>, sources: readonly SourceFile[]): Promise<void> {
   await requireTree(root, entries);
   for (const source of sources) await requireContent(root, source.path, source.raw);
   await requireTree(root, entries);
@@ -180,7 +181,7 @@ async function moveCompanionNoReplace(from: string, to: string): Promise<void> {
   await fs.rmdir(from);
 }
 
-export async function previewFilenames(root: string, live: ReadonlySet<string>): Promise<FilenamePlan> {
+export async function previewFilenames(root: string, live: ReadonlySet<string>, scanOnly = false): Promise<FilenamePlan> {
   const { entries, files, unscanned, companions } = await scanFilenameTree(root);
   const sources: SourceFile[] = [];
   const docs: Array<{ path: string; title: string }> = [];
@@ -190,10 +191,9 @@ export async function previewFilenames(root: string, live: ReadonlySet<string>):
     const inAssets = parts.some((part) => part.toLowerCase().endsWith('.assets'));
     const hiddenSection = parts.slice(3, -1).some((part) => part.startsWith('.'));
     const doc = !inAssets && !hiddenSection && parseDocPath(path) && isIrisDocFileName(path);
-    const workspaceList = parts.length === 3 && parts[2] === 'external.txt';
-    const docList = posix.basename(path) === 'links.txt' && posix.dirname(path).toLowerCase().endsWith('.assets');
     const supportedResource = inAssets && /\.(md|html?|svg|css)$/i.test(path);
-    if (!doc && !workspaceList && !docList && !supportedResource) {
+    const order = scanOnly && !inAssets && posix.basename(path) === 'order.txt';
+    if (!order && !doc && !isPathListFile(path) && !supportedResource) {
       // Binary assets need no textual rewrite. Surface other resource formats
       // explicitly instead of claiming to understand JS/JSON/PDF references.
       if (inAssets && !/\.(png|jpe?g|gif|webp|avif|ico|bmp|woff2?|ttf|otf|mp[34]|wav|ogg|webm|zip|gz)$/i.test(path)) unscanned.push(path);
@@ -202,9 +202,8 @@ export async function previewFilenames(root: string, live: ReadonlySet<string>):
     const raw = await readDocumentText(join(root, path));
     bytes += Buffer.byteLength(raw);
     if (bytes > 64 * 1024 * 1024) throw new Error('Filename preview exceeds 64 MiB of text.');
-    const associationBase = workspaceList ? posix.dirname(path) : docList ? posix.dirname(posix.dirname(path)) : undefined;
-    sources.push({ path, raw, associationBase });
-    if (doc) {
+    sources.push({ path, raw });
+    if (doc && !scanOnly) {
       const title = /\.md$/i.test(path) ? parseFrontmatter(raw).frontmatter?.title : readHtmlDocMetadata(raw)?.title;
       docs.push({ path, title: typeof title === 'string' ? title : '' });
     }
@@ -214,6 +213,7 @@ export async function previewFilenames(root: string, live: ReadonlySet<string>):
     root, sources, companions, entries,
     preview: { id: randomUUID(), proposals, files: [], unscanned, git: 'unavailable' },
   };
+  if (scanOnly) return plan;
   // Opening and refreshing the dialog must service native input too, not just
   // subsequent checkbox changes. Keep all preview parsing on the same path.
   plan.preview = await filenameSelectionPreview(plan, proposals.filter((p) => !p.reason).map((p) => p.from));
@@ -230,7 +230,7 @@ export async function applyFilenames(
   const chosen = plan.preview.proposals.filter((p) => !p.reason && selection.has(p.from) && !live.has(p.from));
   const moves = mappings(chosen, plan.companions);
   const writes = plan.sources.flatMap((source) => {
-    const rewritten = rewriteFilenameReferences(source.raw, source.path, moves, source.associationBase, plan.root);
+    const rewritten = rewriteFilenameReferences(source.raw, source.path, moves);
     return rewritten.references.length ? [{ ...source, ...rewritten, target: mappedPath(source.path, moves).path }] : [];
   });
   const originalContents = new Map(plan.sources.map((source) => [source.path, source.raw]));
@@ -294,8 +294,7 @@ export async function applyFilenames(
     for (const source of plan.sources) {
       const target = mappedPath(source.path, moves).path;
       const actual = await readDocumentText(join(plan.root, target));
-      const base = source.associationBase === undefined ? undefined : mappedPath(source.associationBase, moves).path;
-      if (rewriteFilenameReferences(actual, target, moves, base, plan.root).references.length) {
+      if (rewriteFilenameReferences(actual, target, moves).references.length) {
         throw new Error(`Reference verification failed: ${target}`);
       }
     }

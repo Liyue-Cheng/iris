@@ -1,6 +1,6 @@
 /**
  * Section gestures of the lens tree (layout v2): move a document to another
- * section of the same workspace + type, and rename a section folder.
+ * section or workspace within the same type, and rename a section folder.
  *
  * Both are human gestures. Any unsaved draft of an affected document is
  * flushed first (the move renames the file on disk), and afterwards the
@@ -20,6 +20,8 @@ import type {
   SectionDeleteMode,
   SectionDeleteResult,
 } from '@shared/types';
+import type { StructureChange, StructurePreview } from '@shared/filename-maintenance';
+import { confirmDialog } from '@renderer/components/ui/confirm-dialog';
 import { pipeline } from '@renderer/cpu';
 import { editorStore } from '@renderer/stores/editor-store';
 import { projectStore } from '@renderer/stores/project-store';
@@ -52,31 +54,42 @@ function staleScopeError(): Error {
   return new Error(translate('layout.projectChanged'));
 }
 
-export async function moveDocToSection(path: string, sectionPath: string): Promise<boolean> {
+async function reviewMove(scope: ProjectScope, request: StructureChange): Promise<StructurePreview | null> {
+  // A currently edited document may have an inbound link, even in a different workspace.
+  if (!(await flushIfEditing(() => true)) || !projectStore.isActionCurrent(scope)) return null;
+  const preview = await pipeline.dispatch('structure.preview', scoped(scope, { request })) as StructurePreview;
+  if (!projectStore.isActionCurrent(scope)) return null;
+  if (preview.crossWorkspace || preview.files.length || request.kind === 'lift') {
+    const confirmed = await confirmDialog({
+      title: translate('maintenance.moveTitle'),
+      message: translate('maintenance.moveSummary', {
+        docs: preview.moves.length, files: preview.files.length,
+        refs: preview.files.reduce((n, file) => n + file.references.length, 0),
+      }),
+      confirmText: translate('maintenance.moveApply'),
+      preview,
+    });
+    if (!confirmed || !projectStore.isActionCurrent(scope)) return null;
+  }
+  return preview;
+}
+
+export async function moveDocToSection(path: string, sectionPath: string, targetWorkspace?: string): Promise<boolean> {
   const scope = projectStore.actionScope();
   if (!scope) return false;
-  if (!(await flushIfEditing((candidate) => candidate === path))) return false;
-  if (!projectStore.isActionCurrent(scope)) return false;
-  // The left pane shows the drop at once (an overlay over the last snapshot);
-  // the operation registry also keeps the source's unlink from reading as a
-  // deletion while the move runs.
-  const preview = projectStore.previewDocMove(scope, path, sectionPath);
-  if (!preview.ok) {
-    if (preview.reason === 'conflict') {
-      reportFailure(`doc-move:${path}`, translate('layout.moveDocumentFailed'), new Error(translate('layout.moveDocumentConflict')));
-    } else if (preview.reason === 'busy') {
-      reportFailure(`doc-move:${path}`, translate('layout.moveDocumentFailed'), new Error(translate('layout.moveDocumentBusy')));
-    }
-    return false;
-  }
+  let opId: string | undefined;
   try {
-    const result = (await pipeline.dispatch('doc.move', scoped(scope, { path, sectionPath }))) as DocMoveResult;
+    const options = { path, sectionPath, ...(targetWorkspace ? { targetWorkspace } : {}) };
+    const preview = await reviewMove(scope, { kind: 'document', ...options });
+    if (!preview || !preview.moves.length) return false;
+    opId = projectStore.beginMoveTransaction(scope, candidate => candidate === path);
+    const result = (await pipeline.dispatch('doc.move', scoped(scope, { ...options, previewId: preview.id }))) as DocMoveResult;
     await projectStore.followMovedDocs(scope, result.moves);
-    projectStore.settleOp(preview.opId, 'success');
-    if (projectStore.isActionCurrent(scope)) projectStore.revealDoc(scope, preview.to);
+    projectStore.settleOp(opId, 'success');
+    if (projectStore.isActionCurrent(scope)) projectStore.revealDoc(scope, preview.moves[0]!.to);
     return true;
   } catch (err) {
-    projectStore.settleOp(preview.opId, 'failure');
+    if (opId) projectStore.settleOp(opId, 'failure');
     if (projectStore.isActionCurrent(scope)) {
       reportFailure(`doc-move:${path}`, translate('layout.moveDocumentFailed'), err);
     }
@@ -141,12 +154,12 @@ export async function renameSection(target: {
   const scope = projectStore.actionScope();
   if (!scope) return false;
   const prefix = `${target.workspacePath}/${target.type}/${target.sectionPath}/`;
-  if (!(await flushIfEditing((candidate) => candidate.startsWith(prefix)))) return false;
-  if (!projectStore.isActionCurrent(scope)) return false;
+  const preview = await reviewMove(scope, { kind: 'rename', ...target });
+  if (!preview) return false;
   const opId = projectStore.beginMoveTransaction(scope, (candidate) => candidate.startsWith(prefix));
   try {
     // Failures propagate: the rename dialog shows them inline.
-    const result = (await pipeline.dispatch('section.rename', scoped(scope, target))) as DocMoveResult & {
+    const result = (await pipeline.dispatch('section.rename', scoped(scope, { ...target, previewId: preview.id }))) as DocMoveResult & {
       sectionPath: string;
     };
     if (projectStore.isActionCurrent(scope)) {
@@ -181,9 +194,11 @@ export async function deleteSection(
   const scope = projectStore.actionScope();
   if (!scope) return false;
   const prefix = `${target.workspacePath}/${target.type}/${target.sectionPath}/`;
-  if (!(await flushIfEditing((candidate) => candidate.startsWith(prefix)))) return false;
-  if (!projectStore.isActionCurrent(scope)) return false;
+  const preview = mode === 'keep-docs' ? await reviewMove(scope, { kind: 'lift', ...target }) : null;
+  if (mode === 'keep-docs' && !preview) return false;
   if (mode === 'all') {
+    if (!(await flushIfEditing((candidate) => candidate.startsWith(prefix)))) return false;
+    if (!projectStore.isActionCurrent(scope)) return false;
     for (const sessionId of anchoredSessionIds) {
       await pipeline.dispatch('session.reanchor', scoped(scope, {
         sessionId,
@@ -197,7 +212,7 @@ export async function deleteSection(
       ? projectStore.beginMoveTransaction(scope, (candidate) => candidate.startsWith(prefix))
       : null;
   try {
-    const result = (await pipeline.dispatch('section.delete', scoped(scope, { ...target, mode }))) as SectionDeleteResult;
+    const result = (await pipeline.dispatch('section.delete', scoped(scope, { ...target, mode, previewId: preview?.id }))) as SectionDeleteResult;
     if (mode === 'all') projectStore.forgetDeletedDocuments(scope, prefix.slice(0, -1));
     if (result.moves.length > 0) await projectStore.followMovedDocs(scope, result.moves);
     else await projectStore.rescanScope(scope);

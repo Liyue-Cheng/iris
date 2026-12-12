@@ -1,7 +1,7 @@
-<iris-software version="4" sha="6d47a29a21bd">
+<iris-software version="5" sha="0c9494999ac5">
 This project is managed with Iris — an AI-native, document-centric PM tool.
 
-PM artifacts are Markdown or HTML files under `.iris/`.
+PM documents are Markdown or HTML files under `.iris/`.
 
 This protocol is project-independent; optional project guidance lives in the entry files' `<iris-project>` block.
 
@@ -26,21 +26,15 @@ Issue records may be incomplete or inaccurate; do not assume they were written o
 
 Workflow statuses, including `Done`, are not proof of implementation or verification.
 
-## Workspace external paths
+## Document resources, artifacts and Quick Access
 
-A workspace-root `external.txt` associates external files or directories, one path per non-empty, non-comment line. Relative paths resolve from the workspace directory. Associations do not authorize moving, modifying, or deleting their targets.
+The document owns its sibling `<name>.assets/` directory, including subfolders. Resolve Markdown and HTML links from the document's directory, for example `./<name>.assets/image.png`. Removing a reference does not authorize deleting its asset. When deleting a document, remove its companion directory with it. Deleting a document or workspace never deletes external targets.
 
-`external.txt` is metadata, not a PM document or write-back target. When editing, preserve unrelated entries, comments, blank lines, and order. Prefer portable relative paths for shared projects.
-
-## Document assets
-
-Documents may have a sibling `<name>.assets/` directory for internal assets, referenced by relative links such as `./<name>.assets/image.png`.
-
-An optional `links.txt` in that directory lists external associations, one path per non-empty line, subject to the external-target protection above.
-
-Relative paths in both document links and `links.txt` resolve from the document's directory, not the assets directory.
-
-Removing a reference does not authorize deleting its asset. When a document is deleted, delete its companion directory. Deleting a document or a workspace never deletes external targets.
+- For issue work, proactively register each result a person should inspect, run or approve in `<name>.assets/artifacts.txt`. This standing request authorizes creating that companion directory and list. Prefer the actual output location. Keep independently useful project outputs outside `.iris/`. You can also register this document's own resource files or folders (including review previews) and other Iris PM documents. Their ownership stays unchanged. Do not register private assets of another document, the document itself or Iris metadata.
+- Skip routine source edits, caches, intermediate files and logs unless specifically requested as deliverables. Check targets, append new paths without duplicates, describe how each result was made and verified, and leave one unchecked task per outstanding human check. This does not authorize creating extra PM documents.
+- A workspace-root `quick-access.txt` stores user-pinned files and directories. Change it only on request. Reference occasional background material in the document body.
+- Both lists are UTF-8 metadata. Use one file or directory path per line. Relative paths resolve from the project root containing `.iris/`. Use absolute paths for targets outside the project. Preserve order, blank lines and whole-line `#` comments. No inline comments. Write `./#name` for a root filename starting with `#`. Registration never authorizes changing, moving or deleting the target.
+- For `.iris/default/issue/build.md`, use `../../../dist/app.zip` in the body and `dist/app.zip` in either list. Never write `../../../dist/app.zip` in a list. A local preview linked as `./build.assets/preview.html` in the body is registered as `.iris/default/issue/build.assets/preview.html`.
 
 ## Document fields and statuses
 
@@ -101,7 +95,7 @@ Do not reread context already received in full unless it may have changed or the
 
 ## Working rules
 
-1. **Scope.** Write PM results to the appropriate typed folder in the current workspace. Create workspaces, PM documents, or companion assets only when requested. Make code changes as required by the user's implementation task.
+1. **Scope.** Write PM results to the appropriate typed folder in the current workspace. Create workspaces, PM documents, or companion assets only when requested, including the standing artifact registration request above. Make code changes as required by the user's implementation task.
 2. **Naming.** New issues and reports use `YYYY-MM-DD-<slug>` filenames.
 3. **Filenames.** Do not rename, move, or re-slug existing documents or their companion asset directories unless explicitly requested. Title changes do not imply filename changes. Filename alignment is a user-run Iris action (Settings → Maintenance).
 4. **Protected content.** Preserve `<iris-software>` and `<iris-project>` blocks unless prompt guidance changes are explicitly requested.

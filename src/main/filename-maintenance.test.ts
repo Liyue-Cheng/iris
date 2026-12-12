@@ -109,23 +109,26 @@ describe('reference source surgery', () => {
       }
     });
   });
-  it('matches project-relative tokens in prose and code but excludes absolute paths and prefixes', () => {
+  it('matches project-relative tokens in prose but excludes code, absolute paths and prefixes', () => {
     const source = `${old}\n\`${old}\`，./${old}。\n${old}.backup\nE:/${old}\nhttps://host/${old}\n` +
       old.replace(/\//g, '\\');
     const result = rewriteFilenameReferences(source, `${dir}reader.md`, moves);
-    expect(result.references).toHaveLength(4);
+    expect(result.references).toHaveLength(3);
+    expect(result.content).toContain(`\`${old}\``);
     expect(result.content).toContain(`${old}.backup`);
     expect(result.content).toContain(`E:/${old}`);
     expect(result.content).toContain(`https://host/${old}`);
     expect(result.content).toContain(next.replace(/\//g, '\\'));
   });
-  it('preserves association whitespace, comments, external paths and anchors links.txt at document directory', () => {
-    const source = `# ./2026-10-01-old.md\r\n\r\n  ./2026-10-01-old.md  \r\nC:/outside/a.md\r\n`;
-    const result = rewriteFilenameReferences(source, `${dir}reader.assets/links.txt`, moves, dir.slice(0, -1));
-    expect(result.content).toBe(source.replace('  ./2026-10-01-old.md  ', '  ./2026-10-01-新标题.md  '));
+  it('preserves association whitespace, comments, external paths and anchors artifacts.txt at project root', () => {
+    const source = `# ./2026-10-01-old.md\r\n\r\n  .iris/default/issue/2026-10-01-old.md  \r\nC:/outside/a.md\r\n`;
+    const result = rewriteFilenameReferences(source, `${dir}reader.assets/artifacts.txt`, moves);
+    expect(result.content).toBe(source.replace('  .iris/default/issue/2026-10-01-old.md  ', '  .iris/default/issue/2026-10-01-新标题.md  '));
     const absolute = `C:/project/${old}\nC:/outside/${old}\n`;
-    expect(rewriteFilenameReferences(absolute, '.iris/default/external.txt', moves, '.iris/default', 'C:/project').content)
-      .toBe(`C:/project/${next}\nC:/outside/${old}\n`);
+    expect(rewriteFilenameReferences(absolute, '.iris/default/quick-access.txt', moves).content).toBe(absolute);
+    for (const path of ['.iris/default/external.txt', `${dir}reader.assets/links.txt`, `${dir}reader.assets/sub/artifacts.txt`]) {
+      expect(rewriteFilenameReferences(source, path, moves).content).toBe(source);
+    }
   });
   it('preserves frontmatter and HTML metadata, including reserved labels', () => {
     const raw = `---\ntitle: reader\nlabels: ["${old}"]\n---\n${old}`;
@@ -172,11 +175,11 @@ describe('maintenance on disk', () => {
   it('moves companion assets, cross-workspace links and lists; is idempotent; preserves order and external files', async () => {
     await put(old, '---\ntitle: 新标题\nstatus: Todo\n---\n![i](./2026-10-01-old.assets/i.png)\n');
     await put(old.replace('.md', '.assets/i.png'), 'binary');
-    await put(old.replace('.md', '.assets/links.txt'), './2026-10-01-old.md\n../../../../outside.md\n');
+    await put(old.replace('.md', '.assets/artifacts.txt'), '.iris/default/issue/2026-10-01-old.md\noutside.md\n');
     await put(old.replace('.md', '.assets/page.html'), '<a href="../2026-10-01-old.md">self</a>');
     const peer = '.iris/peer/status/reader.md';
     await put(peer, `---\ntitle: reader\n---\n[x](../../default/issue/2026-10-01-old.md)\n${old}\n`);
-    await put('.iris/peer/external.txt', '../default/issue/2026-10-01-old.md\n');
+    await put('.iris/peer/quick-access.txt', '.iris/default/issue/2026-10-01-old.md\n');
     await put(`${dir}order.txt`, 'keep\n');
     await put('outside.md', old);
     const plan = await previewFilenames(root, new Set());
@@ -186,7 +189,7 @@ describe('maintenance on disk', () => {
     expect(result.rewrittenReferences).toBe(6);
     expect(await fs.readFile(join(root, next.replace('.md', '.assets/i.png')), 'utf8')).toBe('binary');
     expect(await fs.readFile(join(root, peer), 'utf8')).toContain(next);
-    expect(await fs.readFile(join(root, '.iris/peer/external.txt'), 'utf8')).toContain('新标题.md');
+    expect(await fs.readFile(join(root, '.iris/peer/quick-access.txt'), 'utf8')).toContain('新标题.md');
     expect(await fs.readFile(join(root, 'outside.md'), 'utf8')).toBe(old);
     expect(await fs.readFile(join(root, `${dir}order.txt`), 'utf8')).toBe('keep\n');
     expect((await previewFilenames(root, new Set())).preview.proposals.every((p) => !!p.reason)).toBe(true);
@@ -248,7 +251,7 @@ describe('maintenance on disk', () => {
     if (scenario === 'new referring document') await put(`${dir}new-reader.md`, link);
     if (scenario === 'new reference in an existing document') await put(reader, link);
     if (scenario === 'new CSS source') await put(`${dir}reader.assets/style.css`, 'a{background:url(../2026-10-01-old.md)}');
-    if (scenario === 'new association list') await put('.iris/default/external.txt', 'issue/2026-10-01-old.md\n');
+    if (scenario === 'new association list') await put('.iris/default/quick-access.txt', '.iris/default/issue/2026-10-01-old.md\n');
     if (scenario === 'deleted source' || scenario === 'source replaced by a directory') await fs.unlink(join(root, reader));
     if (scenario === 'source replaced by a directory') await fs.mkdir(join(root, reader));
     const linkSpy = vi.spyOn(fs, 'link'), renameSpy = vi.spyOn(fs, 'rename');

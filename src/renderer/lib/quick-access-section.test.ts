@@ -2,12 +2,12 @@
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { WorkspaceExternalPaths } from '@shared/types';
-import { ExternalSection } from '@renderer/components/lens/ExternalSection';
+import type { WorkspaceQuickAccess } from '@shared/types';
+import { QuickAccessSection } from '@renderer/components/lens/QuickAccessSection';
 import { projectScopeState } from '@renderer/stores/project-scope-state';
 import { lensPrefs } from '@renderer/stores/lens-prefs';
-import { addExternalPath, listExternalPaths, moveExternalPath } from './external-actions';
-import { externalDirKey, leftPanePrefs } from './left-pane-prefs';
+import { addQuickAccessPath, moveQuickAccessPath } from './quick-access-actions';
+import { quickAccessDirKey, leftPanePrefs } from './left-pane-prefs';
 import { clearNotifications, notify } from '@renderer/stores/notification-store';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -21,24 +21,24 @@ vi.mock('@renderer/stores/editor-store', () => ({ editorStore: {} }));
 // 10): a rescan re-renders the section with the manifest as listed on "disk".
 const project = vi.hoisted(() => ({ rescanScope: vi.fn() }));
 vi.mock('@renderer/stores/project-store', () => ({ projectStore: project }));
-vi.mock('./external-actions', () => ({
-  addExternalPath: vi.fn(), listExternalPaths: vi.fn(),
-  externalIdentity: vi.fn((workspacePath: string, entry: { storedPath: string; line: number }) => ({
+vi.mock('./quick-access-actions', () => ({
+  addQuickAccessPath: vi.fn(),
+  quickAccessIdentity: vi.fn((workspacePath: string, entry: { storedPath: string; line: number }) => ({
     workspacePath, storedPath: entry.storedPath, line: entry.line,
   })),
-  openExternalPath: vi.fn(), pickExternalPath: vi.fn(), removeExternalPath: vi.fn(),
-  revealExternalPath: vi.fn(), moveExternalPath: vi.fn(),
-  listExternalDir: vi.fn(async () => ({
+  openQuickAccessPath: vi.fn(), pickQuickAccessPath: vi.fn(), removeQuickAccessPath: vi.fn(),
+  revealQuickAccessPath: vi.fn(), moveQuickAccessPath: vi.fn(),
+  listQuickAccessDir: vi.fn(async () => ({
     childPath: '', total: 1, truncated: false,
     children: [{ name: 'inner.md', childPath: 'inner.md', absolutePath: 'C:/dir/inner.md', kind: 'file' }],
   })),
 }));
 
-const empty: WorkspaceExternalPaths = {
-  workspacePath: '.iris/child', manifestPath: '.iris/child/external.txt',
+const empty: WorkspaceQuickAccess = {
+  workspacePath: '.iris/child', manifestPath: '.iris/child/quick-access.txt',
   exists: false, entries: [], diagnostics: [],
 };
-const populated: WorkspaceExternalPaths = {
+const populated: WorkspaceQuickAccess = {
   ...empty, exists: true,
   entries: [{ name: 'file.txt', storedPath: 'C:/file.txt', absolutePath: 'C:/file.txt',
     kind: 'file', exists: true, line: 0, error: null }],
@@ -70,16 +70,14 @@ beforeEach(async () => {
   vi.stubGlobal('api', { getPathForFile: resolvePath });
   projectScopeState.set({ root: 'C:/project', generation: 1 });
   lensPrefs.setFilter('');
-  vi.mocked(addExternalPath).mockReset().mockResolvedValue(populated.entries[0]!);
-  vi.mocked(listExternalPaths).mockReset().mockResolvedValue(populated);
+  vi.mocked(addQuickAccessPath).mockReset().mockResolvedValue(populated.entries[0]!);
   project.rescanScope.mockReset().mockImplementation(async () => {
-    const next = await listExternalPaths('.iris/child');
-    root.render(createElement(ExternalSection, { external: next }));
+    root.render(createElement(QuickAccessSection, { quickAccess: populated }));
   });
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
-  await act(async () => root.render(createElement(ExternalSection, { external: empty })));
+  await act(async () => root.render(createElement(QuickAccessSection, { quickAccess: empty })));
 });
 
 afterEach(async () => {
@@ -93,24 +91,24 @@ afterEach(async () => {
 describe('External section and native file drops', () => {
   it('keeps the title and add control for a missing, empty or filtered manifest', async () => {
     expect(region()).not.toBeNull();
-    expect(host.textContent).toContain('External');
-    expect(host.textContent).toContain('external.dropHint');
-    expect(host.querySelector('[aria-label="external.add"]')).not.toBeNull();
-    await act(async () => root.render(createElement(ExternalSection, { external: { ...empty, exists: true } })));
+    expect(host.textContent).toContain('quickAccess.title');
+    expect(host.textContent).toContain('quickAccess.dropHint');
+    expect(host.querySelector('[aria-label="quickAccess.add"]')).not.toBeNull();
+    await act(async () => root.render(createElement(QuickAccessSection, { quickAccess: { ...empty, exists: true } })));
     expect(region()).not.toBeNull();
-    await act(async () => root.render(createElement(ExternalSection, { external: populated })));
+    await act(async () => root.render(createElement(QuickAccessSection, { quickAccess: populated })));
     await act(async () => lensPrefs.setFilter('no-match'));
     expect(region()).not.toBeNull();
     expect(host.textContent).not.toContain('file.txt');
-    await act(async () => root.render(createElement(ExternalSection, { external: empty })));
-    expect(host.textContent).toContain('external.dropHint');
+    await act(async () => root.render(createElement(QuickAccessSection, { quickAccess: empty })));
+    expect(host.textContent).toContain('quickAccess.dropHint');
   });
 
   it('highlights a native drag with protected file data and keeps the highlight across children', async () => {
     const dt = transfer();
     const child = host.querySelector('button')!;
     await act(async () => { drag('dragenter', dt); });
-    expect(host.querySelector('[role="status"]')?.textContent).toBe('external.dropRelease');
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('quickAccess.dropRelease');
     await act(async () => { drag('dragenter', dt, child); drag('dragleave', dt, child); });
     expect(host.querySelector('[role="status"]')).not.toBeNull();
     await act(async () => { expect(drag('dragover', dt).defaultPrevented).toBe(true); });
@@ -125,9 +123,9 @@ describe('External section and native file drops', () => {
     const dt = transfer(['file.txt', 'folder', 'file.txt']);
     await act(async () => { drag('dragenter', dt); });
     await act(async () => { expect(drag('drop', dt).defaultPrevented).toBe(true); });
-    expect(addExternalPath).toHaveBeenNthCalledWith(1, '.iris/child', 'C:/file.txt');
-    expect(addExternalPath).toHaveBeenNthCalledWith(2, '.iris/child', 'C:/folder');
-    expect(addExternalPath).toHaveBeenCalledTimes(2);
+    expect(addQuickAccessPath).toHaveBeenNthCalledWith(1, '.iris/child', 'C:/file.txt');
+    expect(addQuickAccessPath).toHaveBeenNthCalledWith(2, '.iris/child', 'C:/folder');
+    expect(addQuickAccessPath).toHaveBeenCalledTimes(2);
     expect(project.rescanScope).toHaveBeenCalledExactlyOnceWith({ root: 'C:/project', generation: 1 });
     expect(host.querySelector('[aria-label="C:/file.txt"]')).not.toBeNull();
     expect(host.querySelector('[role="status"]')).toBeNull();
@@ -136,31 +134,31 @@ describe('External section and native file drops', () => {
 
   it('accepts a drop on its collapsed header and opens the resulting list', async () => {
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="layout.collapse"]')!.click());
-    expect(host.textContent).not.toContain('external.dropHint');
+    expect(host.textContent).not.toContain('quickAccess.dropHint');
     await act(async () => { drag('drop', transfer(['file.txt']), host.querySelector('button')!); });
     expect(host.querySelector('[aria-label="C:/file.txt"]')).not.toBeNull();
   });
 
   it('ignores plain text, URLs and Iris outbound path drags', async () => {
-    for (const type of ['text/plain', 'text/uri-list', 'application/x-iris-external-path']) {
+    for (const type of ['text/plain', 'text/uri-list', 'application/x-iris-quick-access-path']) {
       await act(async () => {
         const dt = transfer([], [type]);
         expect(drag('dragenter', dt).defaultPrevented).toBe(false);
         expect(drag('drop', dt).defaultPrevented).toBe(false);
       });
     }
-    expect(addExternalPath).not.toHaveBeenCalled();
+    expect(addQuickAccessPath).not.toHaveBeenCalled();
     expect(host.querySelector('[role="status"]')).toBeNull();
   });
 
   it('retains successful additions and reports unavailable paths and individual write failures', async () => {
     resolvePath.mockImplementation((file) => file.name === 'virtual' ? '' : `C:/${file.name}`);
-    vi.mocked(addExternalPath).mockRejectedValueOnce(new Error('write failed'));
+    vi.mocked(addQuickAccessPath).mockRejectedValueOnce(new Error('write failed'));
     await act(async () => { drag('drop', transfer(['bad.txt', 'folder', 'virtual'])); });
-    expect(addExternalPath).toHaveBeenCalledTimes(2);
+    expect(addQuickAccessPath).toHaveBeenCalledTimes(2);
     expect(project.rescanScope).toHaveBeenCalledTimes(1);
     expect(notify).toHaveBeenCalledWith(expect.objectContaining({
-      title: 'external.addFailed', message: expect.stringContaining('external.dropPathFailed'),
+      title: 'quickAccess.addFailed', message: expect.stringContaining('quickAccess.dropPathFailed'),
     }));
     expect(notify).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('write failed') }));
     expect(region().getAttribute('aria-busy')).toBe('false');
@@ -168,31 +166,31 @@ describe('External section and native file drops', () => {
 
   it('serializes a batch and refuses another drop while adding', async () => {
     let release!: () => void;
-    vi.mocked(addExternalPath).mockImplementationOnce(() => new Promise((resolve) => {
+    vi.mocked(addQuickAccessPath).mockImplementationOnce(() => new Promise((resolve) => {
       release = () => resolve(populated.entries[0]!);
     }));
     await act(async () => { drag('drop', transfer(['file.txt', 'folder'])); });
     expect(region().getAttribute('aria-busy')).toBe('true');
-    expect(addExternalPath).toHaveBeenCalledTimes(1);
+    expect(addQuickAccessPath).toHaveBeenCalledTimes(1);
     await act(async () => {
       const dt = transfer(['ignored']);
       drag('dragover', dt);
       expect(dt.dropEffect).toBe('none');
       drag('drop', dt);
     });
-    expect(addExternalPath).toHaveBeenCalledTimes(1);
+    expect(addQuickAccessPath).toHaveBeenCalledTimes(1);
     await act(async () => release());
-    expect(addExternalPath).toHaveBeenCalledTimes(2);
+    expect(addQuickAccessPath).toHaveBeenCalledTimes(2);
     expect(region().getAttribute('aria-busy')).toBe('false');
   });
 
   it('stops a pending batch when the project changes', async () => {
-    vi.mocked(addExternalPath).mockImplementationOnce(async () => {
+    vi.mocked(addQuickAccessPath).mockImplementationOnce(async () => {
       projectScopeState.set({ root: 'C:/other-project', generation: 2 });
       return populated.entries[0]!;
     });
     await act(async () => { drag('drop', transfer(['file.txt', 'folder'])); });
-    expect(addExternalPath).toHaveBeenCalledTimes(1);
+    expect(addQuickAccessPath).toHaveBeenCalledTimes(1);
     expect(project.rescanScope).not.toHaveBeenCalled();
   });
 });
@@ -207,23 +205,23 @@ describe('External rows follow the project snapshot (follow-up finding 10)', () 
     expect(project.rescanScope).toHaveBeenCalledTimes(1);
     // A newer snapshot (with a row added elsewhere) lands while the
     // add's refresh is still pending.
-    const newer: WorkspaceExternalPaths = {
+    const newer: WorkspaceQuickAccess = {
       ...populated,
       entries: [
         ...populated.entries,
         { name: 'newer.txt', storedPath: 'C:/newer.txt', absolutePath: 'C:/newer.txt', kind: 'file', exists: true, line: 1, error: null },
       ],
     };
-    await act(async () => root.render(createElement(ExternalSection, { external: newer })));
+    await act(async () => root.render(createElement(QuickAccessSection, { quickAccess: newer })));
     await act(async () => finishRescan());
     expect(host.querySelector('[aria-label="C:/newer.txt"]')).not.toBeNull();
     expect(host.querySelector('[aria-label="C:/file.txt"]')).not.toBeNull();
-    expect(listExternalPaths).not.toHaveBeenCalled();
+    expect(project.rescanScope).toHaveBeenCalledTimes(1);
   });
 });
 
 describe('External reorder over an expanded directory', () => {
-  const withDir: WorkspaceExternalPaths = {
+  const withDir: WorkspaceQuickAccess = {
     ...empty, exists: true,
     entries: [
       { name: 'dir', storedPath: 'C:/dir', absolutePath: 'C:/dir', kind: 'directory', exists: true, line: 0, error: null },
@@ -243,12 +241,12 @@ describe('External reorder over an expanded directory', () => {
   }
 
   beforeEach(async () => {
-    leftPanePrefs.setExternalDirOpen('C:/project', externalDirKey('.iris/child', 'C:/dir', ''), true);
-    await act(async () => root.render(createElement(ExternalSection, { external: withDir })));
+    leftPanePrefs.setQuickAccessDirOpen('C:/project', quickAccessDirKey('.iris/child', 'C:/dir', ''), true);
+    await act(async () => root.render(createElement(QuickAccessSection, { quickAccess: withDir })));
   });
 
   afterEach(() => {
-    leftPanePrefs.setExternalDirOpen('C:/project', externalDirKey('.iris/child', 'C:/dir', ''), false);
+    leftPanePrefs.setQuickAccessDirOpen('C:/project', quickAccessDirKey('.iris/child', 'C:/dir', ''), false);
   });
 
   it('never draws a slot between a directory header and its own children', async () => {
@@ -280,7 +278,7 @@ describe('External reorder over an expanded directory', () => {
     expect(host.querySelector('[data-drop-indicator]')).toBeNull();
 
     await act(async () => { drag('drop', dt, child); });
-    expect(moveExternalPath).toHaveBeenCalledWith({
+    expect(moveQuickAccessPath).toHaveBeenCalledWith({
       source: { workspacePath: '.iris/child', storedPath: 'C:/file.txt', line: 2 },
       target: { line: 0, storedPath: 'C:/dir' },
       placement: 'after',

@@ -27,7 +27,7 @@ function opened(scope = scopeA) {
   projectStore.handleOpened({ scope, sessions: [], scan: {
     projectRoot: scope.root, projectName: 'audit', hasIris: true, scannedAt: 1,
     layoutError: null, workspaces: [{ path: '.iris/default', name: 'audit', isDefault: true, sections: [], docs: [],
-      external: { workspacePath: '.iris/default', manifestPath: '.iris/default/external.txt', exists: false, entries: [], diagnostics: [] } }],
+      quickAccess: { workspacePath: '.iris/default', manifestPath: '.iris/default/quick-access.txt', exists: false, entries: [], diagnostics: [] } }],
   } });
 }
 function deferred() {

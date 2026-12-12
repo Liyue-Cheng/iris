@@ -104,7 +104,7 @@ The path of an Iris document has the form `.iris/<workspace>/<type>/<sections...
 .iris/
   settings.json
   default/
-    external.txt
+    quick-access.txt
     issue/
       2026-08-08-fix-auth.md
       2026-08-08-fix-auth.assets/
@@ -129,7 +129,13 @@ status: In Progress
 
 Issue statuses are `Todo`, `In Progress`, `In Review`, `Blocked`, `On Hold`, `Done`, and `Canceled`. Other document types use `Active` and `Backlog`. Iris preserves unrecognized status text. The `labels` field is reserved.
 
-A document’s sibling `<name>.assets/` directory holds its images and other internal files. Its optional `links.txt` lists associated external paths; relative paths resolve from the document’s directory (since 0.1.17; earlier versions resolved them from the project root). When you delete a document in Iris, its companion directory goes to the system trash with it. External targets stay in place. At the workspace level, `external.txt` lists related files and directories, one per line. The External section lets you open, reveal, or drag them into a document or terminal.
+**Resources & Artifacts.** Files and subfolders in `<name>.assets/` belong to their document and go to the trash with it. Import a folder to copy its tree. Use `<name>.assets/artifacts.txt` to register a result for review. Results may be local previews, other Iris documents or files and folders outside `.iris/`. Linking never transfers ownership. Keep independent deliverables outside `.iris/`.
+
+**Quick Access.** Pin frequently used files and directories in each workspace’s `quick-access.txt`. Both lists use one path per line from the project root (e.g. `dist/app.zip`), or an absolute path for outside targets. Blank lines and whole-line `#` comments are allowed. In Markdown and HTML, keep using paths relative to the document. For `.iris/default/issue/build.md` the same file is `../../../dist/app.zip`.
+
+When upgrading an older project, resolve `external.txt` entries from the workspace and `links.txt` entries from the owning document’s directory first. Rewrite pins into `quick-access.txt` and review results into `artifacts.txt` using the new rules. Keep occasional references in the document. Review missing or ambiguous targets before retiring the old lists. Iris only reads the new names and never guesses a second base directory.
+
+Drag a document to another section or workspace of the same type. Review changed references before applying. Cross-workspace moves always show a preview. Use Iris to move documents when possible. Moving files outside Iris may leave broken references.
 
 Project instructions are stored in `.iris/settings.json` and synchronized from Settings to the managed blocks in agent entry files such as `AGENTS.md`. Iris reports conflicts if those blocks have been edited externally.
 

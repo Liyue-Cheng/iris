@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ProjectManager } from './project-manager';
 import { renameNoReplace, TargetExistsError } from './no-replace-rename';
-import { structureLockCount, withStructureLock } from './structure-lock';
+import { structureBusy, structureLockCount, withStructureLock } from './structure-lock';
 import { logger } from './logger';
 
 vi.mock('./logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
@@ -248,10 +248,12 @@ describe('withStructureLock', () => {
     });
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(order).toEqual(['first:start']);
+    expect(structureBusy(root)).toBe(true);
     releaseFirst();
     await Promise.all([first, second]);
     expect(order).toEqual(['first:start', 'first:end', 'second']);
     expect(structureLockCount()).toBe(0);
+    expect(structureBusy(root)).toBe(false);
   });
 
   it('a failing operation releases the lock', async () => {

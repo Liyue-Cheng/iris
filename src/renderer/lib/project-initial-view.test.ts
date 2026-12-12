@@ -19,9 +19,9 @@ function scan(hasIris: boolean): IrisScanResult {
       name: 'project-a',
       isDefault: true, sections: [],
       docs: [],
-      external: {
+      quickAccess: {
         workspacePath: '.iris/default',
-        manifestPath: '.iris/default/external.txt',
+        manifestPath: '.iris/default/quick-access.txt',
         exists: false,
         entries: [],
         diagnostics: [],

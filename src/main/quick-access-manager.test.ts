@@ -2,28 +2,28 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { createTempDataDir, removeTempDataDir } from './persistence';
-import { ExternalPathError, ExternalPathManager } from './external-path-manager';
+import { QuickAccessError, QuickAccessManager } from './quick-access-manager';
 
 let root: string;
-let manager: ExternalPathManager;
+let manager: QuickAccessManager;
 
 beforeEach(async () => {
   root = await createTempDataDir('iris-external-');
   await fs.mkdir(join(root, '.iris', 'default', 'issue'), { recursive: true });
-  manager = new ExternalPathManager();
+  manager = new QuickAccessManager();
 });
 
 afterEach(async () => {
   await removeTempDataDir(root).catch(() => {});
 });
 
-describe('ExternalPathManager', () => {
+describe('QuickAccessManager', () => {
   it('parses comments, BOM, relative paths, duplicates, and missing targets without losing lines', async () => {
     await fs.mkdir(join(root, 'shared'));
     await fs.writeFile(join(root, 'shared', 'spec.txt'), 'spec', 'utf8');
     await fs.writeFile(
-      join(root, '.iris', 'default', 'external.txt'),
-      '\uFEFF# references\r\n../../shared/spec.txt\r\n../../shared/spec.txt\r\nmissing.txt\r\n',
+      join(root, '.iris', 'default', 'quick-access.txt'),
+      '\uFEFF# references\r\nshared/spec.txt\r\nshared/spec.txt\r\nmissing.txt\r\n',
       'utf8',
     );
 
@@ -32,7 +32,7 @@ describe('ExternalPathManager', () => {
     expect(inventory.exists).toBe(true);
     expect(inventory.entries).toHaveLength(2);
     expect(inventory.entries[0]).toMatchObject({
-      storedPath: '../../shared/spec.txt',
+      storedPath: 'shared/spec.txt',
       name: 'spec.txt',
       kind: 'file',
       exists: true,
@@ -50,13 +50,13 @@ describe('ExternalPathManager', () => {
   it('adds portable paths idempotently and removes only the exact current line', async () => {
     const target = join(root, 'reference.txt');
     await fs.writeFile(target, 'reference', 'utf8');
-    await fs.writeFile(join(root, '.iris', 'default', 'external.txt'), '# keep\n\n', 'utf8');
+    await fs.writeFile(join(root, '.iris', 'default', 'quick-access.txt'), '# keep\n\n', 'utf8');
 
     const added = await manager.add(root, '.iris/default', target);
     const duplicate = await manager.add(root, '.iris/default', target);
     expect(duplicate.line).toBe(added.line);
-    expect(await fs.readFile(join(root, '.iris', 'default', 'external.txt'), 'utf8')).toBe(
-      '# keep\n\n../../reference.txt\n',
+    expect(await fs.readFile(join(root, '.iris', 'default', 'quick-access.txt'), 'utf8')).toBe(
+      '# keep\n\nreference.txt\n',
     );
 
     await manager.remove(root, {
@@ -64,26 +64,33 @@ describe('ExternalPathManager', () => {
       storedPath: added.storedPath,
       line: added.line,
     });
-    expect(await fs.readFile(join(root, '.iris', 'default', 'external.txt'), 'utf8')).toBe('# keep\n\n');
+    expect(await fs.readFile(join(root, '.iris', 'default', 'quick-access.txt'), 'utf8')).toBe('# keep\n\n');
+  });
+
+  it('unpins a duplicated target once and preserves the BOM, comments and mixed endings', async () => {
+    const manifest = join(root, '.iris/default/quick-access.txt');
+    await fs.writeFile(manifest, '\uFEFFdist\r\n# comment\n./dist\r\n\nother');
+    await manager.remove(root, { workspacePath: '.iris/default', line: 0, storedPath: 'dist' });
+    expect(await fs.readFile(manifest, 'utf8')).toBe('\uFEFF# comment\n\nother');
   });
 
   it('detects stale remove/open identities after an external edit', async () => {
     const target = join(root, 'reference.txt');
     await fs.writeFile(target, 'reference', 'utf8');
     const entry = await manager.add(root, '.iris/default', target);
-    await fs.writeFile(join(root, '.iris', 'default', 'external.txt'), `# shifted\n${entry.storedPath}\n`, 'utf8');
+    await fs.writeFile(join(root, '.iris', 'default', 'quick-access.txt'), `# shifted\n${entry.storedPath}\n`, 'utf8');
 
     await expect(manager.remove(root, {
       workspacePath: '.iris/default',
       storedPath: entry.storedPath,
       line: entry.line,
-    })).rejects.toMatchObject({ code: 'WriteConflict' } satisfies Partial<ExternalPathError>);
+    })).rejects.toMatchObject({ code: 'WriteConflict' } satisfies Partial<QuickAccessError>);
 
     await expect(manager.resolve(root, {
       workspacePath: '.iris/default',
       storedPath: entry.storedPath,
       line: entry.line,
-    })).rejects.toMatchObject({ code: 'WriteConflict' } satisfies Partial<ExternalPathError>);
+    })).rejects.toMatchObject({ code: 'WriteConflict' } satisfies Partial<QuickAccessError>);
   });
 
   it('keeps missing manifests as an empty optional projection', async () => {
@@ -96,13 +103,13 @@ describe('ExternalPathManager', () => {
 
   it('round-trips the workspace itself and paths that look like comments', async () => {
     const workspace = join(root, '.iris', 'default');
-    const target = join(workspace, '#reference.txt');
+    const target = join(root, '#reference.txt');
     await fs.writeFile(target, 'reference', 'utf8');
 
     const self = await manager.add(root, '.iris/default', workspace);
     const file = await manager.add(root, '.iris/default', target);
 
-    expect(self.storedPath).toBe('.');
+    expect(self.storedPath).toBe('.iris/default');
     expect(file.storedPath).toBe('./#reference.txt');
     expect((await manager.list(root, '.iris/default')).entries).toEqual([self, file]);
     await manager.remove(root, { workspacePath: '.iris/default', storedPath: file.storedPath, line: file.line });
@@ -110,7 +117,7 @@ describe('ExternalPathManager', () => {
   });
 
   describe('move', () => {
-    const manifest = (): string => join(root, '.iris', 'default', 'external.txt');
+    const manifest = (): string => join(root, '.iris', 'default', 'quick-access.txt');
     const id = (storedPath: string, line: number) => ({ workspacePath: '.iris/default', storedPath, line });
 
     it('moves entry lines only, keeping comments, blanks, BOM, CRLF and the final newline', async () => {
