@@ -27,7 +27,7 @@ function workspace(docs: IrisDoc[], path = '.iris/default', name = 'project'): I
       const dir = doc.sectionPath ? `${path}/issue/${doc.sectionPath}` : `${path}/issue`;
       return { ...doc, path: `${dir}/${doc.name}`, workspacePath: path };
     }),
-    external: { workspacePath: path, manifestPath: `${path}/external.txt`, exists: false, entries: [], diagnostics: [] },
+    quickAccess: { workspacePath: path, manifestPath: `${path}/quick-access.txt`, exists: false, entries: [], diagnostics: [] },
   };
 }
 

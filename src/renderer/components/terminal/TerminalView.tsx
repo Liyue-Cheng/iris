@@ -13,7 +13,7 @@
  * number of remounts (alt-buffer TUIs included).
  *
  * Anti-flicker discipline ported from Marina (SCROLL-1 two rounds): the
- * host stays visibility:hidden + inert until the replay fence callback has
+ * host stays transparent until the replay fence callback has
  * anchored the viewport bottom and one RAF has let the renderer paint —
  * the first visible frame is the final state. scrollToBottom must run in
  * the zero-length-write fence, never right after the writes: term.write is
@@ -43,9 +43,9 @@ import { pipeline } from '@renderer/cpu';
 import type { ProjectScope } from '@shared/types';
 import {
   getDocDragPath,
-  getExternalDragPath,
+  getQuickAccessDragPath,
   isDocDrag,
-  isExternalPathDrag,
+  isQuickAccessPathDrag,
   resolveSystemFilePaths,
 } from '@renderer/lib/doc-drag';
 import { matchKeybinding } from '@shared/terminal-keybindings';
@@ -60,6 +60,7 @@ import {
   useSessions,
 } from '@renderer/stores/session-store';
 import { runUserAction } from '@renderer/lib/action-runtime';
+import { registerTerminalFocus } from '@renderer/lib/terminal-focus';
 import { attachTerminalImeCompatibility } from '@renderer/terminal/xterm-compat';
 import { TerminalInputController } from '@renderer/terminal/input-controller';
 import { createTerminalInputController } from '@renderer/terminal/input-operation';
@@ -574,6 +575,16 @@ export function TerminalView({ sessionId }: { sessionId: string }): JSX.Element 
 
     // async-boundary: handled - TerminalReplayController owns catch/fallback and epoch checks.
     void replayController.start();
+    runtime.own(registerTerminalFocus({
+      id: sessionId,
+      scope: sessionScope,
+      focus: () => {
+        const { sessions, disconnectedSessionIds } = sessionStore.get();
+        const session = sessions.find((item) => item.id === sessionId);
+        if (host.isConnected && runtime.acceptsInput() && session && session.state !== 'exited' &&
+            !disconnectedSessionIds.has(sessionId)) term.focus();
+      },
+    }));
 
     return () => {
       disposed = true;
@@ -693,16 +704,16 @@ export function TerminalView({ sessionId }: { sessionId: string }): JSX.Element 
           onWheel={handleWheel}
           onDragOver={(e) => {
             // Internal doc drag OR an OS file drag both drop here.
-            if (isExternalPathDrag(e.dataTransfer) || isDocDrag(e.dataTransfer) || e.dataTransfer.types.includes('Files')) {
+            if (isQuickAccessPathDrag(e.dataTransfer) || isDocDrag(e.dataTransfer) || e.dataTransfer.types.includes('Files')) {
               e.preventDefault();
               e.dataTransfer.dropEffect = 'copy';
             }
           }}
           onDrop={(e) => {
-            const externalPath = getExternalDragPath(e.dataTransfer);
-            if (externalPath) {
+            const quickAccessPath = getQuickAccessDragPath(e.dataTransfer);
+            if (quickAccessPath) {
               e.preventDefault();
-              void handleFileDrop([externalPath]);
+              void handleFileDrop([quickAccessPath]);
               return;
             }
             const docPath = getDocDragPath(e.dataTransfer);

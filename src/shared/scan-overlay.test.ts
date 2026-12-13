@@ -15,7 +15,7 @@ function scan(paths: string[], sections: Array<[string, number | null]> = []): I
         sectionPath: path.slice(ISSUE.length + 1).split('/').slice(0, -1).join('/'),
         title: null, status: 'Todo', frontmatter: null, frontmatterBroken: false, todos: [], mtimeMs: 1,
       })),
-      external: { workspacePath: '.iris/default', manifestPath: '.iris/default/external.txt', exists: false, entries: [], diagnostics: [] },
+      quickAccess: { workspacePath: '.iris/default', manifestPath: '.iris/default/quick-access.txt', exists: false, entries: [], diagnostics: [] },
     }],
   } as IrisScanResult;
 }

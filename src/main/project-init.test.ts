@@ -40,8 +40,8 @@ describe('initIris', () => {
       ['.iris/default/issue', '.iris/default/misc', '.iris/default/report', '.iris/default/status'].sort(),
     );
     expect(result.agentsMd).toBe('created');
-    expect(result.createdExternalFile).toBe(true);
-    await expect(fs.readFile(join(dir, '.iris', 'default', 'external.txt'), 'utf8')).resolves.toBe('');
+    expect(result.createdQuickAccessFile).toBe(true);
+    await expect(fs.readFile(join(dir, '.iris', 'default', 'quick-access.txt'), 'utf8')).resolves.toBe('');
     await expect(fs.access(join(dir, '.iris', 'CONVENTIONS.md'))).rejects.toThrow();
     await expect(fs.access(join(dir, '.iris', 'styles.json'))).rejects.toThrow();
     expect(await readProjectSettings(dir)).toMatchObject({
@@ -68,7 +68,7 @@ describe('initIris', () => {
     const before = await fs.readFile(join(dir, 'AGENTS.md'), 'utf8');
     const second = await init(pm);
     expect(second.createdFolders).toEqual([]);
-    expect(second.createdExternalFile).toBe(false);
+    expect(second.createdQuickAccessFile).toBe(false);
     expect(second.agentsMd).toBe('already-has-section');
     expect(await fs.readFile(join(dir, 'AGENTS.md'), 'utf8')).toBe(before);
     await expect(fs.access(join(dir, 'AGENTS.md.bak'))).rejects.toThrow();
@@ -331,7 +331,7 @@ describe('createWorkspace', () => {
 
   it('creates a visible peer workspace with the standard shape', async () => {
     await pm.createWorkspace({ name: 'spike-x' });
-    await expect(fs.readFile(join(dir, '.iris', 'spike-x', 'external.txt'), 'utf8')).resolves.toBe('');
+    await expect(fs.readFile(join(dir, '.iris', 'spike-x', 'quick-access.txt'), 'utf8')).resolves.toBe('');
     const scan = await pm.scan();
     expect(scan.workspaces.map((ws) => ws.path)).toEqual(['.iris/default', '.iris/spike-x']);
   });

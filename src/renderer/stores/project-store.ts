@@ -1045,6 +1045,9 @@ export const projectStore = {
       (event && !sameProjectScope(scope, eventScope(event)))) return;
     const path = selectedPathForView(state.view);
     if (!path || (event && !fsEventAffectsPath(event, path))) return;
+    // A focus tick or the old name's unlink can arrive while followMovedDocs
+    // waits for a scan. Only the move receipt may reopen that document.
+    if (isBeingMoved(scope, path) && (!event || changeRemovesPath(path, event.changes))) return;
     const load = activeDocLoad;
     if (load && load.path === path && sameProjectScope(load.scope, scope)) {
       if (event) load.invalidated = true;
@@ -1521,13 +1524,39 @@ export const projectStore = {
   async followMovedDocs(scope: ProjectScope, moves: readonly DocMove[]): Promise<void> {
     if (!this.isActionCurrent(scope)) return;
     const byFrom = new Map(moves.map((move) => [move.from, move.to]));
-    retireDocumentView((path) => byFrom.has(path));
+    // Capture even keystrokes not yet reported by the editor, before any
+    // await can send a late save or a watcher refresh to the old path.
+    const selected = selectedPathForView(state.view);
+    const nextDraft = selected && byFrom.get(selected);
+    const carried = selected && nextDraft && editorStore.followMovedDraft(selected, nextDraft);
+    if (carried) {
+      const view = state.view;
+      if (view.kind === 'doc') setState({ view: { ...view, path: nextDraft } });
+      if (view.kind === 'collection') setState({ view: {
+        ...view, selectedPath: nextDraft, workspacePath: workspaceOf(nextDraft) ?? view.workspacePath,
+      } });
+    } else {
+      retireDocumentView((path) => byFrom.has(path), true);
+      const draft = editorStore.get();
+      if (draft && byFrom.has(draft.path)) return;
+    }
     moveReadingPositions(scope.root, moves);
     for (const [key, path] of collectionSelectionByScope) {
       const next = byFrom.get(path);
-      if (next) collectionSelectionByScope.set(key, next);
+      const target = next && parseDocPath(next);
+      if (next && target) {
+        collectionSelectionByScope.delete(key);
+        collectionSelectionByScope.set(collectionScopeKey(target.type, target.workspacePath), next);
+      }
     }
     const intentBefore = navigationIntent;
+    if (carried) {
+      await Promise.all([
+        requestScan(scope, { reason: 'command' }),
+        editorStore.handleDiskChange(nextDraft, () => readDocFromDisk(nextDraft)),
+      ]);
+      return;
+    }
     await requestScan(scope, { reason: 'command' });
     if (moves.length === 0 || !this.isActionCurrent(scope) || navigationIntent !== intentBefore) return;
     const view = state.view;
@@ -1541,7 +1570,8 @@ export const projectStore = {
       const next = byFrom.get(view.selectedPath);
       if (next) {
         const intent = beginNavigationIntent();
-        setState({ view: { ...view, selectedPath: next }, docLoading: true, docError: null });
+        const workspacePath = parseDocPath(next)?.workspacePath ?? view.workspacePath;
+        setState({ view: { ...view, workspacePath, selectedPath: next }, docLoading: true, docError: null });
         await loadCollectionDoc(intent, next);
       }
     }

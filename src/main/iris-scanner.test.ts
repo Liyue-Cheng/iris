@@ -223,18 +223,18 @@ describe('layout v2 grammar', () => {
     expect(scan).toMatchObject({ hasIris: false, layoutError: null, workspaces: [] });
   });
 
-  it('projects external.txt per workspace root', async () => {
+  it('projects quick-access.txt per workspace root', async () => {
     temp = await createTempDataDir('iris-scanner-external-');
     await fs.mkdir(join(temp, '.iris', 'default', 'issue'), { recursive: true });
     await fs.mkdir(join(temp, '.iris', 'peer', 'status'), { recursive: true });
     await fs.writeFile(join(temp, 'target.txt'), 'target', 'utf8');
-    await fs.writeFile(join(temp, '.iris', 'default', 'external.txt'), '../../target.txt\n', 'utf8');
+    await fs.writeFile(join(temp, '.iris', 'default', 'quick-access.txt'), 'target.txt\n', 'utf8');
 
     const scan = await scanProject(temp);
-    expect(defaultWs(scan).external.entries).toEqual([
+    expect(defaultWs(scan).quickAccess.entries).toEqual([
       expect.objectContaining({ name: 'target.txt', kind: 'file', exists: true }),
     ]);
-    expect(byPath(scan, '.iris/peer')!.external.entries).toEqual([]);
+    expect(byPath(scan, '.iris/peer')!.quickAccess.entries).toEqual([]);
   });
 });
 

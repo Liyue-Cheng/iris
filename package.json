@@ -1,7 +1,7 @@
 {
   "name": "iris-app",
   "productName": "Iris",
-  "version": "0.1.19",
+  "version": "0.1.20",
   "private": true,
   "description": "Iris is an intent-centered development environment. Documents record each intent, and terminal sessions let you act on it.",
   "author": {
@@ -80,6 +80,7 @@
     "@radix-ui/react-context-menu": "^2.3.0",
     "@radix-ui/react-dialog": "^1.1.0",
     "@radix-ui/react-dropdown-menu": "^2.1.0",
+    "@radix-ui/react-select": "2.3.0",
     "@radix-ui/react-slot": "^1.1.0",
     "@radix-ui/react-tooltip": "^1.1.0",
     "@resvg/resvg-js": "^2.6.2",

@@ -3,6 +3,7 @@ import { agentActivityState } from './agent-session-state';
 import { useSessions } from '@renderer/stores/session-store';
 import { useIrisAgentSessions } from '@renderer/stores/iris-agent-store';
 import { DEFAULT_WORKSPACE_PATH } from '@shared/layout';
+import { translate } from '@renderer/i18n';
 
 export type SessionKind = 'terminal' | 'iris-agent';
 export type SessionKey = `${SessionKind}:${string}`;
@@ -73,13 +74,13 @@ export function terminalSessionProjection(session: TerminalSessionInfo): Session
     kind: 'terminal',
     id: session.id,
     anchor,
-    title: session.terminalTitle ?? session.displayName,
+    title: session.restarting ? translate('projectSettings.stopping') : session.terminalTitle ?? session.displayName,
     subtitle: session.displayName,
     indicator: session.state,
     programStatus,
     badge: badgeForTerminal(programStatus, session.state),
     busy: session.state === 'active',
-    createdAt: session.createdAt,
+    createdAt: session.toolbarPositionAt ?? session.createdAt,
     updatedAt: session.exitedAt ?? session.createdAt,
     ...(session.orphanedDocPath ? { orphanedDocPath: session.orphanedDocPath } : {}),
     capabilities: { close: true, select: true },

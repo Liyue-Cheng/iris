@@ -92,7 +92,7 @@ if ($focus) {
   }
   Write-Output '</iris-workspace>'
 }
-Write-Output 'Iris session context follows. Use complete snapshots directly. If any of it reaches you only as a path, summary, or preview, or is truncated, folded, or stored separately, read the full content (for a focused document, the file itself) before substantive analysis or edits. Completing missing context is not rereading. The snapshot reflects session start.'
+Write-Output 'Iris session context follows. It reflects session start and may be incomplete. If this session has a focused document, obtain its full content before any analysis, answer or edit: when you see only a path, a preview, or truncated, folded or separately stored content, read the file at FOCUS_DOC. If that file cannot be read, tell the user and wait for their direction.'
 
 # focused document — snapshot, degrade to a pointer above 32 KiB. Hub
 # sessions intentionally omit the entire iris-focus block.
@@ -147,10 +147,10 @@ else
   printf '%s\\n' "This session has no focused document. FOCUS_DOC is unset, and no <iris-focus> block is injected. Do not infer a focused document; use the user's request to determine what to inspect or change."
   printf '%s\\n' '</iris-workspace>'
 fi
-printf '%s\\n' 'Iris session context follows. Use complete snapshots directly. If any of it reaches you only as a path, summary, or preview, or is truncated, folded, or stored separately, read the full content (for a focused document, the file itself) before substantive analysis or edits. Completing missing context is not rereading. The snapshot reflects session start.'
+printf '%s\\n' 'Iris session context follows. It reflects session start and may be incomplete. If this session has a focused document, obtain its full content before any analysis, answer or edit: when you see only a path, a preview, or truncated, folded or separately stored content, read the file at FOCUS_DOC. If that file cannot be read, tell the user and wait for their direction.'
 if [ -n "${'$'}focus" ]; then
   doc="${'$'}root/${'$'}focus"
-  printf '%s\\n' "<iris-focus path=\"${'$'}focus\">"
+  printf '<iris-focus path="%s">\\n' "${'$'}focus"
   if [ -f "${'$'}doc" ]; then
     if [ "${'$'}(wc -c < \"${'$'}doc\")" -le 32768 ]; then cat "${'$'}doc"; else printf '%s\\n' "The focused document exceeds 32 KiB, so its contents were not inlined. Read the file directly."; fi
   else

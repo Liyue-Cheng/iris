@@ -270,7 +270,7 @@ describe('workspace.create and init', () => {
     for (const type of ['status', 'issue', 'report', 'misc']) {
       expect(await exists(`.iris/spike/${type}`)).toBe(true);
     }
-    expect(await exists('.iris/spike/external.txt')).toBe(true);
+    expect(await exists('.iris/spike/quick-access.txt')).toBe(true);
     await expect(manager.createWorkspace({ name: 'Spike' })).rejects.toMatchObject({ code: 'WriteFailed' });
     await expect(manager.createWorkspace({ name: 'Default' })).rejects.toMatchObject({ code: 'InvalidPayload' });
     await expect(manager.createWorkspace({ name: 'a/b' })).rejects.toMatchObject({ code: 'InvalidPayload' });
@@ -286,7 +286,7 @@ describe('workspace.create and init', () => {
       '.iris/default/misc',
     ]);
     expect(JSON.parse(await read('.iris/settings.json'))).toMatchObject({ version: 1, layoutVersion: 2 });
-    expect(await exists('.iris/default/external.txt')).toBe(true);
+    expect(await exists('.iris/default/quick-access.txt')).toBe(true);
   });
 });
 

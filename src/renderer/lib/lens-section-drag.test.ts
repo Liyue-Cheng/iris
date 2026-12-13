@@ -40,7 +40,7 @@ vi.mock('./session-projection-actions', () => ({ closeProjectedSession: vi.fn() 
 vi.mock('./shell-actions', () => ({ openProjectItem: vi.fn(), revealProjectItem: vi.fn() }));
 vi.mock('./clipboard', () => ({ writeClipboardText: vi.fn() }));
 vi.mock('@renderer/components/layout/RightPane', () => ({ LauncherMenuItems: () => null }));
-vi.mock('@renderer/components/lens/ExternalSection', () => ({ ExternalSection: () => null }));
+vi.mock('@renderer/components/lens/QuickAccessSection', () => ({ QuickAccessSection: () => null }));
 vi.mock('@renderer/components/doc/CreateDocDialog', () => ({ openCreateDialog: vi.fn() }));
 vi.mock('@renderer/components/doc/DocContextMenu', () => ({
   DocContextMenu: ({ children }: { children: ReactNode }) => children,
@@ -60,7 +60,7 @@ function workspace(sectionPaths = paths, workspacePath = ws, type: DocType = 'is
     path: workspacePath, name: workspacePath, isDefault: workspacePath === ws,
     sections: sectionPaths.map((path) => ({ path, type, rank: null })),
     docs: workspacePath === ws && type === 'issue' ? [doc('a'), doc('b')] : [],
-    external: { workspacePath, manifestPath: `${workspacePath}/external.txt`, exists: false, entries: [], diagnostics: [] },
+    quickAccess: { workspacePath, manifestPath: `${workspacePath}/quick-access.txt`, exists: false, entries: [], diagnostics: [] },
   };
 }
 let host: HTMLDivElement;

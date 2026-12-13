@@ -45,7 +45,7 @@ describe('layout v2 path grammar', () => {
   });
 
   it('reserves default, type names and project files case-insensitively', () => {
-    for (const name of ['default', 'Default', 'issue', 'MISC', 'settings.json', 'Styles.JSON']) {
+    for (const name of ['default', 'Default', 'issue', 'MISC', 'settings.json', 'Settings-Protocol.MD', 'Styles.JSON']) {
       expect(validateWorkspaceName(name)).toBe('reserved');
     }
     for (const name of ['', ' x', '.hidden', 'a/b', 'a:b', 'x.assets', 'trailing.']) {

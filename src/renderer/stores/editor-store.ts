@@ -41,6 +41,8 @@ export interface EditorSession extends EditorDocumentState {
   saving: boolean;
   saveError: string | null;
   conflict: DocContent | null;
+  /** A move may have rewritten relative links. Require a decision before replacing those bytes. */
+  movedDraft?: boolean;
   generation: number;
   bodyHydrating: boolean;
   /** HTML documents only: show the sandboxed preview of the SAVED file
@@ -241,13 +243,13 @@ async function drainSaveQueue(path: string): Promise<void> {
             snapshot.bodyCurrent,
             snapshot.revision,
           ),
-          { conflict: null, saveError: null },
+          { conflict: null, saveError: null, movedDraft: false },
         );
       }
     } catch (error) {
       if (isWriteConflict(error)) {
         const readable = await registerWriteConflict(path);
-        if (readable && behavior().conflictPolicy === 'overwrite') {
+        if (readable && session?.path === path && !session.movedDraft && behavior().conflictPolicy === 'overwrite') {
           // A newer revision may have been queued while this write was in
           // flight. Retry that newest snapshot, never the stale one that
           // conflicted, and make the overwrite authorization explicit.
@@ -322,6 +324,25 @@ export const editorStore = {
     const change = flushPendingBody();
     scheduleBodySave(change);
     return change === 'failed' || session.dirty || session.saving;
+  },
+
+  /** The move receipt owns the path, but edits can arrive after the peer
+   * handshake. Carry the live buffer and its original CAS baseline together. */
+  followMovedDraft(from: string, to: string): boolean {
+    if (!session || session.path !== from || flushPendingBody() === 'failed' || !session.dirty) return false;
+    clearAutosave();
+    pendingSaves.delete(from);
+    diskReadSequence++;
+    bodyReader = null;
+    const draft = composeEditorDocument(session);
+    replace({
+      ...session, path: to, generation: ++nextGeneration,
+      originalBody: session.mode === 'wysiwyg' ? draft.slice(session.fmBlock.length) : session.originalBody,
+      bodyCurrent: null, bodyBaseline: null, bodyHydrating: session.mode === 'wysiwyg',
+      saving: false, conflict: null, saveError: null, movedDraft: true,
+    });
+    scheduleAutosave();
+    return true;
   },
 
   registerBodyFlush(path: string, generation: number, read: () => string | null): () => void {
@@ -501,7 +522,7 @@ export const editorStore = {
     if (flushPendingBody() === 'failed') return { status: 'failed', error: session.saveError! };
 
     const current = session;
-    const conflictPolicy = behavior().conflictPolicy;
+    const conflictPolicy = current.movedDraft ? 'ask' : behavior().conflictPolicy;
     const decision = decideEditorSave(
       current,
       current.conflict,
@@ -515,7 +536,7 @@ export const editorStore = {
     if (decision.kind === 'blocked') return { status: 'blocked', reason: decision.reason };
 
     const expectedContent = options.forceOverwrite || (current.conflict && conflictPolicy === 'overwrite')
-      ? null
+      ? (current.movedDraft ? current.conflict?.raw ?? current.baselineRaw : null)
       : (inFlightTargets.get(current.path) ?? current.baselineRaw);
     pendingSaves.set(current.path, {
       path: current.path,
@@ -528,7 +549,7 @@ export const editorStore = {
 
     const latest = session?.path === current.path ? session : null;
     if (latest?.saveError) return { status: 'failed', error: latest.saveError };
-    if (latest?.conflict && behavior().conflictPolicy === 'ask') {
+    if (latest?.conflict && (latest.movedDraft || behavior().conflictPolicy === 'ask')) {
       return { status: 'blocked', reason: 'external-conflict' };
     }
     return { status: 'saved' };

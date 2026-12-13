@@ -1,0 +1,1 @@
+.iris/default/issue/2026-12-11-Claude-Code文件修改提醒能否关闭.assets/observations.json

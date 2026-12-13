@@ -1,6 +1,6 @@
 ---
 title: Playwright UI 自动化测试接入方案
-status: In Review
+status: On Hold
 ---
 用户请求：采用 Playwright 方案，单独建立 issue，写出详细实施方案，稍后审查。本次交付范围为方案文档；测试框架和产品代码尚未实施。
 

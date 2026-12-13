@@ -1,7 +1,7 @@
 /**
  * Pure prompt-version triage for the renderer (issue: 实现提示词的版本管理).
  * Kept free of stores/IPC so settings and the open-time flow share it.
- * Every prompt write is user-confirmed; this module only describes them.
+ * Every entry-file write is user-confirmed. The standalone guide is separate.
  */
 import { translate } from '@renderer/i18n';
 import type {
@@ -86,10 +86,19 @@ export function promptSyncConfirmMessage(state: SoftwarePromptState, only?: stri
 /** Compose the "update Iris" message, or null when this build understands everything. */
 export function compatibilityMessage(state: SoftwarePromptState): string | null {
   const { compatibility } = state;
-  if (!compatibility.requiresNewerApp && !state.entries.some((entry) => entry.state === 'newer')) {
+  const newerGuides = state.guideProtocols.filter((guide) => guide.state === 'newer');
+  if (!compatibility.requiresNewerApp && newerGuides.length === 0
+    && !state.entries.some((entry) => entry.state === 'newer')) {
     return null;
   }
   const lines: string[] = [];
+  for (const guide of newerGuides) {
+    lines.push(translate('settings.compatNewerProtocol', {
+      path: guide.path,
+      disk: guide.diskVersion,
+      current: guide.version,
+    }));
+  }
   const prompt = compatibility.softwarePrompt;
   if ((prompt.disk ?? 0) > prompt.supported) {
     lines.push(translate('settings.compatNewerPrompt', {

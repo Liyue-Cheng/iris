@@ -20,7 +20,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@renderer/components/ui/dialog';
-import { listAssets } from '@renderer/lib/asset-actions';
+import { countManagedAssets } from '@renderer/lib/asset-actions';
 import { projectStore } from '@renderer/stores/project-store';
 import { projectScopeState } from '@renderer/stores/project-scope-state';
 import { DEFAULT_WORKSPACE_PATH, workspaceOf } from '@shared/layout';
@@ -62,9 +62,9 @@ export function DeleteDocDialog(): JSX.Element | null {
     if (!t) return;
     let current = true;
     setAssetCount(null);
-    void listAssets(t.docPath)
-      .then((inventory) => {
-        if (current) setAssetCount(inventory.assets.filter((asset) => asset.path !== '').length);
+    void countManagedAssets(t.docPath)
+      .then((count) => {
+        if (current) setAssetCount(count);
       })
       .catch((err) => {
         if (current) setError(err instanceof Error ? err.message : String(err));

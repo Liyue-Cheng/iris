@@ -1,0 +1,17 @@
+.iris/default/issue/2026-12-13-未命名-2.assets/01-左栏新建会话.png
+.iris/default/issue/2026-12-13-未命名-2.assets/02-鼠标切换会话后.png
+.iris/default/issue/2026-12-13-未命名-2.assets/03-切换后按字母键.png
+.iris/default/issue/2026-12-13-未命名-2.assets/04-右栏新建会话.png
+.iris/default/issue/2026-12-13-未命名-2.assets/05-深色终端顶栏.png
+.iris/default/issue/2026-12-13-未命名-2.assets/06-文档右栏会话.png
+.iris/default/issue/2026-12-13-未命名-2.assets/07-新建文档.png
+.iris/default/issue/2026-12-13-未命名-2.assets/08-文档行与状态双框.png
+.iris/default/issue/2026-12-13-未命名-2.assets/09-左栏加号键盘焦点.png
+.iris/default/issue/2026-12-13-未命名-2.assets/10-切换会话后输入字母.png
+.iris/default/issue/2026-12-13-未命名-2.assets/11-取消菜单后的顶栏.png
+.iris/default/issue/2026-12-13-未命名-2.assets/12-深色主题顶栏.png
+.iris/default/issue/2026-12-13-未命名-2.assets/13-右栏加号键盘焦点.png
+.iris/default/issue/2026-12-13-未命名-2.assets/14-文档右栏切换会话.png
+.iris/default/issue/2026-12-13-未命名-2.assets/15-文档行单层轮廓.png
+.iris/default/issue/2026-12-13-未命名-2.assets/16-状态按钮单层轮廓.png
+.iris/default/issue/2026-12-13-未命名-2.assets/17-模拟系统强制颜色.png

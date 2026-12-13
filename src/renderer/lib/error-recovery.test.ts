@@ -27,7 +27,7 @@ function opened(scope = scopeA) {
   projectStore.handleOpened({ scope, sessions: [], scan: {
     projectRoot: scope.root, projectName: 'audit', hasIris: true, scannedAt: 1,
     layoutError: null, workspaces: [{ path: '.iris/default', name: 'audit', isDefault: true, sections: [], docs: [],
-      external: { workspacePath: '.iris/default', manifestPath: '.iris/default/external.txt', exists: false, entries: [], diagnostics: [] } }],
+      quickAccess: { workspacePath: '.iris/default', manifestPath: '.iris/default/quick-access.txt', exists: false, entries: [], diagnostics: [] } }],
   } });
 }
 function deferred() {
@@ -60,6 +60,19 @@ beforeEach(() => {
 afterEach(() => { healthStore.clear(); clearNotifications(); vi.restoreAllMocks(); });
 
 describe('error ownership and recovery', () => {
+  it('skips open-time and watcher prompt checks in an uninitialized directory', async () => {
+    projectStore.handleOpened({ scope: scopeB, sessions: [], scan: {
+      projectRoot: scopeB.root, projectName: 'ordinary', hasIris: false,
+      layoutError: null, workspaces: [], scannedAt: 1,
+    } });
+    await projectActions.offerPromptProjectionRepair();
+    await projectActions.refreshPromptProjectionHealth();
+    expect(mocks.invoke).not.toHaveBeenCalled();
+    expect(mocks.dispatch).not.toHaveBeenCalled();
+    expect(healthStore.get()).toHaveLength(0);
+    expect(getNotifications()).toHaveLength(0);
+  });
+
   for (const [name, start] of [
     ['terminal list', () => hydrateSessions()],
     ['Agent list', () => hydrateIrisAgentSessions()],

@@ -27,6 +27,10 @@ const agent = (overrides: Partial<IrisAgentSessionInfo> = {}): IrisAgentSessionI
 });
 
 describe('session projection', () => {
+  it('keeps a restarted command in its previous position among other sessions', () => {
+    const restarted = terminal({ id: 'new', toolbarPositionAt: 1, createdAt: 10 });
+    expect(projectSessions([restarted], [agent()]).map(s => s.id)).toEqual(['new', 'a1']);
+  });
   it('uses typed keys and preserves anchor namespaces', () => {
     const terminalView = terminalSessionProjection(terminal());
     const agentView = irisAgentSessionProjection(agent());

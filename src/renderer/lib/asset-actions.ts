@@ -1,4 +1,4 @@
-import type { AssetImportResult, AssetInventory, AssociatedPathEntry } from '@shared/types';
+import type { AssetFolderListing, AssetFolderRequest, AssetImportResult, AssetInventory, ArtifactEntry } from '@shared/types';
 import { CHANNELS } from '@shared/protocol';
 import { AppError } from '@shared/app-error';
 import { docFormatOf, htmlForAsset } from '@shared/html-doc';
@@ -21,6 +21,26 @@ export async function listAssets(docPath: string): Promise<AssetInventory> {
   return result;
 }
 
+async function assetQuery<T>(channel: typeof CHANNELS.ASSET_COUNT | typeof CHANNELS.ASSET_FOLDER, request: { docPath: string }): Promise<T> {
+  const scope = projectScopeState.get();
+  if (!scope) throw new Error('Project closed');
+  const result = await window.api.invoke<typeof request & { expectedScope: typeof scope }, T>(channel, { ...request, expectedScope: scope });
+  if (!sameProjectScope(scope, projectScopeState.get())) throw new Error('Project changed');
+  return result;
+}
+
+export function listAssetFolder(request: AssetFolderRequest): Promise<AssetFolderListing> {
+  return assetQuery(CHANNELS.ASSET_FOLDER, request);
+}
+
+export function countManagedAssets(docPath: string): Promise<number> {
+  return assetQuery(CHANNELS.ASSET_COUNT, { docPath });
+}
+
+export async function createAssetFolder(docPath: string, name: string, importFolder: boolean): Promise<void> {
+  await pipeline.dispatch('asset.create-folder', { docPath, name, importFolder });
+}
+
 export async function importAsset(docPath: string, file: File, isCurrent: () => boolean = () => true): Promise<AssetImportResult> {
   const scope = projectScopeState.get();
   const bytes = new Uint8Array(await file.arrayBuffer());
@@ -35,29 +55,29 @@ export async function importAsset(docPath: string, file: File, isCurrent: () => 
   }) as Promise<AssetImportResult>;
 }
 
-export async function addAssociatedPath(docPath: string, targetPath: string): Promise<AssociatedPathEntry> {
-  return pipeline.dispatch('asset.link-add', { docPath, targetPath }) as Promise<AssociatedPathEntry>;
+export async function addArtifactPath(docPath: string, targetPath: string): Promise<ArtifactEntry> {
+  return pipeline.dispatch('artifact.add', { docPath, targetPath }) as Promise<ArtifactEntry>;
 }
 
-export async function removeAssociatedPath(docPath: string, targetPath: string): Promise<void> {
-  await pipeline.dispatch('asset.link-remove', { docPath, targetPath });
+export async function removeArtifactPath(docPath: string, targetPath: string): Promise<void> {
+  await pipeline.dispatch('artifact.remove', { docPath, targetPath });
 }
 
-export async function openAssociatedPath(docPath: string, targetPath: string): Promise<void> {
-  await pipeline.dispatch('shell.open-associated-path', { docPath, targetPath });
+export async function openArtifactPath(docPath: string, targetPath: string, childPath = ''): Promise<void> {
+  await pipeline.dispatch('shell.open-artifact-path', { docPath, targetPath, childPath });
 }
 
-export async function revealAssociatedPath(docPath: string, targetPath: string): Promise<void> {
-  await pipeline.dispatch('shell.reveal-associated-path', { docPath, targetPath });
+export async function revealArtifactPath(docPath: string, targetPath: string, childPath = ''): Promise<void> {
+  await pipeline.dispatch('shell.reveal-artifact-path', { docPath, targetPath, childPath });
 }
 
-export async function pickAssociatedPath(kind: 'file' | 'directory'): Promise<string | null> {
-  return window.api.invoke<{ kind: typeof kind }, string | null>(CHANNELS.DIALOG_PICK_ASSET_PATH, { kind });
+export async function pickArtifactPath(kind: 'file' | 'directory'): Promise<string | null> {
+  return window.api.invoke<{ kind: typeof kind }, string | null>(CHANNELS.DIALOG_PICK_ARTIFACT_PATH, { kind });
 }
 
 /** Reference snippet for an asset, in the host document's own syntax. */
 export function markdownForAsset(
-  asset: AssetImportResult | AssetInventory['assets'][number],
+  asset: { name: string; markdownUrl: string; kind: string },
   docPath?: string,
 ): string {
   if (docPath && docFormatOf(docPath) === 'html') return htmlForAsset(asset);

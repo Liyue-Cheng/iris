@@ -49,7 +49,7 @@ function ctx(
     filter: '',
     workspaces,
     ...rest,
-    prefs: { workspaces: {}, types: {}, sections: {}, directories: {}, external: {}, ...prefs },
+    prefs: { workspaces: {}, types: {}, sections: {}, directories: {}, quickAccess: {}, ...prefs },
   };
 }
 

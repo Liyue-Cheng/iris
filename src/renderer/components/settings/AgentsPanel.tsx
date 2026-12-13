@@ -166,22 +166,73 @@ export function AgentsPanel({ setError }: { setError: SetError }): JSX.Element {
 
   return (
     <div>
-      <PanelHeader heading={t('settings.agents')} description={t('settings.agentsIntro')} />
-
-      <SettingGroup
-        title={t('settings.launchers')}
-        description={t('settings.agentsDescription')}
-        action={
-          <Button size="sm" variant="outline" onClick={() => setShowAdd((value) => !value)}>
+      <PanelHeader
+        heading={t('settings.agents')}
+        description={t('settings.agentsIntro')}
+        actions={
+          <Button size="sm" variant="outline" aria-expanded={showAdd} onClick={() => setShowAdd((value) => !value)}>
             <Plus />
             {t('settings.addLauncher')}
           </Button>
         }
-      >
+      />
+
+      <SettingGroup>
+        {showAdd && (
+          <div className="space-y-4 rounded-t-xl bg-muted/40 p-4">
+            <div>
+              <div className="mb-2 text-xs font-medium text-muted-foreground">{t('settings.launcherPresets')}</div>
+              <div className="flex flex-wrap gap-2">
+                {AGENT_PRESETS.map((preset) => (
+                  <Button
+                    key={preset.id}
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    aria-label={preset.command || t('settings.plainTerminal')}
+                    onClick={() => addPreset(preset)}
+                  >
+                    <Plus />
+                    {preset.label}
+                  </Button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <div className="mb-2 text-xs font-medium text-muted-foreground">{t('settings.customLauncher')}</div>
+              <div className="flex flex-wrap gap-2">
+                <Input
+                  value={newLabel}
+                  className="w-40"
+                  placeholder={t('settings.launcherNamePlaceholder')}
+                  aria-label={t('settings.displayName')}
+                  onChange={(event) => setNewLabel(event.target.value)}
+                />
+                <Input
+                  value={newCommand}
+                  className="min-w-[12rem] flex-1 font-mono text-xs"
+                  placeholder={t('settings.launcherCommandPlaceholder')}
+                  aria-label={t('settings.command')}
+                  onChange={(event) => setNewCommand(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') addCustom();
+                  }}
+                />
+                <Button size="sm" className="h-9" disabled={!newLabel.trim()} onClick={addCustom}>
+                  {t('settings.addCustomLauncher')}
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
         {agents.map((a, index) => (
           <ListRow
             key={a.id}
-            leading={<SquareTerminal className="h-4 w-4 text-muted-foreground" />}
+            leading={
+              <span className="flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                <SquareTerminal className="size-4" />
+              </span>
+            }
             heading={a.label}
             subtitle={<span className="font-mono">{a.command || t('settings.plainTerminal')}</span>}
             trailing={
@@ -244,55 +295,7 @@ export function AgentsPanel({ setError }: { setError: SetError }): JSX.Element {
             )}
           </ListRow>
         ))}
-        {agents.length === 0 && <EmptyRow>{t('settings.launcherPresets')}</EmptyRow>}
-
-        {showAdd && (
-          <div className="space-y-4 bg-muted/30 px-4 py-4">
-            <div>
-              <div className="mb-2 text-xs font-medium text-muted-foreground">{t('settings.launcherPresets')}</div>
-              <div className="flex flex-wrap gap-2">
-                {AGENT_PRESETS.map((preset) => (
-                  <Button
-                    key={preset.id}
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    aria-label={preset.command || t('settings.plainTerminal')}
-                    onClick={() => addPreset(preset)}
-                  >
-                    <Plus />
-                    {preset.label}
-                  </Button>
-                ))}
-              </div>
-            </div>
-            <div>
-              <div className="mb-2 text-xs font-medium text-muted-foreground">{t('settings.customLauncher')}</div>
-              <div className="flex flex-wrap gap-2">
-                <Input
-                  value={newLabel}
-                  className="w-40"
-                  placeholder={t('settings.launcherNamePlaceholder')}
-                  aria-label={t('settings.displayName')}
-                  onChange={(event) => setNewLabel(event.target.value)}
-                />
-                <Input
-                  value={newCommand}
-                  className="min-w-[12rem] flex-1 font-mono text-xs"
-                  placeholder={t('settings.launcherCommandPlaceholder')}
-                  aria-label={t('settings.command')}
-                  onChange={(event) => setNewCommand(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') addCustom();
-                  }}
-                />
-                <Button size="sm" className="h-9" disabled={!newLabel.trim()} onClick={addCustom}>
-                  {t('settings.addCustomLauncher')}
-                </Button>
-              </div>
-            </div>
-          </div>
-        )}
+        {agents.length === 0 && !showAdd && <EmptyRow>{t('settings.launcherPresets')}</EmptyRow>}
       </SettingGroup>
 
       <SettingGroup title={t('settings.contextInjection')} description={t('settings.contextIntro')}>

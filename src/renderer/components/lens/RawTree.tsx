@@ -1,5 +1,5 @@
 /**
- * Project file tree with sibling sorting, path filtering and workspace external links.
+ * Project file tree with sibling sorting, path filtering and Quick Access pins.
  */
 import { useMemo, useState, type CSSProperties } from 'react';
 import {
@@ -32,16 +32,16 @@ import { openProjectItem, revealProjectItem } from '@renderer/lib/shell-actions'
 import { editorStore } from '@renderer/stores/editor-store';
 import { useTranslation } from 'react-i18next';
 import {
-  addExternalPath,
-  externalIdentity,
-  removeExternalPath,
-} from '@renderer/lib/external-actions';
+  addQuickAccessPath,
+  quickAccessIdentity,
+  removeQuickAccessPath,
+} from '@renderer/lib/quick-access-actions';
 import { runProjectAction } from '@renderer/lib/action-runtime';
 import {
-  externalTargetKey,
-  indexExternalConnections,
-  type RawTreeExternalConnection,
-} from '@renderer/lib/raw-tree-external';
+  quickAccessTargetKey,
+  indexQuickAccessConnections,
+  type RawTreeQuickAccessConnection,
+} from '@renderer/lib/raw-tree-quick-access';
 import './raw-tree.css';
 import { useLensPrefs } from '@renderer/stores/lens-prefs';
 import { normalizeFileFilter, projectRawTree } from '@renderer/lib/raw-tree-view';
@@ -55,7 +55,7 @@ function ItemContextMenu({
   children,
 }: {
   node: RawTreeNode;
-  connections: readonly RawTreeExternalConnection[];
+  connections: readonly RawTreeQuickAccessConnection[];
   workspaces: readonly IrisWorkspace[];
   children: React.ReactNode;
 }): JSX.Element {
@@ -69,21 +69,21 @@ function ItemContextMenu({
   const connect = async (workspacePath: string): Promise<void> => {
     if (!absolutePath) return;
     await runProjectAction(
-      { title: t('external.addFailed'), dedupeKey: `raw-tree:external:add:${workspacePath}:${node.path}` },
+      { title: t('quickAccess.addFailed'), dedupeKey: `raw-tree:quick-access:add:${workspacePath}:${node.path}` },
       async () => {
-        await addExternalPath(workspacePath, absolutePath);
+        await addQuickAccessPath(workspacePath, absolutePath);
         await projectStore.rescan();
       },
     );
   };
-  const disconnect = async (connection: RawTreeExternalConnection): Promise<void> => {
+  const disconnect = async (connection: RawTreeQuickAccessConnection): Promise<void> => {
     await runProjectAction(
       {
-        title: t('external.removeFailed'),
-        dedupeKey: `raw-tree:external:remove:${connection.workspacePath}:${connection.entry.line}`,
+        title: t('quickAccess.removeFailed'),
+        dedupeKey: `raw-tree:quick-access:remove:${connection.workspacePath}:${connection.entry.line}`,
       },
       async () => {
-        await removeExternalPath(externalIdentity(connection.workspacePath, connection.entry));
+        await removeQuickAccessPath(quickAccessIdentity(connection.workspacePath, connection.entry));
         await projectStore.rescan();
       },
     );
@@ -112,7 +112,7 @@ function ItemContextMenu({
             >
               {connected ? <Check /> : <Link2 />}
               <span className="max-w-52 truncate">
-                {t('external.connectTo', { workspace: workspace.name })}
+                {t('quickAccess.connectTo', { workspace: workspace.name })}
               </span>
             </ContextMenuItem>
           );
@@ -124,7 +124,7 @@ function ItemContextMenu({
             onClick={() => void disconnect(connection).catch(() => undefined)}
           >
             <Link2Off />
-            {t('external.disconnectFrom', { workspace: connection.workspaceName })}
+            {t('quickAccess.disconnectFrom', { workspace: connection.workspaceName })}
           </ContextMenuItem>
         ))}
       </ContextMenuContent>
@@ -145,7 +145,7 @@ function Node({
 }: {
   node: RawTreeNode;
   depth: number;
-  connectionsByPath: ReadonlyMap<string, RawTreeExternalConnection[]>;
+  connectionsByPath: ReadonlyMap<string, RawTreeQuickAccessConnection[]>;
   workspaces: readonly IrisWorkspace[];
   selectedPath: string | null;
   onSelect: (path: string) => void;
@@ -154,15 +154,16 @@ function Node({
   onToggle: (path: string, open: boolean) => void;
 }): JSX.Element {
   const open = expandedPaths.get(node.path) ?? (defaultExpanded || depth === 0);
-  const connections = connectionsByPath.get(externalTargetKey(node.absolutePath)) ?? [];
+  const connections = connectionsByPath.get(quickAccessTargetKey(node.absolutePath)) ?? [];
   const directory = node.kind === 'dir';
   const selected = selectedPath === node.path;
   const activeBranch = selectedPath !== null && (
     node.path === '' || selected || selectedPath.startsWith(`${node.path}/`)
   );
   const Icon = directory ? (open ? FolderOpen : Folder) : fileIcon(node.name);
+  const { t } = useTranslation();
   const connectionHint = connections.length > 0
-    ? `External: ${connections.map((connection) => connection.workspaceName).join(', ')}`
+    ? `${t('quickAccess.title')} · ${connections.map((connection) => connection.workspaceName).join(', ')}`
     : '';
   const fullPath = node.absolutePath || node.path || node.name;
   const row = (
@@ -255,7 +256,7 @@ export function RawTree({ root }: { root: RawTreeNode }): JSX.Element {
     else if (scope) leftPanePrefs.setDirectoryOpen(scope.root, path, path === root.path, open);
   };
   const workspaces = scan?.workspaces ?? [];
-  const connectionsByPath = indexExternalConnections(workspaces);
+  const connectionsByPath = indexQuickAccessConnections(workspaces);
   return (
     <div className="raw-tree" aria-label={t('layout.filesTitle')}>
       <div className="px-2 pb-1 pt-2 text-[11px] font-medium text-muted-foreground">

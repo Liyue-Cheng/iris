@@ -27,12 +27,12 @@ function Probe({ path, enabled }: { path: string; enabled?: boolean }): null {
   return null;
 }
 
-function inventory(assets: number, associated: number) {
+function inventory(assets: number, artifacts: number) {
   return {
     docPath,
     directoryPath: directory,
     assets: Array.from({ length: assets }, (_, index) => ({ path: `${directory}/${index}.png` })),
-    associated: Array.from({ length: associated }, (_, index) => ({ path: `../../${index}.pdf` })),
+    artifacts: Array.from({ length: artifacts }, (_, index) => ({ path: `dist/${index}.pdf` })),
   };
 }
 
@@ -90,7 +90,7 @@ afterEach(async () => {
 });
 
 describe('useAssetCount', () => {
-  it('counts internal files plus links.txt associations', async () => {
+  it('counts internal files plus artifacts.txt associations', async () => {
     mocks.invoke.mockResolvedValue(inventory(2, 1));
     await mount({ path: docPath });
 
@@ -134,7 +134,7 @@ describe('useAssetCount', () => {
 
   it.each([
     changed(docPath),
-    changed(`${directory}/links.txt`),
+    changed(`${directory}/artifacts.txt`),
     changed(directory, 'addDir'),
     changed(directory, 'unlinkDir'),
     changed('.iris/default/issue', 'unlinkDir'),
@@ -150,7 +150,7 @@ describe('useAssetCount', () => {
     const initial = deferred();
     mocks.invoke.mockReturnValueOnce(initial.promise).mockResolvedValueOnce(inventory(3, 1));
     await mount({ path: docPath });
-    await act(async () => listener?.(changed(`${directory}/links.txt`)));
+    await act(async () => listener?.(changed(`${directory}/artifacts.txt`)));
     expect(renders.at(-1)).toBe(4);
     await act(async () => initial.resolve(inventory(0, 0)));
     expect(renders.at(-1)).toBe(4);

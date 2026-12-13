@@ -97,7 +97,8 @@ import { cn } from '@renderer/lib/utils';
 import { docDisplayTitle, isActiveIssue, shouldShowLensStatusBadge } from '@renderer/lib/doc-utils';
 import { useLensPrefs, type LensSort } from '@renderer/stores/lens-prefs';
 import { useSettings } from '@renderer/stores/settings-store';
-import { openWorkspaceSession } from '@renderer/lib/session-actions';
+import { activateTerminalSession, openWorkspaceSession } from '@renderer/lib/session-actions';
+import { preserveTerminalFocus } from '@renderer/lib/terminal-focus';
 import { openIrisAgent } from '@renderer/lib/iris-agent-actions';
 import { closeProjectedSession } from '@renderer/lib/session-projection-actions';
 import { isActiveDocumentStatus } from '@shared/document-status';
@@ -124,7 +125,7 @@ import {
 } from '@renderer/components/ui/context-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip';
 import { setDocDragData } from '@renderer/lib/doc-drag';
-import { ExternalSection } from './ExternalSection';
+import { QuickAccessSection } from './QuickAccessSection';
 import { projectStore, useProject } from '@renderer/stores/project-store';
 import { compareDisplayText } from '@renderer/lib/locale';
 import { sessionViewStore, useSelectedSessionView } from '@renderer/stores/session-view-store';
@@ -251,7 +252,7 @@ function DocRow({ doc }: { doc: IrisDoc }): JSX.Element {
 
 /**
  * Drop target for moving a lens document into a section ('' = type root).
- * Only a document of the same workspace + type from another section is
+ * Only a same-type document from a different section or workspace is
  * accepted; anything else keeps its native drag behavior.
  */
 function useSectionDrop(workspacePath: string, type: DocType, sectionPath: string): {
@@ -282,7 +283,8 @@ function useSectionDrop(workspacePath: string, type: DocType, sectionPath: strin
         endLensDrag();
         e.preventDefault();
         e.stopPropagation();
-        void moveDocToSection(drag.path, sectionPath);
+        if (drag.workspacePath === workspacePath) void moveDocToSection(drag.path, sectionPath);
+        else void moveDocToSection(drag.path, sectionPath, workspacePath);
       },
     },
   };
@@ -803,8 +805,8 @@ function RenameSectionDialog({
     setBusy(true);
     setError(null);
     try {
-      await renameSection({ ...target, newName: trimmed });
-      onClose();
+      if (await renameSection({ ...target, newName: trimmed })) onClose();
+      else setBusy(false);
     } catch (err) {
       setBusy(false);
       setError(err instanceof Error ? err.message : String(err));
@@ -991,7 +993,7 @@ function NewWorkspaceSessionButton({
           <Plus className="h-3.5 w-3.5" />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="max-h-80 w-64 overflow-y-auto">
+      <DropdownMenuContent onCloseAutoFocus={preserveTerminalFocus} align="end" className="max-h-80 w-64 overflow-y-auto">
         <DropdownMenuLabel className="max-w-52 truncate">{t('layout.workspaceFallback', { name: label })}</DropdownMenuLabel>
         {irisAgentEnabled && (
           <DropdownMenuItem
@@ -1044,7 +1046,7 @@ function WorkspaceContextMenu({
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
-      <ContextMenuContent className="w-56">
+      <ContextMenuContent className="w-56" onCloseAutoFocus={preserveTerminalFocus}>
         <ContextMenuLabel className="truncate">{label}</ContextMenuLabel>
         <ContextMenuSub>
           <ContextMenuSubTrigger disabled={!hasLaunchers}>
@@ -1166,10 +1168,12 @@ function WorkspaceSessionList({
               <button
                 type="button"
                 onClick={() => {
+                  if (s.kind === 'terminal') {
+                    void activateTerminalSession(s.id);
+                    return;
+                  }
                   if (scope) sessionViewStore.select(scope, hubKey, s.key);
-                  if (s.kind === 'terminal') void projectStore.activateSession(s.id);
-                  else if (workspacePath === DEFAULT_WORKSPACE_PATH) void projectStore.selectRoot();
-                  else void projectStore.selectWorkspace(workspacePath);
+                  selectHub(workspacePath);
                 }}
                 className={cn(
                   'flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm leading-tight',
@@ -1312,7 +1316,7 @@ function WorkspaceSection({ ws }: { ws: IrisWorkspace }): JSX.Element {
               workspacePath={ws.path}
             />
           ))}
-          <ExternalSection external={ws.external} />
+          <QuickAccessSection quickAccess={ws.quickAccess} />
         </div>
       )}
     </div>

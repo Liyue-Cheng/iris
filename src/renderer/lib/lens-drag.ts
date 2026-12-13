@@ -120,6 +120,6 @@ export function droppableSectionDrag(
 export function droppableLensDrag(workspacePath: string, type: DocType, sectionPath: string): LensDocDrag | null {
   if (active?.drag.kind !== 'doc') return null;
   const drag = active.drag.value;
-  if (drag.workspacePath !== workspacePath || drag.type !== type || drag.sectionPath === sectionPath) return null;
+  if (drag.type !== type || (drag.workspacePath === workspacePath && drag.sectionPath === sectionPath)) return null;
   return drag;
 }

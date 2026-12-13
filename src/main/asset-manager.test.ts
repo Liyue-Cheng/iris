@@ -24,6 +24,19 @@ afterEach(async () => {
 });
 
 describe('AssetManager', () => {
+  it.each(['artifacts.txt', 'Artifacts.TXT', '.artifacts-.txt'])('reserves the missing index when importing %s', async name => {
+    const file = { docPath, name, mimeType: 'text/plain', bytes: Buffer.from('output.md\n') };
+    const first = await assets.import(dir, file);
+    expect(first.name.toLowerCase()).toBe('artifacts-2.txt');
+    expect((await assets.import(dir, file)).name.toLowerCase()).toBe('artifacts-3.txt');
+    const listing = await assets.list(dir, docPath);
+    expect(listing.artifacts).toEqual([]);
+    expect(listing.assets).toHaveLength(2);
+    expect(await assets.managedFileCount(dir, docPath)).toBe(2);
+    expect(await fs.readFile(join(dir, first.path))).toEqual(file.bytes);
+    await expect(fs.stat(join(dir, listing.directoryPath, 'artifacts.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
   it('continues listing when an enumerated file disappears and preserves its missing reference', async () => {
     const assetDir = join(dir, '.iris/default/issue/测试 文档.assets');
     await fs.mkdir(assetDir);
@@ -162,65 +175,56 @@ describe('AssetManager', () => {
     ]);
   });
 
-  it('stores external file and directory associations in links.txt without treating the index as an asset', async () => {
+  it('stores external file and directory associations in artifacts.txt without treating the index as an asset', async () => {
     const external = join(dir, 'release.zip');
     const folder = join(dir, 'html-output');
     await fs.writeFile(external, 'zip placeholder', 'utf8');
     await fs.mkdir(folder);
 
-    const first = await assets.addAssociated(dir, docPath, external);
-    const second = await assets.addAssociated(dir, docPath, folder);
-    await assets.addAssociated(dir, docPath, external);
+    const first = await assets.addArtifact(dir, docPath, external);
+    const second = await assets.addArtifact(dir, docPath, folder);
+    await assets.addArtifact(dir, docPath, external);
 
     expect(first).toMatchObject({ name: 'release.zip', kind: 'file', exists: true });
     expect(second).toMatchObject({ name: 'html-output', kind: 'directory', exists: true });
-    const linksPath = join(dir, '.iris', 'default', 'issue', '测试 文档.assets', 'links.txt');
-    // Anchored on the document's own directory — the same base as its links.
-    expect(await fs.readFile(linksPath, 'utf8')).toBe('../../../release.zip\n../../../html-output\n');
+    const manifestPath = join(dir, '.iris', 'default', 'issue', '测试 文档.assets', 'artifacts.txt');
+    // Both manifests share the project root.
+    expect(await fs.readFile(manifestPath, 'utf8')).toBe('release.zip\nhtml-output\n');
 
     const inventory = await assets.list(dir, docPath);
     expect(inventory.assets).toHaveLength(0);
-    expect(inventory.associated).toHaveLength(2);
-    expect(inventory.associated.map((entry) => entry.name)).toEqual(['release.zip', 'html-output']);
+    expect(inventory.artifacts).toHaveLength(2);
+    expect(inventory.artifacts.map((entry) => entry.name)).toEqual(['release.zip', 'html-output']);
 
     await fs.rm(external);
     const missing = await assets.list(dir, docPath);
-    expect(missing.associated.find((entry) => entry.name === 'release.zip')).toMatchObject({ exists: false, kind: null });
+    expect(missing.artifacts.find((entry) => entry.name === 'release.zip')).toMatchObject({ exists: false, kind: null });
 
-    await assets.removeAssociated(dir, docPath, external);
+    await assets.removeArtifact(dir, docPath, first.path);
     expect(await fs.access(folder)).toBeUndefined();
-    expect((await assets.list(dir, docPath)).associated).toHaveLength(1);
+    expect((await assets.list(dir, docPath)).artifacts).toHaveLength(1);
   });
 
-  it('resolves links.txt entries from the document directory, never the project root', async () => {
+  it('resolves artifacts.txt entries from the project root across document types', async () => {
     const linksDir = join(dir, '.iris', 'default', 'issue', '测试 文档.assets');
     await fs.mkdir(join(dir, '.iris', 'default', 'status'), { recursive: true });
     await fs.writeFile(join(dir, '.iris', 'default', 'status', 'plan.md'), 's', 'utf8');
     await fs.mkdir(linksDir, { recursive: true });
-    // `.iris/status/plan.md` does NOT exist: only the document-relative reading
-    // finds the file, so a project-root implementation would report it missing.
-    await fs.writeFile(join(linksDir, 'links.txt'), '../status/plan.md\n', 'utf8');
+    await fs.writeFile(join(linksDir, 'artifacts.txt'), '.iris/default/status/plan.md\n', 'utf8');
 
     const inventory = await assets.list(dir, docPath);
-    expect(inventory.associated).toEqual([
-      expect.objectContaining({ path: '../status/plan.md', name: 'plan.md', kind: 'file', exists: true }),
+    expect(inventory.artifacts).toEqual([
+      expect.objectContaining({ path: '.iris/default/status/plan.md', name: 'plan.md', kind: 'file', exists: true }),
     ]);
-    await expect(assets.resolveAssociated(dir, docPath, '../status/plan.md'))
+    await expect(assets.resolveArtifact(dir, docPath, '.iris/default/status/plan.md'))
       .resolves.toBe(join(dir, '.iris', 'default', 'status', 'plan.md'));
   });
 
-  it('keeps a project-root path that only resolves from the root as missing after the base change', async () => {
-    const linksDir = join(dir, '.iris', 'default', 'issue', '测试 文档.assets');
-    await fs.mkdir(linksDir, { recursive: true });
-    await fs.writeFile(join(dir, 'root-only.txt'), 'x', 'utf8');
-    // Pre-0.1.17 form: resolved from the project root; now it names a
-    // document-sibling path that does not exist.
-    await fs.writeFile(join(linksDir, 'links.txt'), 'root-only.txt\n', 'utf8');
-
-    const inventory = await assets.list(dir, docPath);
-    expect(inventory.associated).toEqual([
-      expect.objectContaining({ path: 'root-only.txt', exists: false, kind: null }),
-    ]);
+  it('reports a path that escapes the root instead of guessing another base', async () => {
+    const folder = join(dir, '.iris/default/issue/测试 文档.assets');
+    await fs.mkdir(folder);
+    await fs.writeFile(join(folder, 'artifacts.txt'), '../../../root-only.txt\n');
+    expect((await assets.list(dir, docPath)).artifacts[0]).toMatchObject({ exists: false, error: 'invalid' });
   });
 
   it('stores a target outside the project as an absolute path and resolves it back', async () => {
@@ -228,12 +232,12 @@ describe('AssetManager', () => {
     try {
       const target = join(outside, 'external.bin');
       await fs.writeFile(target, 'bin', 'utf8');
-      const entry = await assets.addAssociated(dir, docPath, target);
+      const entry = await assets.addArtifact(dir, docPath, target);
       expect(entry.path).toBe(target);
-      const linksPath = join(dir, '.iris', 'default', 'issue', '测试 文档.assets', 'links.txt');
-      expect(await fs.readFile(linksPath, 'utf8')).toBe(`${target}\n`);
+      const manifestPath = join(dir, '.iris', 'default', 'issue', '测试 文档.assets', 'artifacts.txt');
+      expect(await fs.readFile(manifestPath, 'utf8')).toBe(`${target}\n`);
       const inventory = await assets.list(dir, docPath);
-      expect(inventory.associated).toEqual([expect.objectContaining({ path: target, exists: true, kind: 'file' })]);
+      expect(inventory.artifacts).toEqual([expect.objectContaining({ path: target, exists: true, kind: 'file' })]);
     } finally {
       await removeTempDataDir(outside);
     }

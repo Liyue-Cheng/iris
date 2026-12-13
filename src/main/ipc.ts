@@ -35,11 +35,11 @@ import type {
   DeepPartial,
   DocContent,
   DocumentSessionTarget,
-  ExternalPathEntry,
-  ExternalChildIdentity,
-  ExternalDirListing,
-  ExternalMoveRequest,
-  ExternalPathIdentity,
+  PathListEntry,
+  QuickAccessChildIdentity,
+  DirectoryListing,
+  QuickAccessMove,
+  QuickAccessIdentity,
   FsIrisChangedEvent,
   GitChangedEvent,
   GitSnapshot,
@@ -62,6 +62,8 @@ import type {
   PingResult,
   ProjectOpenResult,
   ProjectPromptUpdateResult,
+  CommandTrustProject,
+  ProjectCommandConfirmation,
   ProjectCommandRunResult,
   ProjectSettingsSnapshot,
   ProjectScope,
@@ -77,7 +79,6 @@ import type {
   Settings,
   SettingsChangedEvent,
   WindowBootstrapState,
-  WorkspaceExternalPaths,
 } from '@shared/types';
 import { appDataDir, type SettingsManager } from './settings-manager';
 import type { ProjectManager } from './project-manager';
@@ -111,6 +112,7 @@ import {
   updateIrisAgentProviderModels,
 } from './agent/provider-profiles';
 import { logger } from './logger';
+import { CommandTrustStore, commandDigest, effectiveRepeat } from './command-trust';
 import { enqueueProjectSwitch } from './project-switch';
 import { createPlatformServices } from './platform';
 import { childEnvironment } from './platform/child-env';
@@ -275,7 +277,34 @@ function readAttachmentUploads(value: unknown): IrisAgentAttachmentUpload[] {
   });
 }
 
-export function registerIpcHandlers(settingsManager: SettingsManager): void {
+export function registerIpcHandlers(
+  settingsManager: SettingsManager,
+  commandTrust: CommandTrustStore = new CommandTrustStore(null),
+): void {
+  // One in-flight replacement per canonical project root and action, across windows.
+  const restarts = new Map<string, {
+    ctx: WindowContext;
+    epoch: number;
+    generation: number;
+    digest: string;
+    previous: string | null;
+    run: Promise<TerminalSessionInfo>;
+  }>();
+  // One-time answers to a confirmation the main process described itself.
+  const confirmations = new Map<string, {
+    ctx: WindowContext;
+    epoch: number;
+    root: string;
+    generation: number;
+    digest: string;
+    actionId: string | undefined;
+    previous: string | null | undefined;
+    trustRevision: number;
+    expires: number;
+  }>();
+  commandTrust.onChange((root) => {
+    for (const window of allContexts()) sendToWindow(window.win, EVENTS.COMMAND_TRUST_CHANGED, { root });
+  });
   // Per-window handlers (project / session / doc / styles / software-prompt /
   // shell) resolve the calling window's managers from event.sender via
   // requireContext(event). Machine-level handlers (settings / machine / agent
@@ -382,13 +411,33 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
     },
   );
 
+  /**
+   * Find the clicked button in the current file. Order, icons and descriptions
+   * may have changed since the renderer's snapshot; what would run may not.
+   */
+  const locateCommand = (
+    actions: readonly ProjectToolbarAction[],
+    request: { actionIndex: number; actionId?: string; digest: string },
+  ): { action: ProjectToolbarAction; index: number } | null => {
+    const matches = (action: ProjectToolbarAction | undefined): action is ProjectToolbarAction =>
+      !!action && action.id === request.actionId && commandDigest(action) === request.digest;
+    const clicked = actions[request.actionIndex];
+    if (matches(clicked)) return { action: clicked, index: request.actionIndex };
+    const index = actions.findIndex(matches);
+    const action = actions[index];
+    return action ? { action, index } : null;
+  };
   const withProjectTrust = (
     scope: ProjectScope,
     snapshot: Awaited<ReturnType<ProjectManager['projectSettings']>>,
-  ): ProjectSettingsSnapshot => ({
-    ...snapshot,
-    trusted: settingsManager.get().project.commandTrust[scope.root] === snapshot.revision,
-  });
+  ): ProjectSettingsSnapshot => {
+    const digests = commandTrust.observe(scope.root, snapshot);
+    return {
+      ...snapshot,
+      commandTrust: digests.map(digest => ({ digest, remembered: commandTrust.has(scope.root, digest) })),
+      trustAvailable: commandTrust.available,
+    };
+  };
 
   // ── project ────────────────────────────────────────────────────────
 
@@ -516,6 +565,15 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
     },
   );
 
+  ipcMain.handle(
+    CHANNELS.GUIDE_PROTOCOL_RESTORE,
+    (event, payload: { id: string; expectedRevision: string } & ProjectScopedPayload) => {
+      const ctx = requireContext(event);
+      requireProjectScope(ctx, payload, CHANNELS.GUIDE_PROTOCOL_RESTORE);
+      return ctx.projectManager.restoreGuideProtocol(payload.id, payload.expectedRevision);
+    },
+  );
+
   ipcMain.handle(CHANNELS.PROMPT_SYNC_ALL, (event, payload: ProjectScopedPayload) => {
     const ctx = requireContext(event);
     requireProjectScope(ctx, payload, CHANNELS.PROMPT_SYNC_ALL);
@@ -601,14 +659,71 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
     },
   );
 
+  /** The managed run a restart would stop: only a live session of this command in this window. */
+  const liveCommandSession = (ctx: WindowContext, root: string, action: ProjectToolbarAction) => {
+    if (effectiveRepeat(action) !== 'restart' || !action.id) return undefined;
+    const session = ctx.terminalSessionManager.commandSession(root, action.id);
+    return session && session.state !== 'exited' ? session : undefined;
+  };
+
+  ipcMain.handle(
+    CHANNELS.PROJECT_COMMAND_PREPARE,
+    async (
+      event,
+      payload: {
+        actionIndex: number;
+        actionId?: string;
+        digest: string;
+        previousSessionId?: string | null;
+      } & ProjectScopedPayload,
+    ): Promise<ProjectCommandConfirmation> => {
+      const ctx = requireContext(event);
+      const scope = requireProjectScope(ctx, payload, CHANNELS.PROJECT_COMMAND_PREPARE);
+      const snapshot = await ctx.projectManager.projectSettings();
+      requireContext(event);
+      requireProjectScope(ctx, payload, CHANNELS.PROJECT_COMMAND_PREPARE);
+      commandTrust.observe(scope.root, snapshot);
+      if (snapshot.error) throw new Error(`[${CHANNELS.PROJECT_COMMAND_PREPARE}] ${snapshot.error}`);
+      const located = locateCommand(snapshot.settings.toolbar.actions, payload);
+      if (!located) throw new Error(mainT('projectSettings.runChanged'));
+      const { action } = located;
+      const now = Date.now();
+      // Abandoned dialogs leave nothing usable behind for long, and never pile up.
+      for (const [token, entry] of confirmations) {
+        if (entry.expires < now) confirmations.delete(token);
+      }
+      while (confirmations.size >= 32) confirmations.delete(confirmations.keys().next().value!);
+      const token = randomUUID();
+      confirmations.set(token, {
+        ctx, epoch: ctx.rendererEpoch, root: scope.root, generation: scope.generation,
+        digest: payload.digest, actionId: action.id, previous: payload.previousSessionId,
+        trustRevision: commandTrust.revision(scope.root), expires: now + 10 * 60_000,
+      });
+      return {
+        token,
+        description: action.description,
+        command: action.command,
+        cwd: scope.root,
+        terminal: action.terminal,
+        repeat: effectiveRepeat(action),
+        stops: liveCommandSession(ctx, scope.root, action)?.toolbarCommand?.command ?? null,
+        canRemember: commandTrust.available,
+        legacyNotice: commandTrust.isLegacy(scope.root),
+      };
+    },
+  );
+
   ipcMain.handle(
     CHANNELS.PROJECT_COMMAND_RUN,
     async (
       event,
       payload: {
         actionIndex: number;
-        revision: string;
-        approveRevision?: string;
+        actionId?: string;
+        previousSessionId?: string | null;
+        digest: string;
+        token?: string;
+        remember?: boolean;
         cols: number;
         rows: number;
       } & ProjectScopedPayload,
@@ -618,46 +733,145 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
       if (!Number.isInteger(payload.actionIndex) || payload.actionIndex < 0) {
         throw new Error(`[${CHANNELS.PROJECT_COMMAND_RUN}] invalid action index`);
       }
+      // A confirmation answers one request; cancelling, failing or timing out spends it too.
+      const confirmation = typeof payload.token === 'string' ? confirmations.get(payload.token) : undefined;
+      if (typeof payload.token === 'string') confirmations.delete(payload.token);
+      // Leave a margin for the renderer's 15s dispatch timeout.
+      const deadline = Date.now() + 14_000;
       const snapshot = await ctx.projectManager.projectSettings();
       requireContext(event);
       requireProjectScope(ctx, payload, CHANNELS.PROJECT_COMMAND_RUN);
+      commandTrust.observe(scope.root, snapshot);
       if (snapshot.error) throw new Error(`[${CHANNELS.PROJECT_COMMAND_RUN}] ${snapshot.error}`);
-      if (snapshot.revision !== payload.revision) {
-        throw new Error(`[${CHANNELS.PROJECT_COMMAND_RUN}] stale project settings revision`);
-      }
-      const action = snapshot.settings.toolbar.actions[payload.actionIndex];
-      if (!action) throw new Error(`[${CHANNELS.PROJECT_COMMAND_RUN}] action not found`);
+      const located = locateCommand(snapshot.settings.toolbar.actions, payload);
+      if (!located) throw new Error(mainT('projectSettings.runChanged'));
+      const { action } = located;
+      const digest = payload.digest;
 
-      const trustedRevision = settingsManager.get().project.commandTrust[scope.root];
-      if (trustedRevision !== snapshot.revision) {
-        if (payload.approveRevision !== snapshot.revision) {
-          throw new Error(`[${CHANNELS.PROJECT_COMMAND_RUN}] project command trust required`);
+      // Replacing a run that was started from a different command is its own
+      // decision, even when the new command is already remembered.
+      const replaced = liveCommandSession(ctx, scope.root, action);
+      const remembered = commandTrust.has(scope.root, digest) &&
+        (!replaced || replaced.toolbarCommand?.command === action.command);
+      const confirmed = !!confirmation && confirmation.ctx === ctx &&
+        confirmation.epoch === ctx.rendererEpoch && confirmation.root === scope.root &&
+        confirmation.generation === scope.generation && confirmation.digest === digest &&
+        confirmation.actionId === action.id && confirmation.previous === payload.previousSessionId &&
+        confirmation.expires >= Date.now() &&
+        confirmation.trustRevision === commandTrust.revision(scope.root);
+      if (!remembered && !confirmed) throw new Error(mainT('projectSettings.confirmRequired'));
+      const trustRevision = confirmation?.trustRevision ?? commandTrust.revision(scope.root);
+
+      const verify = async (): Promise<void> => {
+        const latest = await ctx.projectManager.projectSettings();
+        requireContext(event);
+        requireProjectScope(ctx, payload, CHANNELS.PROJECT_COMMAND_RUN);
+        commandTrust.observe(scope.root, latest);
+        // Unrelated edits to the file are fine; the command must still be there
+        // unchanged, and its authorization must not have been revoked meanwhile.
+        if (latest.error || Date.now() > deadline ||
+            !locateCommand(latest.settings.toolbar.actions, payload) ||
+            commandTrust.revision(scope.root) !== trustRevision ||
+            (!confirmed && !commandTrust.has(scope.root, digest))) {
+          throw new Error(mainT('projectSettings.runChanged'));
         }
-        settingsManager.trustProjectCommands(scope.root, snapshot.revision);
-      }
-
+      };
+      /** Runs only after the terminal exists: a refused or failed launch remembers nothing. */
+      const started = async <T extends ProjectCommandRunResult>(result: T): Promise<T> => {
+        if (!confirmed) return result;
+        void commandTrust.acknowledgeLegacy(scope.root);
+        if (payload.remember !== true) return result;
+        try {
+          if (await commandTrust.remember(scope.root, digest, trustRevision)) return result;
+        } catch (err) {
+          logger.warn('CommandTrust', 'the command started but its authorization was not saved', err);
+        }
+        return { ...result, rememberFailed: true };
+      };
       // Pick up Path changes made since Iris started (e.g. a CLI installer).
       await childEnvironment.refresh();
-      requireContext(event);
-      requireProjectScope(ctx, payload, CHANNELS.PROJECT_COMMAND_RUN);
+      await verify();
       if (action.terminal === 'iris') {
-        const session = ctx.terminalSessionManager.createCommandSession({
-          actionIndex: payload.actionIndex,
+        const input = {
+          actionIndex: located.index,
+          ...(action.id && { actionId: action.id }),
           description: action.description,
           command: action.command,
           projectRoot: scope.root,
           projectGeneration: scope.generation,
           cols: payload.cols,
           rows: payload.rows,
-        });
-        return { kind: 'iris', session };
+        };
+        const manager = ctx.terminalSessionManager;
+        if (action.onRepeat !== 'restart') return started({ kind: 'iris', session: manager.createCommandSession(input) });
+        const id = action.id;
+        const previous = payload.previousSessionId;
+        if (!id || previous === undefined) throw new Error(mainT('projectSettings.runChanged'));
+        const key = JSON.stringify([scope.root, id]);
+        const pending = restarts.get(key);
+        if ((pending && pending.ctx !== ctx) ||
+            allContexts().some(other => other !== ctx && other.terminalSessionManager.commandSession(scope.root, id))) {
+          throw new Error(mainT('projectSettings.otherWindow'));
+        }
+        if (pending) {
+          if (pending.epoch !== ctx.rendererEpoch || pending.generation !== scope.generation ||
+              pending.digest !== digest || pending.previous !== previous) {
+            throw new Error(mainT('projectSettings.runChanged'));
+          }
+          return { kind: 'iris', session: await pending.run };
+        }
+        const run = manager.restartCommandSession({ ...input, actionId: id }, previous, verify);
+        restarts.set(key, { ctx, epoch: ctx.rendererEpoch, generation: scope.generation, digest, previous, run });
+        try {
+          return await started({ kind: 'iris', session: await run });
+        } finally {
+          restarts.delete(key);
+        }
       }
       const pid = await createPlatformServices().systemTerminal.launch(
         action.command,
         scope.root,
         childEnvironment.resolve(process.env),
       );
-      return { kind: 'system', pid };
+      return started({ kind: 'system', pid });
+    },
+  );
+
+  ipcMain.handle(
+    CHANNELS.PROJECT_COMMAND_TRUST_REVOKE,
+    async (event, payload: { digest?: string } & ProjectScopedPayload): Promise<ProjectSettingsSnapshot> => {
+      const ctx = requireContext(event);
+      const scope = requireProjectScope(ctx, payload, CHANNELS.PROJECT_COMMAND_TRUST_REVOKE);
+      if (payload.digest !== undefined && typeof payload.digest !== 'string') {
+        throw new Error(`[${CHANNELS.PROJECT_COMMAND_TRUST_REVOKE}] invalid digest`);
+      }
+      try {
+        await commandTrust.revoke(scope.root, payload.digest);
+      } catch (err) {
+        logger.warn('CommandTrust', 'revocation was not written to disk', err);
+        throw new Error(mainT('projectSettings.revokeNotSaved'));
+      }
+      requireContext(event);
+      requireProjectScope(ctx, payload, CHANNELS.PROJECT_COMMAND_TRUST_REVOKE);
+      return withProjectTrust(scope, await ctx.projectManager.projectSettings());
+    },
+  );
+
+  // An inaccessible store is different from a machine with no remembered commands.
+  ipcMain.handle(CHANNELS.COMMAND_TRUST_LIST, (): CommandTrustProject[] | null =>
+    commandTrust.available ? commandTrust.projects() : null);
+
+  ipcMain.handle(
+    CHANNELS.COMMAND_TRUST_CLEAR,
+    async (_event, payload: { root: string }): Promise<CommandTrustProject[]> => {
+      if (typeof payload?.root !== 'string') throw new Error(`[${CHANNELS.COMMAND_TRUST_CLEAR}] invalid root`);
+      try {
+        await commandTrust.revoke(payload.root);
+      } catch (err) {
+        logger.warn('CommandTrust', 'revocation was not written to disk', err);
+        throw new Error(mainT('projectSettings.revokeNotSaved'));
+      }
+      return commandTrust.projects();
     },
   );
 
@@ -859,19 +1073,76 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
     },
   );
 
+  ipcMain.handle(CHANNELS.STRUCTURE_PREVIEW, async (event,
+    payload: ProjectScopedPayload & { request: import('@shared/filename-maintenance').StructureChange }) => {
+    const ctx = requireContext(event);
+    requireProjectScope(ctx, payload, CHANNELS.STRUCTURE_PREVIEW);
+    const preview = await ctx.projectManager.previewStructure(payload.request);
+    requireProjectScope(ctx, payload, CHANNELS.STRUCTURE_PREVIEW);
+    return preview;
+  });
+
+  // Send a prepare event before the first unlink. A peer guards the old
+  // paths from watcher deletion and vetoes the operation if a draft is dirty.
+  const pendingMoves = new Map<string, (ctx: WindowContext, ready: boolean) => void>();
+  ipcMain.handle(CHANNELS.STRUCTURE_READY, (event, payload: ProjectScopedPayload & { id: string; ready: boolean }) => {
+    const ctx = requireContext(event);
+    requireProjectScope(ctx, payload, CHANNELS.STRUCTURE_READY);
+    pendingMoves.get(payload.id)?.(ctx, payload.ready === true);
+  });
+
+  async function commitMove<T extends import('@shared/types').DocMoveResult>(
+    ctx: WindowContext, scope: ProjectScope, paths: () => Promise<string[]> | string[], apply: () => Promise<T>,
+  ): Promise<T> {
+    const peers = allContexts().filter(peer => peer !== ctx && peer.projectScope?.root === scope.root && !peer.closing)
+      .map(peer => ({ peer, scope: peer.projectScope!, epoch: peer.rendererEpoch, id: randomUUID() }));
+    let result: T | undefined;
+    try {
+      if (peers.length) {
+        const affected = await paths();
+        const ready = await Promise.all(peers.map(({ peer, scope, epoch, id }) => new Promise<boolean>(resolve => {
+          const timer = setTimeout(() => finish(false), 5000);
+          function finish(ok: boolean): void {
+            clearTimeout(timer);
+            pendingMoves.delete(id);
+            resolve(ok);
+          }
+          pendingMoves.set(id, (sender, ok) => {
+            if (sender === peer && sender.rendererEpoch === epoch && sameScope(sender.projectScope, scope)) finish(ok);
+          });
+          if (!sendToWindow(peer.win, EVENTS.STRUCTURE_CHANGE, {
+            id, scope, phase: 'prepare', paths: affected,
+          } satisfies import('@shared/types').StructureChangeEvent)) finish(false);
+        })));
+        if (!ready.every(Boolean)) throw new AppError('project', 'WriteConflict', mainT('maintenance.peerBusy'));
+        requireProjectScope(ctx, { expectedScope: scope }, CHANNELS.STRUCTURE_PREVIEW);
+      }
+      result = await apply();
+      for (const window of allContexts()) {
+        if (window.projectScope?.root === scope.root) window.terminalSessionManager.retargetDocuments(result.moves, window.projectScope);
+      }
+      return result;
+    } finally {
+      for (const { peer, scope, id, epoch } of peers) {
+        if (peer.rendererEpoch !== epoch || !sameScope(peer.projectScope, scope)) continue;
+        sendToWindow(peer.win, EVENTS.STRUCTURE_CHANGE, result
+          ? { id, scope, phase: 'success', moves: result.moves }
+          : { id, scope, phase: 'failure' });
+      }
+    }
+  }
+
   ipcMain.handle(
     CHANNELS.DOC_MOVE,
     async (
       event,
-      payload: { path: string; sectionPath: string } & ProjectScopedPayload,
+      payload: { path: string; sectionPath: string; targetWorkspace?: string; previewId: string } & ProjectScopedPayload,
     ): Promise<import('@shared/types').DocMoveResult> => {
       const ctx = requireContext(event);
       const scope = requireProjectScope(ctx, payload, CHANNELS.DOC_MOVE);
-      const result = await ctx.projectManager.moveDoc(payload);
-      // Retarget live sessions BEFORE the watcher reports the unlink, so a
-      // moved document never orphans its terminals.
-      ctx.terminalSessionManager.retargetDocuments(result.moves, scope);
-      return result;
+      if (!payload.previewId) throw new Error('Refresh the move preview');
+      return commitMove(ctx, scope, () => ctx.projectManager.pendingStructurePaths(payload.previewId),
+        () => ctx.projectManager.moveDoc(payload));
     },
   );
 
@@ -911,13 +1182,10 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
     const scope = requireProjectScope(ctx, payload, CHANNELS.FILENAMES_APPLY);
     const live = await filenameSessionPaths(scope.root);
     requireProjectScope(ctx, payload, CHANNELS.FILENAMES_APPLY);
-    const result = await ctx.projectManager.applyFilenames(payload.id, payload.selected, live);
-    for (const window of allContexts()) {
-      if (window.projectScope?.root === scope.root) {
-        window.terminalSessionManager.retargetDocuments(result.moves, window.projectScope);
-      }
-    }
-    return result;
+    return commitMove(ctx, scope, async () => {
+      const preview = await ctx.projectManager.previewFilenameSelection(payload.id, payload.selected);
+      return [...new Set([...payload.selected, ...preview.files.map(file => file.from)])];
+    }, () => ctx.projectManager.applyFilenames(payload.id, payload.selected, live));
   });
 
   ipcMain.handle(
@@ -945,13 +1213,14 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
         type: import('@shared/types').DocType;
         sectionPath: string;
         newName: string;
+        previewId: string;
       } & ProjectScopedPayload,
     ): Promise<import('@shared/types').DocMoveResult & { sectionPath: string }> => {
       const ctx = requireContext(event);
       const scope = requireProjectScope(ctx, payload, CHANNELS.SECTION_RENAME);
-      const result = await ctx.projectManager.renameSection(payload);
-      ctx.terminalSessionManager.retargetDocuments(result.moves, scope);
-      return result;
+      if (!payload.previewId) throw new Error('Refresh the move preview');
+      return commitMove(ctx, scope, () => ctx.projectManager.pendingStructurePaths(payload.previewId),
+        () => ctx.projectManager.renameSection(payload));
     },
   );
 
@@ -981,15 +1250,40 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
         type: import('@shared/types').DocType;
         sectionPath: string;
         mode: import('@shared/types').SectionDeleteMode;
+        previewId?: string;
       } & ProjectScopedPayload,
     ): Promise<import('@shared/types').SectionDeleteResult> => {
       const ctx = requireContext(event);
       const scope = requireProjectScope(ctx, payload, CHANNELS.SECTION_DELETE);
-      const result = await ctx.projectManager.deleteSection(payload, (path) => shell.trashItem(path));
-      ctx.terminalSessionManager.retargetDocuments(result.moves, scope);
-      return result;
+      if (payload.mode === 'keep-docs' && !payload.previewId) throw new Error('Refresh the move preview');
+      const apply = () => ctx.projectManager.deleteSection(payload, (path) => shell.trashItem(path));
+      return payload.mode === 'keep-docs'
+        ? commitMove(ctx, scope, () => ctx.projectManager.pendingStructurePaths(payload.previewId!), apply)
+        : apply();
     },
   );
+
+  ipcMain.handle(CHANNELS.ASSET_FOLDER, (event, payload: import('@shared/types').AssetFolderRequest & ProjectScopedPayload) => {
+    const ctx = requireContext(event);
+    requireProjectScope(ctx, payload, CHANNELS.ASSET_FOLDER);
+    return ctx.projectManager.listAssetFolder(payload);
+  });
+
+  ipcMain.handle(CHANNELS.ASSET_COUNT, (event, payload: { docPath: string } & ProjectScopedPayload) => {
+    const ctx = requireContext(event);
+    requireProjectScope(ctx, payload, CHANNELS.ASSET_COUNT);
+    return ctx.projectManager.countManagedAssets(payload.docPath);
+  });
+
+  ipcMain.handle(CHANNELS.ASSET_CREATE_FOLDER, async (event,
+    payload: { docPath: string; name: string; importFolder: boolean } & ProjectScopedPayload) => {
+    const ctx = requireContext(event);
+    requireProjectScope(ctx, payload, CHANNELS.ASSET_CREATE_FOLDER);
+    const source = payload.importFolder ? await pickQuickAccessPath(event, { kind: 'directory' }) : undefined;
+    if (source === null) return;
+    requireProjectScope(ctx, payload, CHANNELS.ASSET_CREATE_FOLDER);
+    return ctx.projectManager.createAssetFolder(payload.docPath, payload.name, source);
+  });
 
   ipcMain.handle(
     CHANNELS.ASSET_LIST,
@@ -1010,112 +1304,103 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
   );
 
   ipcMain.handle(
-    CHANNELS.ASSET_LINK_ADD,
+    CHANNELS.ARTIFACT_ADD,
     (event, payload: { docPath: string; targetPath: string } & ProjectScopedPayload) => {
       const ctx = requireContext(event);
-      requireProjectScope(ctx, payload, CHANNELS.ASSET_LINK_ADD);
-      return ctx.projectManager.addAssociatedPath(payload.docPath, payload.targetPath);
+      requireProjectScope(ctx, payload, CHANNELS.ARTIFACT_ADD);
+      return ctx.projectManager.addArtifactPath(payload.docPath, payload.targetPath);
     },
   );
 
   ipcMain.handle(
-    CHANNELS.ASSET_LINK_REMOVE,
+    CHANNELS.ARTIFACT_REMOVE,
     async (event, payload: { docPath: string; targetPath: string } & ProjectScopedPayload): Promise<void> => {
       const ctx = requireContext(event);
-      requireProjectScope(ctx, payload, CHANNELS.ASSET_LINK_REMOVE);
-      await ctx.projectManager.removeAssociatedPath(payload.docPath, payload.targetPath);
+      requireProjectScope(ctx, payload, CHANNELS.ARTIFACT_REMOVE);
+      await ctx.projectManager.removeArtifactPath(payload.docPath, payload.targetPath);
     },
   );
 
   ipcMain.handle(
-    CHANNELS.ASSET_LINK_OPEN,
-    async (event, payload: { docPath: string; targetPath: string } & ProjectScopedPayload): Promise<void> => {
+    CHANNELS.ARTIFACT_OPEN,
+    async (event, payload: { docPath: string; targetPath: string; childPath?: string } & ProjectScopedPayload): Promise<void> => {
       const ctx = requireContext(event);
-      requireProjectScope(ctx, payload, CHANNELS.ASSET_LINK_OPEN);
-      const target = await ctx.projectManager.resolveAssociatedPath(payload.docPath, payload.targetPath);
+      requireProjectScope(ctx, payload, CHANNELS.ARTIFACT_OPEN);
+      const target = await ctx.projectManager.resolveArtifactPath(payload.docPath, payload.targetPath, payload.childPath);
       const error = await shell.openPath(target);
-      if (error) throw new Error(`[${CHANNELS.ASSET_LINK_OPEN}] ${error}`);
+      if (error) throw new Error(`[${CHANNELS.ARTIFACT_OPEN}] ${error}`);
     },
   );
 
   ipcMain.handle(
-    CHANNELS.ASSET_LINK_REVEAL,
-    async (event, payload: { docPath: string; targetPath: string } & ProjectScopedPayload): Promise<void> => {
+    CHANNELS.ARTIFACT_REVEAL,
+    async (event, payload: { docPath: string; targetPath: string; childPath?: string } & ProjectScopedPayload): Promise<void> => {
       const ctx = requireContext(event);
-      requireProjectScope(ctx, payload, CHANNELS.ASSET_LINK_REVEAL);
-      const target = await ctx.projectManager.resolveAssociatedPath(payload.docPath, payload.targetPath);
+      requireProjectScope(ctx, payload, CHANNELS.ARTIFACT_REVEAL);
+      const target = await ctx.projectManager.resolveArtifactPath(payload.docPath, payload.targetPath, payload.childPath);
       shell.showItemInFolder(target);
     },
   );
 
   ipcMain.handle(
-    CHANNELS.EXTERNAL_LIST,
-    (event, payload: { workspacePath: string } & ProjectScopedPayload): Promise<WorkspaceExternalPaths> => {
+    CHANNELS.QUICK_ACCESS_ADD,
+    (event, payload: { workspacePath: string; targetPath: string } & ProjectScopedPayload): Promise<PathListEntry> => {
       const ctx = requireContext(event);
-      requireProjectScope(ctx, payload, CHANNELS.EXTERNAL_LIST);
-      return ctx.projectManager.listExternalPaths(payload.workspacePath);
+      requireProjectScope(ctx, payload, CHANNELS.QUICK_ACCESS_ADD);
+      return ctx.projectManager.addQuickAccessPath(payload.workspacePath, payload.targetPath);
     },
   );
 
   ipcMain.handle(
-    CHANNELS.EXTERNAL_ADD,
-    (event, payload: { workspacePath: string; targetPath: string } & ProjectScopedPayload): Promise<ExternalPathEntry> => {
+    CHANNELS.QUICK_ACCESS_REMOVE,
+    async (event, payload: QuickAccessIdentity & ProjectScopedPayload): Promise<void> => {
       const ctx = requireContext(event);
-      requireProjectScope(ctx, payload, CHANNELS.EXTERNAL_ADD);
-      return ctx.projectManager.addExternalPath(payload.workspacePath, payload.targetPath);
+      requireProjectScope(ctx, payload, CHANNELS.QUICK_ACCESS_REMOVE);
+      await ctx.projectManager.removeQuickAccessPath(payload);
     },
   );
 
   ipcMain.handle(
-    CHANNELS.EXTERNAL_REMOVE,
-    async (event, payload: ExternalPathIdentity & ProjectScopedPayload): Promise<void> => {
+    CHANNELS.QUICK_ACCESS_MOVE,
+    async (event, payload: QuickAccessMove & ProjectScopedPayload): Promise<void> => {
       const ctx = requireContext(event);
-      requireProjectScope(ctx, payload, CHANNELS.EXTERNAL_REMOVE);
-      await ctx.projectManager.removeExternalPath(payload);
+      requireProjectScope(ctx, payload, CHANNELS.QUICK_ACCESS_MOVE);
+      await ctx.projectManager.moveQuickAccessPath(payload);
     },
   );
 
   ipcMain.handle(
-    CHANNELS.EXTERNAL_MOVE,
-    async (event, payload: ExternalMoveRequest & ProjectScopedPayload): Promise<void> => {
+    CHANNELS.QUICK_ACCESS_LIST_DIR,
+    (event, payload: QuickAccessChildIdentity & ProjectScopedPayload): Promise<DirectoryListing> => {
       const ctx = requireContext(event);
-      requireProjectScope(ctx, payload, CHANNELS.EXTERNAL_MOVE);
-      await ctx.projectManager.moveExternalPath(payload);
-    },
-  );
-
-  ipcMain.handle(
-    CHANNELS.EXTERNAL_LIST_DIR,
-    (event, payload: ExternalChildIdentity & ProjectScopedPayload): Promise<ExternalDirListing> => {
-      const ctx = requireContext(event);
-      requireProjectScope(ctx, payload, CHANNELS.EXTERNAL_LIST_DIR);
-      return ctx.projectManager.listExternalDir(payload);
+      requireProjectScope(ctx, payload, CHANNELS.QUICK_ACCESS_LIST_DIR);
+      return ctx.projectManager.listQuickAccessDir(payload);
     },
   );
 
   // An optional childPath addresses an item inside a directory entry; the
   // manager confines it to that entry before anything is opened.
   ipcMain.handle(
-    CHANNELS.EXTERNAL_OPEN,
-    async (event, payload: ExternalPathIdentity & { childPath?: string } & ProjectScopedPayload): Promise<void> => {
+    CHANNELS.QUICK_ACCESS_OPEN,
+    async (event, payload: QuickAccessIdentity & { childPath?: string } & ProjectScopedPayload): Promise<void> => {
       const ctx = requireContext(event);
-      requireProjectScope(ctx, payload, CHANNELS.EXTERNAL_OPEN);
-      const target = await ctx.projectManager.resolveExternalChild({ ...payload, childPath: payload.childPath ?? '' });
+      requireProjectScope(ctx, payload, CHANNELS.QUICK_ACCESS_OPEN);
+      const target = await ctx.projectManager.resolveQuickAccessChild({ ...payload, childPath: payload.childPath ?? '' });
       const error = await shell.openPath(target.absolutePath);
-      if (error) throw new Error(`[${CHANNELS.EXTERNAL_OPEN}] ${error}`);
+      if (error) throw new Error(`[${CHANNELS.QUICK_ACCESS_OPEN}] ${error}`);
     },
   );
 
   ipcMain.handle(
-    CHANNELS.EXTERNAL_REVEAL,
-    async (event, payload: ExternalPathIdentity & { childPath?: string } & ProjectScopedPayload): Promise<void> => {
+    CHANNELS.QUICK_ACCESS_REVEAL,
+    async (event, payload: QuickAccessIdentity & { childPath?: string } & ProjectScopedPayload): Promise<void> => {
       const ctx = requireContext(event);
-      requireProjectScope(ctx, payload, CHANNELS.EXTERNAL_REVEAL);
+      requireProjectScope(ctx, payload, CHANNELS.QUICK_ACCESS_REVEAL);
       const childPath = payload.childPath ?? '';
-      const target = await ctx.projectManager.resolveExternalChild({ ...payload, childPath });
+      const target = await ctx.projectManager.resolveQuickAccessChild({ ...payload, childPath });
       if (childPath === '' && target.kind === 'directory') {
         const error = await shell.openPath(target.absolutePath);
-        if (error) throw new Error(`[${CHANNELS.EXTERNAL_REVEAL}] ${error}`);
+        if (error) throw new Error(`[${CHANNELS.QUICK_ACCESS_REVEAL}] ${error}`);
       } else {
         shell.showItemInFolder(target.absolutePath);
       }
@@ -1946,26 +2231,26 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
     return result.filePaths[0] ?? null;
   });
 
-  const pickExternalPath = async (
+  const pickQuickAccessPath = async (
     event: Electron.IpcMainInvokeEvent,
     payload: { kind: 'file' | 'directory' },
   ): Promise<string | null> => {
     const parent = senderWindow(event);
     const properties: Array<'openFile' | 'openDirectory'> = payload?.kind === 'directory' ? ['openDirectory'] : ['openFile'];
-    const options = { title: mainT(payload?.kind === 'directory' ? 'app.addAssociatedFolder' : 'app.addAssociatedFile'), properties };
+    const options = { title: mainT(payload?.kind === 'directory' ? 'app.addArtifactFolder' : 'app.addArtifactFile'), properties };
     const result = await (parent ? dialog.showOpenDialog(parent, options) : dialog.showOpenDialog(options));
     if (result.canceled || result.filePaths.length === 0) return null;
     return result.filePaths[0] ?? null;
   };
 
   ipcMain.handle(
-    CHANNELS.DIALOG_PICK_ASSET_PATH,
-    pickExternalPath,
+    CHANNELS.DIALOG_PICK_ARTIFACT_PATH,
+    pickQuickAccessPath,
   );
 
   ipcMain.handle(
-    CHANNELS.DIALOG_PICK_EXTERNAL_PATH,
-    pickExternalPath,
+    CHANNELS.DIALOG_PICK_QUICK_ACCESS_PATH,
+    pickQuickAccessPath,
   );
 
   logger.info('ipc', 'handlers registered');
@@ -1981,6 +2266,7 @@ export function wireBroadcasts(
   getProjectScope: () => ProjectScope | null,
   getOutputAttachment: () => TerminalOutputAttachment | null,
   window: BrowserWindow,
+  commandTrust: CommandTrustStore,
 ): () => void {
   type RawHealthChange = {
     domain: HealthDomain;
@@ -2002,6 +2288,14 @@ export function wireBroadcasts(
     send(EVENTS.FS_IRIS_CHANGED, { ...e, projectGeneration: scope.generation });
   };
   const onPromptChanged = (): void => send(EVENTS.PROMPT_CHANGED, undefined);
+  const onToolbarChanged = (
+    root: string, ids: Set<string>, snapshot: Awaited<ReturnType<ProjectManager['projectSettings']>>,
+  ): void => {
+    const scope = getProjectScope();
+    if (scope?.root !== root) return;
+    commandTrust.observe(root, snapshot);
+    terminalSessionManager.reconcileCommands(scope, ids);
+  };
   const onGitChanged = (): void =>
     send(EVENTS.GIT_CHANGED, { projectScope: getProjectScope() } satisfies GitChangedEvent);
   const onHealthChanged = (event: RawHealthChange): void => {
@@ -2049,6 +2343,7 @@ export function wireBroadcasts(
   settingsManager.on('settingsChanged', onJtpSettings);
   projectManager.on('irisChanged', onIrisChanged);
   projectManager.on('promptChanged', onPromptChanged);
+  projectManager.on('toolbarChanged', onToolbarChanged);
   gitManager.on('changed', onGitChanged);
   gitManager.on('healthChanged', onHealthChanged);
   projectManager.on('healthChanged', onHealthChanged);
@@ -2069,6 +2364,7 @@ export function wireBroadcasts(
     settingsManager.off('settingsChanged', onJtpSettings);
     projectManager.off('irisChanged', onIrisChanged);
     projectManager.off('promptChanged', onPromptChanged);
+    projectManager.off('toolbarChanged', onToolbarChanged);
     gitManager.off('changed', onGitChanged);
     gitManager.off('healthChanged', onHealthChanged);
     projectManager.off('healthChanged', onHealthChanged);

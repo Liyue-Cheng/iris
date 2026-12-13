@@ -24,7 +24,7 @@ Iris 是一个以意图为中心的开发环境。每一件要做成的事都有
 
 Iris 不提供模型，也不取代 Claude Code、Codex 这些 Agent CLI。它们在 Iris 里运行，参与推进一件件具体的事；事情本身，以及围绕它积累下来的背景、判断和进展，留在项目里。
 
-> 当前源码版本：`0.1.19`。正式安装包仅面向 Windows x64。macOS 暂停发布，尚未完成真机测试；可下载版本以 [GitHub Releases](https://github.com/Liyue-Cheng/iris/releases) 为准。
+> 当前源码版本：`0.1.20`。正式安装包仅面向 Windows x64。macOS 暂停发布，尚未完成真机测试；可下载版本以 [GitHub Releases](https://github.com/Liyue-Cheng/iris/releases) 为准。
 
 ![Iris 主界面：左栏是按栏目组织的意图，中间是一份 issue，右侧是正在推进它的终端](docs/images/readme-overview.png)
 
@@ -186,7 +186,7 @@ my-project/
 |-- .iris/
 |   |-- settings.json
 |   |-- default/
-|   |   |-- external.txt
+|   |   |-- quick-access.txt
 |   |   |-- status/
 |   |   |   `-- architecture.md
 |   |   |-- issue/
@@ -228,9 +228,13 @@ issue 的状态有 `Todo`、`In Progress`、`In Review`、`Blocked`、`On Hold`�
 - [ ] 使用 Codex 和 Claude Code 分别验证修复
 ```
 
-**文档资产**。每份文档可以有一个同名的 `.assets/` 目录存放图片等文件，其中的 `links.txt` 用来登记与这份文档相关的外部文件或文件夹，相对路径以文档所在目录为基准（0.1.17 起；此前以项目根目录为基准）。删除文档时，文档和它的资产目录一起移入系统回收站；外部目标不会被删除。Iris 不会自动下载远程资源，也不会自动清理未引用的文件。
+**资源与产物**。文档拥有同名 `.assets/` 目录中的文件和子目录。导入文件夹会复制整棵目录树。`<name>.assets/artifacts.txt` 记录本次待查看或验收的文件和目录，可登记自己的预览资源、其他 Iris 文档和 `.iris/` 以外的输出。登记不改变归属。删除文档时资源随文档移入回收站，其他目标保留。要独立保留的成果请输出在 `.iris/` 外。
 
-**工作区外部关联**。工作区根可以有一个 `external.txt`，一行登记一个相关的外部文件或文件夹，空行和 `#` 注释会被忽略。左栏 External 区域可以用默认程序打开它们、在文件管理器中定位，或拖进编辑器和终端。
+**快速访问**。每个工作区的 `quick-access.txt` 可固定常用文件与目录。两份清单均一行一个路径，支持空行和整行 `#` 注释。项目内相对项目根目录填写，如 `dist/app.zip`。项目外使用绝对路径。Markdown 与 HTML 正文仍以文档目录为基准，如 `.iris/default/issue/build.md` 中的同一文件写为 `../../../dist/app.zip`。
+
+旧项目升级时，先按工作区目录解析 `external.txt`，按所属文档目录解析 `links.txt`。再按新规则把常用入口写入 `quick-access.txt`，把待验收成果写入 `artifacts.txt`，临时参考资料留在正文。遇到缺失或用途不明的条目，先保留原清单并逐项核对。Iris 只读取新清单，不会自动猜测旧路径基准。
+
+在左栏可将文档拖到同类型的其他栏目或工作区。跨工作区移动或需要修改引用时，先查看并确认变更预览。直接在 Iris 外移动文件可能留下失效引用。
 
 **项目提示词**。项目自己的规约保存在 `.iris/settings.json`，通过设置页同步到 `AGENTS.md` 等入口文件中由 Iris 管理的段落。如果入口文件被外部修改，Iris 会提示漂移或冲突，不会默默覆盖。
 

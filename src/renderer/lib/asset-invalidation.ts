@@ -2,7 +2,7 @@ import { companionAssetPath } from '@shared/layout';
 import type { FsIrisChangedEvent, ProjectScope } from '@shared/types';
 import { fsEventAffectsPath } from './fs-change';
 
-/** Asset inventory depends on the document, its directory and links.txt. */
+/** Asset inventory depends on the document, its directory and artifacts.txt. */
 export function assetInventoryAffected(
   event: FsIrisChangedEvent,
   docPath: string,

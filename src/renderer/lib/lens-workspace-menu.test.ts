@@ -55,7 +55,7 @@ vi.mock('./shell-actions', () => ({
 }));
 vi.mock('./clipboard', () => ({ writeClipboardText: vi.fn() }));
 vi.mock('@renderer/components/layout/RightPane', () => ({ LauncherMenuItems: () => null }));
-vi.mock('@renderer/components/lens/ExternalSection', () => ({ ExternalSection: () => null }));
+vi.mock('@renderer/components/lens/QuickAccessSection', () => ({ QuickAccessSection: () => null }));
 vi.mock('@renderer/components/doc/CreateDocDialog', () => ({ openCreateDialog: vi.fn() }));
 vi.mock('@renderer/components/doc/DocContextMenu', () => ({
   DocContextMenu: ({ children }: { children: ReactNode }) => children,
@@ -65,10 +65,10 @@ vi.mock('@renderer/components/project/CreateWorkspaceDialog', () => ({
     open ? createElement('div', { 'data-testid': 'create-workspace' }, 'new workspace') : null,
 }));
 
-const external = { workspacePath: '.iris/default', entries: [] };
+const quickAccess = { workspacePath: '.iris/default', entries: [] };
 const tree = [
-  { name: 'project', path: '.iris/default', isDefault: true, sections: [], docs: [], external },
-  { name: 'spike', path: '.iris/spike', isDefault: false, sections: [], docs: [], external: { ...external, workspacePath: '.iris/spike' } },
+  { name: 'project', path: '.iris/default', isDefault: true, sections: [], docs: [], quickAccess },
+  { name: 'spike', path: '.iris/spike', isDefault: false, sections: [], docs: [], quickAccess: { ...quickAccess, workspacePath: '.iris/spike' } },
 ] as unknown as IrisWorkspace[];
 
 let host: HTMLDivElement;

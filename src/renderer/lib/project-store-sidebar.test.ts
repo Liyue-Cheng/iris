@@ -74,7 +74,7 @@ function scan(
             mtimeMs: 1,
           };
         }),
-        external: { workspacePath: '.iris/default', manifestPath: '.iris/default/external.txt', exists: false, entries: [], diagnostics: [] },
+        quickAccess: { workspacePath: '.iris/default', manifestPath: '.iris/default/quick-access.txt', exists: false, entries: [], diagnostics: [] },
       },
     ],
   } as IrisScanResult;
@@ -275,7 +275,10 @@ describe('finding 6: moves versus watcher unlinks', () => {
     const preview = store.previewDocMove(scope, A, 'dest');
     expect(preview.ok).toBe(true);
     route({ [CHANNELS.PROJECT_SCAN]: [scan(scope, [B, MOVED_A], 11)] });
+    const reads = calls(CHANNELS.DOC_READ).length;
     await store.refreshFromFs(event(scope, [{ kind: 'unlink', path: A }, { kind: 'add', path: MOVED_A }]));
+    await store.refreshCurrentDocument();
+    expect(calls(CHANNELS.DOC_READ)).toHaveLength(reads);
     expect(store.get().view).toEqual({ kind: 'doc', path: A });
     expect(getSourcePreference(scope.root, A)).toBe(true);
 
@@ -348,10 +351,11 @@ describe('finding 2: actions stay in the project they started in', () => {
   });
 
   it('a move dispatches with the scope it started in', async () => {
-    mocks.dispatch.mockResolvedValue({ moves: [{ from: A, to: MOVED_A }] });
+    mocks.dispatch.mockResolvedValueOnce({ id: 'plan', files: [], moves: [{ from: A, to: MOVED_A }] })
+      .mockResolvedValue({ moves: [{ from: A, to: MOVED_A }] });
     route({ [CHANNELS.PROJECT_SCAN]: [scan(scope, [B, MOVED_A], 11)] });
     await expect(actions.moveDocToSection(A, 'dest')).resolves.toBe(true);
-    expect(mocks.dispatch).toHaveBeenCalledWith('doc.move', { path: A, sectionPath: 'dest', expectedScope: scope });
+    expect(mocks.dispatch).toHaveBeenCalledWith('doc.move', { path: A, sectionPath: 'dest', previewId: 'plan', expectedScope: scope });
     expect(paths()).toEqual([B, MOVED_A]);
   });
 });

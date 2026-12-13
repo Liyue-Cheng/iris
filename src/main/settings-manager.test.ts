@@ -350,7 +350,6 @@ describe('recent project settings', () => {
     const legacy = structuredClone(DEFAULT_SETTINGS) as Settings;
     delete (legacy as Partial<Settings>).locale;
     delete (legacy.project as Partial<Settings['project']>).recentRoots;
-    delete (legacy.project as Partial<Settings['project']>).commandTrust;
     const legacyBehavior = legacy.behavior as Partial<Settings['behavior']>;
     delete legacyBehavior.editorAutosave;
     delete legacyBehavior.editorAutosaveDelayMs;
@@ -362,7 +361,6 @@ describe('recent project settings', () => {
     const merged = deepMerge(DEFAULT_SETTINGS, legacy as DeepPartial<Settings>);
 
     expect(merged.project.recentRoots).toEqual([]);
-    expect(merged.project.commandTrust).toEqual({});
     expect(merged.locale).toBe('system');
     expect(merged.behavior.restoreProjectsOnStartup).toBe(false);
     expect(merged.behavior.editorAutosave).toBe(true);
@@ -374,18 +372,26 @@ describe('recent project settings', () => {
     expect(() => validateSettings(merged)).not.toThrow();
   });
 
-  it('accepts only absolute project roots and SHA-256 trust revisions', () => {
-    const valid = structuredClone(DEFAULT_SETTINGS);
-    valid.project.commandTrust = { [resolve('fixtures', 'trusted-project')]: 'a'.repeat(64) };
-    expect(() => validateSettings(valid)).not.toThrow();
+  it('retires whole-project command trust on load and never lets a settings update restore it', async () => {
+    const root = resolve('fixtures', 'trusted-project');
+    const legacy = structuredClone(DEFAULT_SETTINGS) as Settings & { project: { commandTrust?: unknown } };
+    legacy.project.commandTrust = { [root]: 'a'.repeat(64), 'relative/project': 'b'.repeat(64) };
+    const store = {
+      load: vi.fn(async () => ({ value: legacy, source: 'main' as const })),
+      set: vi.fn(),
+    } as unknown as JsonStore<Settings>;
+    const manager = new SettingsManager(store);
+    await manager.initialize();
 
-    const relativeRoot = structuredClone(valid);
-    relativeRoot.project.commandTrust = { 'relative/project': 'a'.repeat(64) };
-    expect(() => validateSettings(relativeRoot)).toThrow(/commandTrust/);
+    // Roots are handed over for a one-time explanation; no trust survives.
+    expect(manager.legacyCommandTrustRoots()).toEqual([root]);
+    expect(manager.get().project).not.toHaveProperty('commandTrust');
+    expect(vi.mocked(store.set).mock.calls.at(-1)?.[0].project).not.toHaveProperty('commandTrust');
 
-    const invalidRevision = structuredClone(valid);
-    invalidRevision.project.commandTrust = { [resolve('fixtures', 'trusted-project')]: 'not-a-sha' };
-    expect(() => validateSettings(invalidRevision)).toThrow(/commandTrust/);
+    manager.update({ project: { commandTrust: { [root]: 'a'.repeat(64) } } } as unknown as DeepPartial<Settings>);
+    expect(manager.get().project).not.toHaveProperty('commandTrust');
+    expect(() => validateSettings({ ...manager.get(), project: { ...manager.get().project, commandTrust: {} } } as Settings))
+      .toThrow(/commandTrust/);
   });
 
   it('starts on welcome by default and restores roots only when enabled', () => {

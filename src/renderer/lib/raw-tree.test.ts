@@ -29,8 +29,8 @@ vi.mock('./shell-actions', () => ({
   revealProjectItem: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('./clipboard', () => ({ writeClipboardText: vi.fn() }));
-vi.mock('./external-actions', () => ({
-  addExternalPath: vi.fn(), removeExternalPath: vi.fn(), externalIdentity: vi.fn(),
+vi.mock('./quick-access-actions', () => ({
+  addQuickAccessPath: vi.fn(), removeQuickAccessPath: vi.fn(), quickAccessIdentity: vi.fn(),
 }));
 vi.mock('./action-runtime', () => ({ runProjectAction: vi.fn() }));
 

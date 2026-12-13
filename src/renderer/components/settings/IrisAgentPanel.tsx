@@ -27,6 +27,8 @@ import { useSettings } from '@renderer/stores/settings-store';
 import { useJtpTools } from '@renderer/stores/jtp-store';
 import { Button } from '@renderer/components/ui/button';
 import { Input } from '@renderer/components/ui/input';
+import { NumberInput } from '@renderer/components/ui/number-input';
+import { Select } from '@renderer/components/ui/select';
 import { confirmDialog } from '@renderer/components/ui/confirm-dialog';
 import { cn } from '@renderer/lib/utils';
 import {
@@ -35,7 +37,6 @@ import {
   ListRow,
   PanelHeader,
   RowAction,
-  Select,
   SettingGroup,
   SettingRow,
   StatusPill,
@@ -125,6 +126,10 @@ export function IrisAgentPanel({ setError }: { setError: SetError }): JSX.Elemen
   const [credentialDrafts, setCredentialDrafts] = useState<Record<string, string>>({});
   const [customParameterDrafts, setCustomParameterDrafts] = useState<Record<string, string>>({});
   const [expandedModel, setExpandedModel] = useState<string | null>(null);
+  const [tokenEdit, setTokenEdit] = useState<'clean' | 'dirty' | 'invalid'>('clean');
+
+  // A field can unmount without a blur when the active model changes.
+  useEffect(() => setTokenEdit('clean'), [view, expandedModel]);
 
   const refresh = async (): Promise<void> => {
     try {
@@ -229,15 +234,28 @@ export function IrisAgentPanel({ setError }: { setError: SetError }): JSX.Elemen
     }
   };
 
+  const clearModelDraft = (profileId: string, submitted?: IrisAgentConfiguredModel[]): void => {
+    setEditingModels((current) => {
+      if (submitted && current[profileId] !== submitted) return current;
+      const next = { ...current };
+      delete next[profileId];
+      return next;
+    });
+  };
+
   const saveModels = async (profileId: string): Promise<void> => {
+    const models = editingModels[profileId];
+    if (!models?.length || tokenEdit !== 'clean') return;
     setBusy(true);
     setError(null);
     try {
       const next = await window.api.invoke<{ profileId: string; models: IrisAgentConfiguredModel[] }, IrisAgentProviderCatalog>(
         CHANNELS.IRIS_AGENT_PROVIDER_PROFILE_MODELS,
-        { profileId, models: editingModels[profileId] ?? [] },
+        { profileId, models },
       );
       setCatalog(next);
+      // Show normalized token limits returned by main, keeping any newer edits.
+      if (!next.error) clearModelDraft(profileId, models);
       setError(next.error ?? null);
     } catch (error) {
       setError(errorText(error));
@@ -309,6 +327,8 @@ export function IrisAgentPanel({ setError }: { setError: SetError }): JSX.Elemen
             <Field label={t('settings.providerTemplate')} hint={t('settings.providerTemplateHint')}>
               <Select
                 value={templateId}
+                ariaLabel={t('settings.providerTemplate')}
+                options={templates.map((template) => ({ value: template.id, label: template.name }))}
                 disabled={busy || templates.length === 0}
                 onChange={(nextId) => {
                   const nextTemplate = templates.find((template) => template.id === nextId);
@@ -316,11 +336,7 @@ export function IrisAgentPanel({ setError }: { setError: SetError }): JSX.Elemen
                   setBaseUrl(nextTemplate?.defaultBaseUrl ?? '');
                   setApiKey('');
                 }}
-              >
-                {templates.map((template) => (
-                  <option key={template.id} value={template.id}>{template.name}</option>
-                ))}
-              </Select>
+              />
             </Field>
             <Field label={t('settings.providerProfileName')} hint={t('settings.providerProfileNameHint')}>
               <Input
@@ -373,8 +389,10 @@ export function IrisAgentPanel({ setError }: { setError: SetError }): JSX.Elemen
     const template = templates.find((candidate) => candidate.id === profile.templateId);
     const resolvedBaseUrl = profile.baseUrl || template?.defaultBaseUrl || '';
     const models = editingModels[profile.id] ?? profile.models ?? [];
-    const modelsDirty = editingModels[profile.id] !== undefined
-      && JSON.stringify(editingModels[profile.id]) !== JSON.stringify(profile.models ?? []);
+    // A valid in-progress edit enables Save before the click blurs the field.
+    const modelsDirty = tokenEdit !== 'clean' || (editingModels[profile.id] !== undefined
+      && JSON.stringify(editingModels[profile.id]) !== JSON.stringify(profile.models ?? []));
+    const tokenInput = { min: 1, integer: true, disabled: busy, onEditStateChange: setTokenEdit };
     const patchModel = (index: number, patch: (model: IrisAgentConfiguredModel) => IrisAgentConfiguredModel): void => {
       setEditingModels((current) => ({
         ...current,
@@ -452,6 +470,17 @@ export function IrisAgentPanel({ setError }: { setError: SetError }): JSX.Elemen
             const open = expandedModel === key;
             const draftKey = `${profile.id}:${index}`;
             const hasImage = model.input?.includes('image') === true;
+            const outputLimit = Math.max(1, model.contextWindowTokens - 1);
+            const setContextWindow = (value: number): void => {
+              const limit = Math.max(1, value - 1);
+              patchModel(index, (item) => ({
+                ...item,
+                contextWindowTokens: value,
+                maxOutputTokens: Math.min(item.maxOutputTokens, limit),
+                reserveOutputTokens: Math.min(item.reserveOutputTokens, limit),
+                compactTrigger: Math.max(1, value - item.reserveOutputTokens),
+              }));
+            };
             return (
               <div key={`${model.modelId}-${index}`}>
                 <div className="flex items-center gap-2 px-4 py-2.5">
@@ -487,70 +516,46 @@ export function IrisAgentPanel({ setError }: { setError: SetError }): JSX.Elemen
                   </RowAction>
                 </div>
                 {open && (
-                  <div className="grid gap-4 border-t border-subtle bg-muted/20 px-4 py-4 sm:grid-cols-3">
-                    <Field label={t('settings.contextWindow')}>
-                      <div className="flex gap-1.5">
-                        <Input
-                          type="number"
-                          min={1}
+                  <div className="grid gap-x-4 gap-y-6 border-t border-subtle bg-muted/20 px-4 py-4 sm:grid-cols-2">
+                    <div className="flex items-end gap-2 sm:col-span-2">
+                      <Field label={t('settings.contextWindow')} className="flex-1">
+                        <NumberInput
+                          {...tokenInput}
                           value={model.contextWindowTokens}
-                          className="min-w-0 flex-1 tabular-nums"
-                          onChange={(event) => {
-                            const value = Math.max(1, Number(event.target.value) || 1);
-                            patchModel(index, (item) => ({
-                              ...item,
-                              contextWindowTokens: value,
-                              compactTrigger: Math.max(1, value - item.reserveOutputTokens),
-                            }));
-                          }}
+                          onCommit={setContextWindow}
                         />
-                        <Select
-                          value=""
-                          ariaLabel={t('settings.contextWindowPreset')}
-                          className="w-20 shrink-0 px-2 text-xs"
-                          onChange={(raw) => {
-                            const value = Number(raw);
-                            if (!value) return;
-                            patchModel(index, (item) => ({
-                              ...item,
-                              contextWindowTokens: value,
-                              compactTrigger: Math.max(1, value - item.reserveOutputTokens),
-                            }));
-                          }}
-                        >
-                          <option value="" disabled>{t('settings.preset')}</option>
-                          {CONTEXT_PRESETS.map((value) => (
-                            <option key={value} value={value}>{formatTokens(value)}</option>
-                          ))}
-                        </Select>
-                      </div>
-                    </Field>
+                      </Field>
+                      <Select
+                        value=""
+                        disabled={busy}
+                        ariaLabel={t('settings.contextWindowPreset')}
+                        placeholder={t('settings.preset')}
+                        options={CONTEXT_PRESETS.map((value) => ({ value: String(value), label: formatTokens(value) }))}
+                        className="w-24 shrink-0 tabular-nums"
+                        onChange={(raw) => setContextWindow(Number(raw))}
+                      />
+                    </div>
                     <Field label={t('settings.maxOutput')}>
-                      <Input
-                        type="number"
-                        min={1}
+                      <NumberInput
+                        {...tokenInput}
+                        max={outputLimit}
                         value={model.maxOutputTokens}
-                        className="tabular-nums"
-                        onChange={(event) => patchModel(index, (item) => ({
-                          ...item,
-                          maxOutputTokens: Math.max(1, Number(event.target.value) || 1),
-                        }))}
+                        onCommit={(value) => patchModel(index, (item) => ({ ...item, maxOutputTokens: value }))}
                       />
                     </Field>
                     <Field label={t('settings.outputReserve')}>
-                      <Input
-                        type="number"
-                        min={1}
+                      <NumberInput
+                        {...tokenInput}
+                        max={outputLimit}
                         value={model.reserveOutputTokens}
-                        className="tabular-nums"
-                        onChange={(event) => patchModel(index, (item) => ({
+                        onCommit={(value) => patchModel(index, (item) => ({
                           ...item,
-                          reserveOutputTokens: Number(event.target.value),
-                          compactTrigger: item.contextWindowTokens - Number(event.target.value),
+                          reserveOutputTokens: value,
+                          compactTrigger: Math.max(1, item.contextWindowTokens - value),
                         }))}
                       />
                     </Field>
-                    <div className="flex items-center justify-between gap-3 sm:col-span-3">
+                    <div className="flex items-center justify-between gap-3 sm:col-span-2">
                       <span className="text-xs font-medium text-muted-foreground">{t('settings.imageInput')}</span>
                       <ToggleSwitch
                         label={t('settings.imageInput')}
@@ -561,7 +566,7 @@ export function IrisAgentPanel({ setError }: { setError: SetError }): JSX.Elemen
                         }))}
                       />
                     </div>
-                    <Field label={t('settings.customParameters')} className="sm:col-span-3">
+                    <Field label={t('settings.customParameters')} className="sm:col-span-2">
                       <textarea
                         value={customParameterDrafts[draftKey] ?? JSON.stringify(model.customParameters ?? {}, null, 2)}
                         spellCheck={false}
@@ -614,18 +619,14 @@ export function IrisAgentPanel({ setError }: { setError: SetError }): JSX.Elemen
               variant="ghost"
               size="sm"
               disabled={busy}
-              onClick={() => setEditingModels((current) => {
-                const next = { ...current };
-                delete next[profile.id];
-                return next;
-              })}
+              onClick={() => clearModelDraft(profile.id)}
             >
               {t('settings.discardChanges')}
             </Button>
           )}
           <Button
             size="sm"
-            disabled={busy || models.length === 0 || !modelsDirty}
+            disabled={busy || models.length === 0 || !modelsDirty || tokenEdit === 'invalid'}
             onClick={() => saveModels(profile.id).catch(() => undefined)}
           >
             {t('settings.saveModels')}

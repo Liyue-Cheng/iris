@@ -31,11 +31,11 @@ import { sessionViewStore, useSelectedSessionView } from '@renderer/stores/sessi
 import {
   sessionProjectionAnchorKey,
   useSessionProjectionState,
-  type SessionKey,
 } from '@renderer/lib/session-projection';
 import { useSettings } from '@renderer/stores/settings-store';
-import { projectStore, useProject } from '@renderer/stores/project-store';
-import { openSession, openWorkspaceSession } from '@renderer/lib/session-actions';
+import { useProject } from '@renderer/stores/project-store';
+import { activateTerminalSession, openSession, openWorkspaceSession } from '@renderer/lib/session-actions';
+import { preserveTerminalFocus } from '@renderer/lib/terminal-focus';
 import { openIrisAgent } from '@renderer/lib/iris-agent-actions';
 import { closeProjectedSession } from '@renderer/lib/session-projection-actions';
 import { docDisplayTitle, findDocByPath } from '@renderer/lib/doc-utils';
@@ -171,9 +171,8 @@ export function RightPane(): JSX.Element {
 
   const selectItem = (kind: 'terminal' | 'iris-agent', sessionId: string): void => {
     if (!anchorKey) return;
-    const sessionKey: SessionKey = kind === 'terminal' ? `terminal:${sessionId}` : `iris-agent:${sessionId}`;
-    if (scope) sessionViewStore.select(scope, anchorKey, sessionKey);
-    if (kind === 'terminal') void projectStore.activateSession(sessionId);
+    if (kind === 'terminal') void activateTerminalSession(sessionId);
+    else if (scope) sessionViewStore.select(scope, anchorKey, `iris-agent:${sessionId}`);
   };
 
   const spawnIrisAgent = (): void => {
@@ -255,6 +254,7 @@ export function RightPane(): JSX.Element {
                     </button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent
+                    onCloseAutoFocus={preserveTerminalFocus}
                     align="start"
                     className="w-max min-w-64 max-w-[32rem]"
                   >
@@ -363,7 +363,7 @@ export function RightPane(): JSX.Element {
               <Plus className="!size-4" />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="max-h-80 w-64 overflow-y-auto">
+          <DropdownMenuContent onCloseAutoFocus={preserveTerminalFocus} align="end" className="max-h-80 w-64 overflow-y-auto">
             <DropdownMenuLabel className="max-w-52 truncate">
               {isHub ? t('layout.workspaceFallback', { name: anchorName }) : t('layout.attachedTo', { name: anchorName })}
             </DropdownMenuLabel>

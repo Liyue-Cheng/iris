@@ -55,6 +55,8 @@ export const CHANNELS = {
    *  settings viewer (content behind the freshness badges). */
   SOFTWARE_PROMPT_PREVIEW: 'software-prompt:preview',
   SOFTWARE_PROMPT_SYNC_ENTRY: 'software-prompt:sync-entry',
+  /** Restore one standalone protocol guide after the user reviewed its revision. */
+  GUIDE_PROTOCOL_RESTORE: 'guide-protocol:restore',
   PROMPT_SYNC_ALL: 'prompt:sync-all',
   PROMPT_ENTRY_ADD: 'prompt:entry-add',
   PROMPT_ENTRY_REMOVE: 'prompt:entry-remove',
@@ -64,6 +66,13 @@ export const CHANNELS = {
   PROJECT_SETTINGS_GET: 'project-settings:get',
   PROJECT_SETTINGS_UPDATE_TOOLBAR: 'project-settings:update-toolbar',
   PROJECT_COMMAND_RUN: 'project-command:run',
+  /** Resolve what a toolbar command would launch and issue a confirmation token. */
+  PROJECT_COMMAND_PREPARE: 'project-command:prepare',
+  /** Revoke one remembered command, or all of the active project's. */
+  PROJECT_COMMAND_TRUST_REVOKE: 'project-command:trust-revoke',
+  /** Machine-level list of projects with remembered commands. */
+  COMMAND_TRUST_LIST: 'command-trust:list',
+  COMMAND_TRUST_CLEAR: 'command-trust:clear',
   /** UI helper: reveal a path in the system file manager. */
   SHELL_REVEAL: 'shell:reveal',
   /** UI helper: open a path with its operating-system default application. */
@@ -120,8 +129,10 @@ export const CHANNELS = {
   DOC_WRITE: 'doc:write',
   DOC_CREATE: 'doc:create',
   DOC_DELETE: 'doc:delete',
-  /** Verb: move a doc to another section of the same workspace + type. */
+  /** Verb: move a doc to a same-type section in this or another workspace. */
   DOC_MOVE: 'doc:move',
+  STRUCTURE_PREVIEW: 'structure:preview',
+  STRUCTURE_READY: 'structure:ready',
   FILENAMES_PREVIEW: 'filenames:preview',
   FILENAMES_APPLY: 'filenames:apply',
   /** Verb: create an empty section folder below a typed folder. */
@@ -135,25 +146,27 @@ export const CHANNELS = {
   /** Managed companion assets for one Markdown document. List is a query;
    *  import/trash are human editing gestures routed through the CPU. */
   ASSET_LIST: 'asset:list',
+  ASSET_FOLDER: 'asset:folder',
+  ASSET_CREATE_FOLDER: 'asset:create-folder',
+  ASSET_COUNT: 'asset:count',
   ASSET_IMPORT: 'asset:import',
-  ASSET_LINK_ADD: 'asset:link-add',
-  ASSET_LINK_REMOVE: 'asset:link-remove',
-  ASSET_LINK_OPEN: 'asset:link-open',
-  ASSET_LINK_REVEAL: 'asset:link-reveal',
-  /** Workspace-level external.txt references. */
-  EXTERNAL_LIST: 'external:list',
-  EXTERNAL_ADD: 'external:add',
-  EXTERNAL_REMOVE: 'external:remove',
+  ARTIFACT_ADD: 'artifact:add',
+  ARTIFACT_REMOVE: 'artifact:remove',
+  ARTIFACT_OPEN: 'artifact:open',
+  ARTIFACT_REVEAL: 'artifact:reveal',
+  /** Workspace-level quick-access.txt references. */
+  QUICK_ACCESS_ADD: 'quick-access:add',
+  QUICK_ACCESS_REMOVE: 'quick-access:remove',
   /** Reorder entry lines; comments and blank lines keep their positions. */
-  EXTERNAL_MOVE: 'external:move',
+  QUICK_ACCESS_MOVE: 'quick-access:move',
   /** One level of a directory entry (or a directory below it). Query only. */
-  EXTERNAL_LIST_DIR: 'external:list-dir',
-  EXTERNAL_OPEN: 'external:open',
-  EXTERNAL_REVEAL: 'external:reveal',
+  QUICK_ACCESS_LIST_DIR: 'quick-access:list-dir',
+  QUICK_ACCESS_OPEN: 'quick-access:open',
+  QUICK_ACCESS_REVEAL: 'quick-access:reveal',
   /** UI helper: native folder picker (returns a path or null; no side effect). */
   DIALOG_PICK_FOLDER: 'dialog:pick-folder',
-  DIALOG_PICK_ASSET_PATH: 'dialog:pick-asset-path',
-  DIALOG_PICK_EXTERNAL_PATH: 'dialog:pick-external-path',
+  DIALOG_PICK_ARTIFACT_PATH: 'dialog:pick-artifact-path',
+  DIALOG_PICK_QUICK_ACCESS_PATH: 'dialog:pick-quick-access-path',
   /** Session verbs (instruction-backed). */
   SESSION_OPEN: 'session:open',
   SESSION_CLOSE: 'session:close',
@@ -249,8 +262,11 @@ export const EVENTS = {
   /** Maximize/restore state for the custom title bar's caption button. */
   WINDOW_MAXIMIZED_CHANGED: 'evt:window:maximized-changed',
   /** Batched .iris/ tree changes (chokidar, debounced in main). */
+  STRUCTURE_CHANGE: 'evt:structure:change',
   FS_IRIS_CHANGED: 'evt:fs:iris-changed',
   PROMPT_CHANGED: 'evt:prompt:changed',
+  /** Remembered project commands changed for one project root. */
+  COMMAND_TRUST_CHANGED: 'evt:command-trust:changed',
   GIT_CHANGED: 'evt:git:changed',
   SERVICE_HEALTH_CHANGED: 'evt:service:health-changed',
   SESSION_OUTPUT: 'evt:session:output',

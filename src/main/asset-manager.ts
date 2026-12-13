@@ -1,13 +1,14 @@
 /**
  * Managed document assets. A document owns exactly one sibling directory:
- * `<document-name>.assets/`. Markdown links and disk files are the index;
- * there is deliberately no manifest or hidden database.
+ * `<document-name>.assets/`. Disk entries are owned resources. The optional
+ * artifacts.txt list records review targets without transferring ownership.
  */
 import { promises as fs } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
 import { remark } from 'remark';
 import type {
-  AssociatedPathEntry,
+  ArtifactEntry,
+  AssetFolderListing, AssetFolderRequest,
   AssetEntry,
   AssetImportPayload,
   AssetImportResult,
@@ -18,8 +19,9 @@ import { docFormatOf, extractHtmlReferences, isIrisDocFileName } from '@shared/h
 import { mainT } from './i18n';
 import { writeFileAtomic } from './atomic-write';
 import { readDocumentText } from './document-read';
-import { companionAssetPath, parseDocPath } from '@shared/layout';
-export const ASSOCIATED_PATHS_FILE = 'links.txt';
+import { IRIS_DIR, companionAssetPath, parseDocPath } from '@shared/layout';
+import { ARTIFACTS_FILE, appendPath, matchesListName, removePath, parsePathList, pathKey, resolveInputPath, resolveStoredPath, storedPathFor, isInside as within } from './path-list';
+import { childSegments, listDirectory } from './quick-access-manager';
 
 interface MarkdownNode {
   type?: string;
@@ -85,11 +87,11 @@ export class AssetManager {
     try {
       const entries = await fs.readdir(directoryAbs, { withFileTypes: true });
       for (const entry of entries) {
-        if (entry.name === ASSOCIATED_PATHS_FILE) continue;
-        if (!entry.isFile() || entry.isSymbolicLink()) continue;
+        if (matchesListName(entry.name, ARTIFACTS_FILE)) continue;
+        if (!entry.isFile() && !entry.isDirectory()) continue;
         const abs = join(directoryAbs, entry.name);
-        const key = normalize(abs);
-        const refs = referenceMap.get(key) ?? [];
+        const key = pathKey(abs);
+        const refs = referenceMap.get(normalize(abs)) ?? [];
         let stat: Awaited<ReturnType<typeof fs.stat>>;
         try {
           stat = await fs.stat(abs);
@@ -99,16 +101,16 @@ export class AssetManager {
           if (isNotFound(err)) continue;
           throw err;
         }
-        if (!stat.isFile()) continue;
+        if (!stat.isFile() && !stat.isDirectory()) continue;
         physicalPaths.add(key);
         const detected = detectStoredFile(entry.name);
         assets.push({
           path: toProjectPath(projectRoot, abs),
           markdownUrl: refs[0]?.source ?? markdownUrlFor(docPath, toProjectPath(projectRoot, abs)),
           name: entry.name,
-          kind: detected.kind,
+          kind: stat.isDirectory() ? 'directory' : detected.kind,
           mimeType: detected.mimeType,
-          size: stat.size,
+          size: stat.isDirectory() ? null : stat.size,
           referenceCount: refs.length,
           exists: true,
         });
@@ -123,14 +125,14 @@ export class AssetManager {
     }
 
     for (const [target, refs] of referenceMap) {
-      if (physicalPaths.has(target)) continue;
+      if (physicalPaths.has(pathKey(target))) continue;
       const first = refs[0];
       if (!first) continue;
       const managed = isInside(directoryAbs, target);
-      if (!managed) continue;
+      if (!managed || dirname(target) !== directoryAbs || matchesListName(basename(target), ARTIFACTS_FILE)) continue;
       let stat: Awaited<ReturnType<typeof fs.stat>> | null = null;
       try {
-        stat = await fs.stat(target);
+        stat = await fs.lstat(target);
       } catch {
         stat = null;
       }
@@ -147,77 +149,176 @@ export class AssetManager {
       });
     }
 
-    assets.sort((a, b) => a.name.localeCompare(b.name));
-    const associated = await this.readAssociated(projectRoot, docPath);
+    assets.sort((a, b) => Number(b.kind === 'directory') - Number(a.kind === 'directory') ||
+      a.name.localeCompare(b.name, undefined, { numeric: true }));
+    const artifacts = await this.readArtifacts(projectRoot, docPath);
+    const promoted = new Set(artifacts.filter(a => a.origin === 'resource' && a.projectPath)
+      .map(a => pathKey(join(projectRoot, a.projectPath!))));
     return {
       docPath,
       directoryPath,
-      assets,
-      associated,
+      assets: assets.filter(a => !promoted.has(pathKey(join(projectRoot, a.path)))),
+      artifacts,
     };
   }
 
-  async addAssociated(projectRoot: string, docPath: string, targetPath: string): Promise<AssociatedPathEntry> {
+  async addArtifact(projectRoot: string, docPath: string, targetPath: string): Promise<ArtifactEntry> {
     await this.requireDocument(projectRoot, docPath);
-    const raw = (targetPath ?? '').trim();
-    if (!raw || /[\r\n\u0000]/.test(raw)) {
-      throw new AssetError('InvalidPayload', mainT('error.assetAssociationInvalid'));
-    }
-    const absolute = resolveAssociatedPath(projectRoot, docPath, raw);
-    const stat = await fs.stat(absolute).catch(() => null);
-    if (!stat || (!stat.isFile() && !stat.isDirectory())) {
-      throw new AssetError('InvalidPayload', mainT('error.assetAssociationMissing', { path: raw }));
-    }
-    const directoryAbs = resolveInside(projectRoot, companionPath(docPath));
-    await requireSafeDirectoryIfPresent(projectRoot, directoryAbs);
-    await fs.mkdir(directoryAbs, { recursive: true });
-    const stored = storeAssociatedPath(projectRoot, docPath, absolute);
-    const current = await readAssociatedLines(directoryAbs);
-    if (!current.some((line) => normalize(resolveAssociatedPath(projectRoot, docPath, line)) === normalize(absolute))) {
-      await writeFileAtomic(join(directoryAbs, ASSOCIATED_PATHS_FILE), `${[...current, stored].join('\n')}\n`);
-    }
-    return associatedEntry(stored, absolute, stat);
+    const raw = targetPath?.trim();
+    const absolute = raw && !/[\r\n\u0000]/.test(raw) && resolveInputPath(projectRoot, raw).absolutePath;
+    if (!absolute) throw invalidTarget();
+    const directory = resolveInside(projectRoot, companionPath(docPath));
+    await requireSafeDirectoryIfPresent(projectRoot, directory);
+    const stored = storedPathFor(projectRoot, absolute);
+    const [entry] = await this.parseArtifacts(projectRoot, docPath, stored);
+    if (entry?.error === 'invalid') throw invalidTarget();
+    if (!entry?.exists) throw new AssetError('InvalidPayload', mainT('error.artifactMissing', { path: raw }));
+    await fs.mkdir(directory, { recursive: true });
+    const current = await readManifest(directory);
+    const existing = (await this.parseArtifacts(projectRoot, docPath, current))
+      .find(a => a.exists && pathKey(resolve(projectRoot, a.path)) === pathKey(absolute));
+    if (existing) return existing;
+    await saveManifest(directory, current, appendPath(current, stored));
+    return entry;
   }
 
-  async removeAssociated(projectRoot: string, docPath: string, targetPath: string): Promise<void> {
+  async removeArtifact(projectRoot: string, docPath: string, targetPath: string): Promise<void> {
     await this.requireDocument(projectRoot, docPath);
-    const directoryAbs = resolveInside(projectRoot, companionPath(docPath));
-    await requireSafeDirectoryIfPresent(projectRoot, directoryAbs);
-    const current = await readAssociatedLines(directoryAbs);
-    const target = normalize(resolveAssociatedPath(projectRoot, docPath, targetPath ?? ''));
-    const next = current.filter((line) => normalize(resolveAssociatedPath(projectRoot, docPath, line)) !== target);
-    if (next.length === current.length) {
-      throw new AssetError('InvalidPayload', mainT('error.assetAssociationNotFound', { path: targetPath }));
-    }
-    const links = join(directoryAbs, ASSOCIATED_PATHS_FILE);
-    if (next.length === 0) await fs.rm(links, { force: true });
-    else await writeFileAtomic(links, `${next.join('\n')}\n`);
+    const directory = resolveInside(projectRoot, companionPath(docPath));
+    await requireSafeDirectoryIfPresent(projectRoot, directory);
+    const raw = await readManifest(directory);
+    const next = removePath(raw, projectRoot, targetPath);
+    if (next === raw) throw new AssetError('InvalidPayload', mainT('error.artifactNotFound', { path: targetPath }));
+    await saveManifest(directory, raw, next);
   }
 
-  async resolveAssociated(projectRoot: string, docPath: string, targetPath: string): Promise<string> {
+  async resolveArtifact(projectRoot: string, docPath: string, targetPath: string, childPath = ''): Promise<string> {
     await this.requireDocument(projectRoot, docPath);
-    const directoryAbs = resolveInside(projectRoot, companionPath(docPath));
-    const current = await readAssociatedLines(directoryAbs);
-    const target = normalize(resolveAssociatedPath(projectRoot, docPath, targetPath ?? ''));
-    const stored = current.find((line) => normalize(resolveAssociatedPath(projectRoot, docPath, line)) === target);
-    if (!stored) throw new AssetError('InvalidPayload', mainT('error.assetAssociationNotFound', { path: targetPath }));
-    return resolveAssociatedPath(projectRoot, docPath, stored);
+    const directory = resolveInside(projectRoot, companionPath(docPath));
+    await requireSafeDirectoryIfPresent(projectRoot, directory);
+    const target = resolveStoredPath(projectRoot, targetPath).absolutePath;
+    if (!target) throw invalidTarget();
+    const stored = (await this.readArtifacts(projectRoot, docPath))
+      .find(a => a.exists && pathKey(resolve(projectRoot, a.path)) === pathKey(target));
+    if (!stored) throw new AssetError('InvalidPayload', mainT('error.artifactNotFound', { path: targetPath }));
+    const child = await safeChild(target, childPath);
+    if (childPath && classify(projectRoot, docPath, child, null)?.origin !== stored.origin) throw invalidTarget();
+    return child;
   }
 
-  private async readAssociated(projectRoot: string, docPath: string): Promise<AssociatedPathEntry[]> {
-    const directoryAbs = resolveInside(projectRoot, companionPath(docPath));
-    const lines = await readAssociatedLines(directoryAbs);
-    const entries: AssociatedPathEntry[] = [];
-    const seen = new Set<string>();
-    for (const stored of lines) {
-      const absolute = resolveAssociatedPath(projectRoot, docPath, stored);
-      const key = normalize(absolute);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const stat = await fs.stat(absolute).catch(() => null);
-      entries.push(associatedEntry(stored, absolute, stat));
+  private async readArtifacts(root: string, docPath: string): Promise<ArtifactEntry[]> {
+    return this.parseArtifacts(root, docPath, await readManifest(resolveInside(root, companionPath(docPath))));
+  }
+
+  private async parseArtifacts(root: string, doc: string, raw: string): Promise<ArtifactEntry[]> {
+    const { entries } = await parsePathList(raw, root);
+    return Promise.all(entries.map(async row => {
+      const { absolutePath: abs, storedPath: path, name, kind, exists } = row;
+      const info = abs && classify(root, doc, abs, kind);
+      const invalid = !info || (exists && !(await safeOrigin(root, doc, abs!, info.origin)));
+      return {
+        path, name, kind: invalid ? null : kind, exists: !invalid && exists,
+        size: row.size ?? null, ...info,
+        error: invalid ? 'invalid' : row.error,
+      };
+    }));
+  }
+
+  async listFolder(root: string, request: AssetFolderRequest): Promise<AssetFolderListing> {
+    const { docPath, targetPath, childPath } = request;
+    await this.requireDocument(root, docPath);
+    const directory = resolveInside(root, companionPath(docPath));
+    await requireSafeDirectoryIfPresent(root, directory);
+    const target = resolveStoredPath(root, targetPath).absolutePath;
+    if (!target) throw invalidTarget();
+    const local = classify(root, docPath, target, 'directory')?.origin === 'resource';
+    const folder = local
+      ? await safeChild(directory, relative(directory, target).split(sep).join('/'))
+      : await this.resolveArtifact(root, docPath, targetPath);
+    const parent = await safeChild(folder, childPath);
+    const origin = classify(root, docPath, folder, 'directory')?.origin;
+    if (!origin || classify(root, docPath, parent, 'directory')?.origin !== origin) throw invalidTarget();
+    const listing = await listDirectory(parent, childPath);
+    const children: ArtifactEntry[] = listing.children.map(item => {
+      const info = classify(root, docPath, item.absolutePath, item.kind === 'directory' ? 'directory' : 'file');
+      const valid = info?.origin === origin && item.kind !== 'other';
+      return {
+        path: item.childPath, name: item.name, size: null, exists: valid,
+        kind: item.kind === 'other' ? null : item.kind, ...info, error: valid ? null : 'invalid',
+      };
+    });
+    return { children, total: listing.total };
+  }
+
+  async createFolder(
+    root: string, doc: string, name: string, source?: string,
+    publish: (commit: () => Promise<void>) => Promise<void> = commit => commit(),
+  ): Promise<void> {
+    const directory = resolveInside(root, companionPath(doc));
+    const leaf = source ? basename(source) : name.trim();
+    if (!leaf || /[\\/:*?"<>|\x00-\x1f]|[. ]$/.test(leaf) || leaf.toLowerCase() === ARTIFACTS_FILE) throw invalidTarget();
+    const target = join(directory, leaf);
+    const checkDestination = async () => {
+      const { stat } = await this.requireDocument(root, doc);
+      await requireSafeDirectoryIfPresent(root, directory);
+      const existing = await fs.lstat(target).catch(err => {
+        if (!isNotFound(err)) throw err;
+        return null;
+      });
+      if (existing) {
+        throw Object.assign(new Error(mainT('error.assetFolderExists', { name: leaf })), { code: 'EEXIST' });
+      }
+      return stat;
+    };
+    if (!source) return publish(async () => {
+      await checkDestination();
+      await fs.mkdir(directory, { recursive: true });
+      await fs.mkdir(target);
+    });
+
+    const owner = await checkDestination();
+    const sourceStat = await fs.lstat(source);
+    const real = await fs.realpath(source);
+    const dest = join(await fs.realpath(dirname(directory)), basename(directory));
+    if (!isAbsolute(source) || !sourceStat.isDirectory() || within(real, dest) || within(dest, real)) throw invalidTarget();
+
+    // Keep partial copies outside the .iris tree and off the project write
+    // queue. Only publish the completed tree, on the same volume, under lock.
+    const staging = await fs.mkdtemp(join(root, '.iris-import-'));
+    const created: string[] = [];
+    async function copyTree(from: string, to: string): Promise<void> {
+      for (const child of await fs.readdir(from, { withFileTypes: true })) {
+        const path = join(to, child.name);
+        if (child.isDirectory()) {
+          await fs.mkdir(path);
+          created.push(path);
+          await copyTree(join(from, child.name), path);
+        } else if (child.isFile()) {
+          await fs.copyFile(join(from, child.name), path, fs.constants.COPYFILE_EXCL);
+          created.push(path);
+        } else throw invalidTarget();
+      }
     }
-    return entries;
+    try {
+      await copyTree(real, staging);
+      await publish(async () => {
+        const current = await checkDestination();
+        if (owner.dev !== current.dev || owner.ino !== current.ino) {
+          throw new AssetError('WriteFailed', mainT('error.assetOwnerChanged', { path: doc }));
+        }
+        await fs.mkdir(directory, { recursive: true });
+        await fs.rename(staging, target);
+      });
+    }
+    catch (err) {
+      for (const path of created.reverse()) {
+        const stat = await fs.lstat(path).catch(() => null);
+        if (stat?.isDirectory()) await fs.rmdir(path).catch(() => {});
+        else if (stat?.isFile()) await fs.unlink(path).catch(() => {});
+      }
+      await fs.rmdir(staging).catch(() => {});
+      throw err;
+    }
   }
 
   async import(
@@ -262,8 +363,18 @@ export class AssetManager {
   }
 
   async managedFileCount(projectRoot: string, docPath: string): Promise<number> {
-    const inventory = await this.list(projectRoot, docPath);
-    return inventory.assets.filter((asset) => asset.path !== '').length;
+    await this.requireDocument(projectRoot, docPath);
+    const directory = resolveInside(projectRoot, companionPath(docPath));
+    await requireSafeDirectoryIfPresent(projectRoot, directory);
+    async function count(folder: string): Promise<number> {
+      let total = 0;
+      for (const entry of await fs.readdir(folder, { withFileTypes: true })) {
+        if (folder === directory && matchesListName(entry.name, ARTIFACTS_FILE)) continue;
+        total += entry.isDirectory() ? await count(join(folder, entry.name)) : 1;
+      }
+      return total;
+    }
+    return (await pathExists(directory)) ? count(directory) : 0;
   }
 
   companionPath(docPath: string): string {
@@ -273,7 +384,7 @@ export class AssetManager {
   private async requireDocument(
     projectRoot: string,
     docPath: string,
-  ): Promise<{ abs: string }> {
+  ): Promise<{ abs: string; stat: import('node:fs').Stats }> {
     const portable = docPath.replace(/\\/g, '/');
     if (!parseDocPath(portable) || !isIrisDocFileName(portable)) {
       throw new AssetError('InvalidPayload', mainT('error.assetNotIrisDocument', { path: docPath }));
@@ -286,7 +397,7 @@ export class AssetManager {
     const real = await fs.realpath(abs).catch(() => null);
     if (!real) throw new AssetError('ReadFailed', mainT('error.assetDocumentResolve', { path: docPath }));
     resolveInside(await fs.realpath(projectRoot), real);
-    return { abs };
+    return { abs, stat };
   }
 }
 
@@ -294,52 +405,62 @@ function companionPath(docPath: string): string {
   return companionAssetPath(docPath);
 }
 
-async function readAssociatedLines(directoryAbs: string): Promise<string[]> {
+function invalidTarget(): AssetError {
+  return new AssetError('InvalidPayload', mainT('error.artifactInvalid'));
+}
+
+function classify(root: string, doc: string, absolute: string, kind: string | null) {
+  if (!within(root, absolute)) return { origin: 'outside' as const };
+  const projectPath = toProjectPath(root, absolute);
+  if (!within(join(root, IRIS_DIR), absolute)) return { origin: 'project' as const, projectPath };
+  const companion = join(root, companionPath(doc));
+  if (within(companion, absolute) && pathKey(companion) !== pathKey(absolute) &&
+      !(pathKey(dirname(absolute)) === pathKey(companion) && matchesListName(basename(absolute), ARTIFACTS_FILE))) {
+    return { origin: 'resource' as const, projectPath, markdownUrl: markdownUrlFor(doc, projectPath) };
+  }
+  if (kind !== 'directory' && pathKey(join(root, doc)) !== pathKey(absolute) &&
+      parseDocPath(projectPath) && isIrisDocFileName(projectPath) &&
+      !projectPath.split('/').slice(1).some(part => part.startsWith('.') || part.toLowerCase().endsWith('.assets'))) {
+    return { origin: 'document' as const, projectPath };
+  }
+  return null;
+}
+
+async function safeOrigin(root: string, doc: string, path: string, expected: string): Promise<boolean> {
+  const real = await fs.realpath(path).catch(() => null);
+  if (!real) return false;
+  const realRoot = await fs.realpath(root);
+  return classify(realRoot, doc, real, null)?.origin === expected &&
+    (expected === 'outside' || pathKey(join(realRoot, relative(root, path))) === pathKey(real));
+}
+
+async function safeChild(root: string, child: string): Promise<string> {
+  let path = root;
+  for (const part of childSegments(child)) {
+    path = join(path, part);
+    if ((await fs.lstat(path)).isSymbolicLink()) throw invalidTarget();
+  }
+  if (!within(await fs.realpath(root), await fs.realpath(path))) throw invalidTarget();
+  return path;
+}
+
+async function readManifest(directory: string): Promise<string> {
+  const file = join(directory, ARTIFACTS_FILE);
   try {
-    const raw = await fs.readFile(join(directoryAbs, ASSOCIATED_PATHS_FILE), 'utf8');
-    return raw.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== '');
+    if (!(await fs.lstat(file)).isFile()) throw invalidTarget();
+    return await fs.readFile(file, 'utf8');
   } catch (err) {
-    if (isNotFound(err)) return [];
-    throw new AssetError('ReadFailed', messageFor(mainT('error.assetList', { path: ASSOCIATED_PATHS_FILE }), err));
+    if (isNotFound(err)) return '';
+    throw err;
   }
 }
 
-/**
- * A `links.txt` line is resolved from the DOCUMENT's directory — the same base
- * every link inside the document uses — never from the project root. Absolute
- * paths stay absolute: they name a machine-specific target outside the project.
- */
-function resolveAssociatedPath(projectRoot: string, docPath: string, stored: string): string {
-  if (isAbsolute(stored)) return normalize(stored);
-  return normalize(resolve(projectRoot, dirname(docPath), stored));
-}
-
-/**
- * Store a target relative to the document's own directory when it lives inside
- * the project, so a document moved together with its `.assets/` folder keeps
- * its associations valid. Targets outside the project stay absolute.
- */
-function storeAssociatedPath(projectRoot: string, docPath: string, absolute: string): string {
-  const fromRoot = relative(projectRoot, absolute);
-  if (fromRoot === '..' || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot)) {
-    return absolute;
-  }
-  const rel = relative(resolve(projectRoot, dirname(docPath)), absolute);
-  return rel === '' ? '.' : rel.split(sep).join('/');
-}
-
-function associatedEntry(
-  stored: string,
-  absolute: string,
-  stat: Awaited<ReturnType<typeof fs.stat>> | null,
-): AssociatedPathEntry {
-  return {
-    path: stored,
-    name: basename(absolute),
-    kind: stat?.isDirectory() ? 'directory' : stat?.isFile() ? 'file' : null,
-    exists: Boolean(stat?.isDirectory() || stat?.isFile()),
-    size: stat?.isFile() && typeof stat.size === 'number' ? stat.size : null,
-  };
+async function saveManifest(directory: string, before: string, after: string): Promise<void> {
+  await writeFileAtomic(join(directory, ARTIFACTS_FILE), after, {
+    validateBeforeReplace: async () => {
+      if (await readManifest(directory) !== before) throw new Error('Artifact list changed. Refresh and retry.');
+    },
+  });
 }
 
 function collectReferences(projectRoot: string, docPath: string, markdown: string): AssetReference[] {
@@ -446,7 +567,11 @@ function sanitizeStem(name: string): string {
 async function allocateUniqueName(directory: string, stem: string, extension: string): Promise<string> {
   for (let index = 0; index < 10000; index += 1) {
     const suffix = index === 0 ? '' : `-${index + 1}`;
-    const candidate = join(directory, `${stem}${suffix}${extension}`);
+    const name = `${stem}${suffix}${extension}`;
+    // Reserve it even before the first registration, including names that
+    // become equivalent only after sanitizing the stem or extension.
+    if (name.toLowerCase() === ARTIFACTS_FILE) continue;
+    const candidate = join(directory, name);
     if (!(await pathExists(candidate))) return candidate;
   }
   throw new AssetError('WriteFailed', mainT('error.assetUniqueName', { name: stem }));

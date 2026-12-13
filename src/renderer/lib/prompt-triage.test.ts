@@ -18,6 +18,16 @@ const {
 function state(overrides: Partial<SoftwarePromptState> = {}): SoftwarePromptState {
   return {
     softwareText: '',
+    guideProtocols: [
+      {
+        id: 'settings', path: '.iris/settings-protocol.md', version: 1, diskVersion: 1, state: 'ok',
+        revision: 'current', diskText: '', standardText: '', changelog: [], error: null,
+      },
+      {
+        id: 'document-operations', path: '.iris/document-operations-protocol.md', version: 1, diskVersion: 1,
+        state: 'ok', revision: 'current', diskText: '', standardText: '', changelog: [], error: null,
+      },
+    ],
     software: { version: 2, changelog: [] },
     compatibility: {
       settingsVersion: { disk: 1, supported: 1 },
@@ -34,6 +44,22 @@ function state(overrides: Partial<SoftwarePromptState> = {}): SoftwarePromptStat
 }
 
 describe('prompt triage', () => {
+  it('warns about future settings protocols independently of entry synchronization', () => {
+    const model = state();
+    const [settings, docops] = model.guideProtocols;
+    settings!.state = 'newer';
+    settings!.diskVersion = 4;
+    expect(compatibilityMessage(model)).toContain('settings.compatNewerProtocol');
+    expect(hasPendingPromptChanges(model)).toBe(false);
+    settings!.state = 'modified';
+    expect(compatibilityMessage(model)).toBeNull();
+    docops!.state = 'newer';
+    expect(compatibilityMessage(model)).toContain('settings.compatNewerProtocol');
+    docops!.state = 'ok';
+    expect(compatibilityMessage(model)).toBeNull();
+    expect(hasPendingPromptChanges(model)).toBe(false);
+  });
+
   it('lists every write for confirmation and keeps newer entries out of it', () => {
     const triage = triagePromptState(state({
       entries: [

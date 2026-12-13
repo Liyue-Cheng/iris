@@ -2,7 +2,10 @@
  * Pure prompt-block parsing and replacement. Entry-file text outside Iris's
  * tagged blocks is always preserved verbatim.
  */
-import { createHash } from 'node:crypto';
+import {
+  classifyVersionedBody, normalizePromptBody, protocolSha as softwarePromptSha,
+  stampedVersion, type ProtocolBuild,
+} from './protocol-version';
 import type { DocType } from '@shared/types';
 import { ISSUE_STATUS, REPORT_STATUS } from '@shared/document-status';
 import { yamlScalar } from '@shared/markdown-utils';
@@ -14,9 +17,7 @@ import {
   SOFTWARE_PROMPT_VERSION,
 } from './iris-templates';
 
-export function normalizePromptBody(text: string): string {
-  return text.replace(/\r\n/g, '\n').trim();
-}
+export { normalizePromptBody, softwarePromptSha };
 
 export interface ParsedPromptBlock {
   body: string;
@@ -88,14 +89,7 @@ export function parseProjectBlocks(text: string): ParsedPromptBlock[] {
 // ──────────────────────────────────────────────────────────────────
 
 /** The template a build ships; overridable in tests to simulate other builds. */
-export interface SoftwarePromptBuild {
-  version: number;
-  body: string;
-}
-
-export function softwarePromptSha(body: string): string {
-  return createHash('sha256').update(normalizePromptBody(body), 'utf8').digest('hex').slice(0, 12);
-}
+export type SoftwarePromptBuild = ProtocolBuild;
 
 export const CURRENT_SOFTWARE_PROMPT_BUILD: SoftwarePromptBuild = {
   version: SOFTWARE_PROMPT_VERSION,
@@ -128,17 +122,13 @@ export interface SoftwareBlockClassification {
   diskVersion: number | null;
 }
 
-function stampedVersion(value: string | undefined): number | null {
-  return value !== undefined && /^[1-9]\d{0,8}$/.test(value) ? Number(value) : null;
-}
-
 function inspectSoftwareBlock(
   block: ParsedPromptBlock,
   build: SoftwarePromptBuild,
 ): SoftwareBlockClassification {
   const version = stampedVersion(block.attrs.version);
-  const bodySha = softwarePromptSha(block.body);
   if (version === null) {
+    const bodySha = softwarePromptSha(block.body);
     // Unstamped (or an obsolete attribute scheme): pristine only if Iris once
     // shipped exactly this body.
     const pristine =
@@ -146,13 +136,8 @@ function inspectSoftwareBlock(
       Object.prototype.hasOwnProperty.call(LEGACY_SOFTWARE_PROMPT_HASHES, bodySha);
     return { state: pristine ? 'outdated' : 'modified', diskVersion: 0 };
   }
-  // A newer protocol wins over every other check: this build must not touch it.
-  if (version > build.version) return { state: 'newer', diskVersion: version };
-  if (block.attrs.sha !== bodySha) return { state: 'modified', diskVersion: version };
-  if (version < build.version) return { state: 'outdated', diskVersion: version };
-  if (block.body !== normalizePromptBody(build.body)) {
-    return { state: 'mismatch', diskVersion: version };
-  }
+  const state = classifyVersionedBody({ version, sha: block.attrs.sha, body: block.body }, build);
+  if (state !== 'ok') return { state, diskVersion: version };
   // Same content, non-canonical tag (attribute order, extra attrs): normalize.
   if (block.openTag !== softwareOpenTag(build)) return { state: 'outdated', diskVersion: version };
   return { state: 'ok', diskVersion: version };

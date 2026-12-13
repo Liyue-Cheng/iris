@@ -24,14 +24,21 @@ const htmlCheck = process.argv[3] === '--html-preview';
 const sectionDragCheck = process.argv[3] === '--section-drag';
 const readingCheck = process.argv[3] === '--reading-position';
 const watcherCheck = process.argv[3] === '--file-watcher';
+const commandCheck = process.argv[3] === '--project-commands';
+const protocolCheck = process.argv[3] === '--settings-protocol';
+const focusCheck = process.argv[3] === '--keyboard-focus';
 // Opt into the normal Electron graphics path for desktop paint regressions.
 const systemGpu = process.argv.slice(4).includes('--system-gpu');
 const probeNames = {
+  '--keyboard-focus': 'smoke-keyboard-focus.cjs',
+  '--project-commands': 'smoke-project-commands.cjs',
+  '--settings-protocol': 'smoke-settings-protocol.cjs',
   '--html-preview': 'smoke-html-preview.cjs',
   '--section-drag': 'smoke-section-drag.cjs',
   '--reading-position': 'smoke-reading-position.cjs',
   '--filename-maintenance': 'smoke-filename-maintenance.cjs',
   '--file-watcher': 'smoke-file-watcher.cjs',
+  '--artifacts': 'smoke-artifacts.cjs',
 };
 const probePath = Object.hasOwn(probeNames, process.argv[3])
   ? join(projectRoot, 'scripts', probeNames[process.argv[3]]) : null;
@@ -66,6 +73,9 @@ if (documentCheck) {
     mkdirSync(join(profile, namespace), { recursive: true });
     writeFileSync(join(profile, namespace, 'settings.json'), JSON.stringify({
       version: 1,
+      ...(focusCheck && { locale: 'en-US', agents: [{ id: 'focus', label: 'Focus', command: 'node input.cjs' }] }),
+      ...(commandCheck && { locale: process.env.IRIS_COMMAND_LOCALE || 'zh-CN' }),
+      ...(protocolCheck && { locale: process.env.IRIS_PROTOCOL_LOCALE || 'zh-CN' }),
       behavior: { restoreProjectsOnStartup: true },
       project: { openRoots: [fixtureRoot] },
     }));
@@ -121,6 +131,7 @@ for (const name of ['home', 'appData', 'userData', 'sessionData']) {
 app.getAppPath = () => appRoot;
 app.getVersion = () => JSON.parse(readFileSync(join(appRoot, 'package.json'), 'utf8')).version;
 let finished = false;
+let primaryWindowId;
 function finish(code, message) {
   if (finished) return;
   finished = true;
@@ -133,8 +144,9 @@ app.on('child-process-gone', (_event, details) => finish(1, JSON.stringify(detai
 // Hide only the test window; production window code is left unchanged.
 BrowserWindow.prototype.show = function () {};
 app.on('browser-window-created', (_event, win) => {
+  primaryWindowId ??= win.id;
   const contents = win.webContents;
-  if (${readingCheck || watcherCheck}) {
+  if (${readingCheck || watcherCheck || commandCheck || focusCheck || protocolCheck}) {
     // A never-presented Chromium surface can suspend animation frames on Windows.
     // This transparent, non-activating window still performs actual layout.
     win.setSkipTaskbar(true);
@@ -153,6 +165,7 @@ app.on('browser-window-created', (_event, win) => {
     if (${htmlCheck} && /Content Security Policy|sandboxed|Not allowed to load local resource/.test(details.message)) return;
     if (details.level === 'error') finish(1, details.message);
   });
+  if (win.id !== primaryWindowId) return;
   contents.once('did-finish-load', () => {
     if (${systemGpu}) console.log('[smoke] GPU compositing: ' + app.getGPUFeatureStatus().gpu_compositing);
     console.log('[smoke] renderer loaded; observing for 5 seconds');
@@ -196,7 +209,8 @@ try {
     const text = chunk.toString();
     process.stdout.write(text);
     output += text;
-    passed = output.includes('[smoke] PASS');
+    passed = output.includes('[smoke] PASS') &&
+      !(process.argv[3] === '--artifacts' && /\[ipc\] (?:doc:read|asset:list) failed/.test(output));
   };
   child.stdout.on('data', inspect);
   child.stderr.on('data', inspect);

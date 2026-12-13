@@ -21,22 +21,22 @@ export const assetISA: Record<string, InstructionDefinition> = {
     config: { channel: CHANNELS.ASSET_IMPORT, projectScoped: true },
   },
 
-  'asset.link-add': {
+  'asset.create-folder': {
     meta: {
-      description: 'Associate an external file or directory with a document',
+      description: 'Create or import a managed resource folder',
       category: 'task',
       resourceIdentifier: (p: { docPath: string }) => [projectScopeRead(), `doc:${p.docPath}`, `assets:${p.docPath}`],
       schedulingStrategy: 'read-write',
       priority: 5,
-      timeout: 10000,
+      timeout: 300000,
     },
     executor: 'ipc',
-    config: { channel: CHANNELS.ASSET_LINK_ADD, projectScoped: true },
+    config: { channel: CHANNELS.ASSET_CREATE_FOLDER, projectScoped: true },
   },
 
-  'asset.link-remove': {
+  'artifact.add': {
     meta: {
-      description: 'Remove an external file or directory association',
+      description: 'Register a file or directory as a document artifact',
       category: 'task',
       resourceIdentifier: (p: { docPath: string }) => [projectScopeRead(), `doc:${p.docPath}`, `assets:${p.docPath}`],
       schedulingStrategy: 'read-write',
@@ -44,6 +44,19 @@ export const assetISA: Record<string, InstructionDefinition> = {
       timeout: 10000,
     },
     executor: 'ipc',
-    config: { channel: CHANNELS.ASSET_LINK_REMOVE, projectScoped: true },
+    config: { channel: CHANNELS.ARTIFACT_ADD, projectScoped: true },
+  },
+
+  'artifact.remove': {
+    meta: {
+      description: 'Remove an artifact registration',
+      category: 'task',
+      resourceIdentifier: (p: { docPath: string }) => [projectScopeRead(), `doc:${p.docPath}`, `assets:${p.docPath}`],
+      schedulingStrategy: 'read-write',
+      priority: 5,
+      timeout: 10000,
+    },
+    executor: 'ipc',
+    config: { channel: CHANNELS.ARTIFACT_REMOVE, projectScoped: true },
   },
 };

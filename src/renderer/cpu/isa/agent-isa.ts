@@ -67,6 +67,19 @@ export const agentISA: Record<string, InstructionDefinition> = {
     config: { channel: CHANNELS.SOFTWARE_PROMPT_SYNC_ENTRY, projectScoped: true },
   },
 
+  'guide-protocol.restore': {
+    meta: {
+      description: 'Restore the reviewed revision of one protocol guide after confirmation',
+      category: 'system',
+      resourceIdentifier: () => [projectScopeRead(), 'software-prompt'],
+      schedulingStrategy: 'read-write',
+      priority: 5,
+      timeout: 5000,
+    },
+    executor: 'ipc',
+    config: { channel: CHANNELS.GUIDE_PROTOCOL_RESTORE, projectScoped: true },
+  },
+
   'prompt.sync-all': {
     meta: {
       description: 'Reconcile both prompt layers in every participating entry file',

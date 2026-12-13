@@ -26,7 +26,7 @@ function ws(path: string, docs: IrisDoc[], sections: IrisWorkspace['sections'] =
     isDefault: path === '.iris/default',
     docs,
     sections,
-    external: { workspacePath: path, manifestPath: `${path}/external.txt`, exists: false, entries: [], diagnostics: [] },
+    quickAccess: { workspacePath: path, manifestPath: `${path}/quick-access.txt`, exists: false, entries: [], diagnostics: [] },
   };
 }
 

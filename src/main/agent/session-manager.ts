@@ -1591,11 +1591,11 @@ export class IrisAgentSessionManager extends EventEmitter {
     userMessage: string,
     intentId: string = randomUUID(),
   ): Promise<PreparedAgentIntent> {
-    const promptState = await this.projectManager.softwarePromptState();
+    const project = await this.projectManager.projectPromptText();
     const anchorText = await this.readAnchorText(session.anchor);
     const assembled = assembleAgentPrompt({
       software: SOFTWARE_PROMPT_TEMPLATE,
-      project: promptState.project.text,
+      project,
       anchor: 'path' in anchorText
         ? {
             path: anchorText.path,

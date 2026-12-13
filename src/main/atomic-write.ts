@@ -4,10 +4,33 @@ import { dirname, extname } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 export interface AtomicWriteOptions {
+  /** Never replace a concurrently created target, even without hard links. */
+  createOnly?: boolean;
   encoding?: BufferEncoding;
   beforeReplace?: () => Promise<void>;
   /** Read-only conflict check, repeated before every replacement attempt. */
   validateBeforeReplace?: () => Promise<void>;
+}
+
+// File systems and network providers report unsupported links differently.
+// A taken name (EEXIST) must always remain a conflict.
+const LINK_UNSUPPORTED = new Set([
+  'EXDEV', 'EPERM', 'EACCES', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EMLINK', 'EINVAL', 'EISDIR', 'UNKNOWN',
+]);
+
+export function hardLinkUnavailable(error: unknown): boolean {
+  return LINK_UNSUPPORTED.has((error as NodeJS.ErrnoException).code ?? '');
+}
+
+async function publishNewFile(temp: string, target: string): Promise<void> {
+  try {
+    await fs.link(temp, target);
+  } catch (error) {
+    if (!hardLinkUnavailable(error)) throw error;
+    // Unlike rename, an exclusive copy cannot clobber a late creator. The
+    // fallback may be visible during copying, so guides are read back after it.
+    await fs.copyFile(temp, target, fs.constants.COPYFILE_EXCL);
+  }
 }
 
 /** Build a unique same-directory path whose final extension identifies it as temporary. */
@@ -56,7 +79,11 @@ export async function writeFileAtomic(
     for (let attempt = 0; ; attempt += 1) {
       await options.validateBeforeReplace?.();
       try {
-        await fs.rename(temp, target);
+        if (options.createOnly) {
+          await publishNewFile(temp, target);
+        } else {
+          await fs.rename(temp, target);
+        }
         break;
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
@@ -66,6 +93,14 @@ export async function writeFileAtomic(
       }
     }
     ownsTemp = false;
+    // Publication already succeeded. A busy temporary name must never cause
+    // the create-only operation (or its precondition) to be attempted again.
+    if (options.createOnly) {
+      await fs.unlink(temp).catch(async () => {
+        await delay(50);
+        await fs.unlink(temp).catch(() => {});
+      });
+    }
   } catch (err) {
     await handle?.close().catch(() => {});
     if (ownsTemp) await fs.unlink(temp).catch(() => {});
