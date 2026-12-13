@@ -1,6 +1,6 @@
 ---
 title: Claude Code 文件修改提醒能否关闭
-status: Todo
+status: In Review
 ---
 ## 背景
 
@@ -36,5 +36,49 @@ Claude Code 运行命令期间，如果它之前读过的文件被改了，它�
 
 ## 待办
 
-- [ ] 实测 `bashEditDiffEnabled: false` 能否去掉发给模型的那条提醒
-- [ ] 如果没效果，考虑用 `/feedback` 或 GitHub issue 提需求，附上 #59994 和 #20850
+- [x] 实测 `bashEditDiffEnabled: false` 能否去掉发给模型的那条提醒（2026-12-13 验证，不能）
+- [ ] 如果需要保留 `@文件` 和技能列表，决定是否通过 `/feedback` 或 GitHub 提出单独关闭文件提醒的需求，附上 #59994 和 #20850
+
+## 复查计划（2026-12-13）
+
+核对官方设置说明，在隔离目录里用本机 Claude Code 做开关对照。分别检查 Bash 自己改文件和外部进程改已读文件时，下一次模型请求、终端与会话记录里各有什么，再评估关闭的影响。保持用户和项目配置不变。
+
+## 复查结论（2026-12-13）
+
+**文件改动提醒会进入模型上下文。`bashEditDiffEnabled: false` 关不掉它。`CLAUDE_CODE_DISABLE_ATTACHMENTS=1` 能关，但也会关闭其他自动附加内容。** 截至本次复查，未找到只关闭这一类提醒的官方选项。
+
+### 两种改动信息如何区分
+
+- **Bash 命令下方的差异**由 [`bashEditDiffEnabled`](https://code.claude.com/docs/en/settings-reference#basheditdiffenabled) 控制。打开时会记录命令运行期间 Git 工作区发生的变化，可能混入其他进程的改动。本次在终端、会话记录、`stream-json` 的 `tool_use_result.bashEditDiff` 和 [PostToolUse 的 `tool_response.bashEditDiff`](https://code.claude.com/docs/en/hooks#bash) 中均看到了这批差异。模型请求中没有该结构，也没有其余三个文件的新内容。关闭后，命令和钩子照常执行，钩子不再收到该字段，命令下方的差异消失。独立的 [`/diff` 工作区面板](https://code.claude.com/docs/en/interactive-mode#diff-panel) 仍能显示改动。
+- **此前编辑过的文件又被修改**时，Claude Code 可以发送独立的 [system reminder](https://code.claude.com/docs/en/glossary#system-reminder)。本次会话记录中 `attachment.type` 为 `edited_text_file`，实际请求中为 `messages` 内用户角色的 `tool_result.content`，含 `<system-reminder>`、路径、行号和修改后的片段。只看终端或 SDK 输出会漏掉它。用 `PostToolUse.updatedToolOutput` 成功替换了 Bash 输出后，这条提醒仍在。
+
+### 本机对照
+
+Windows 11，Claude Code 2.1.331，Git Bash，手动权限模式。用临时 Git 仓库、临时配置和本机模拟的 Messages API，让真实 CLI 按固定顺序调用工具。检查发到 `/v1/messages` 的请求体，未访问真实模型，未估算计费或缓存命中。用户和项目中的 Claude 配置均未修改。
+
+同一条前台 Bash 命令写入一个文件，另一个进程同时改三个文件，分别为本会话先 `Read` 再 `Edit`、只 `Read`、未读。每个文件写入不同标记，命令不打印这些标记。下表中“禁用附件”指 `CLAUDE_CODE_DISABLE_ATTACHMENTS=1`。
+
+| Bash 差异设置 | 禁用附件 | Bash 钩子中的差异 | 下一次模型请求中的文件改动 |
+| --- | --- | --- | --- |
+| `true` | 否 | 4 个文件 | 仅此前用 `Edit` 修改过的文件 |
+| `false` | 否 | 无 | 同一段带行号的提醒 |
+| `true` | 是 | 4 个文件 | 无 |
+| `false` | 是 | 无 | 无 |
+
+仅切换 Bash 差异设置时，统一临时目录路径后，发给模型的这段工具结果完全一致。再执行一次命令、追加两轮用户消息，旧提醒仍留在原消息里，每份请求只出现一次。未验证压缩后的保留情况。只读过的文件在本次场景中没有触发代码片段，不能把所有读过的文件都算作必然触发。
+
+手动模式下未设该键时，本次没有 Bash 差异。官方说明默认只在 auto 或 `bypassPermissions` 模式且 Claude Code 指示通过 Bash 编辑时记录。实测 [`CLAUDE_CODE_BASH_EDIT_DIFF=0`](https://code.claude.com/docs/en/env-vars) 覆盖 `true`，也只关掉了 Bash 差异。
+
+[13 组脱敏对照与请求节选](./2026-12-11-Claude-Code文件修改提醒能否关闭.assets/observations.json)由本机交互终端和 `-p` 测试生成。逐组检查 8 份请求、钩子输入和会话记录，并对照终端或 JSON 输出。未收录原始日志、真实项目内容和密钥。
+
+### 可选做法与影响
+
+如果只想减少终端中每条 Bash 命令后的差异，可关闭 `bashEditDiffEnabled`。如果目标是减少并行会话的上下文干扰，优先使用[独立 Git worktree](https://code.claude.com/docs/en/common-workflows#run-parallel-sessions-with-worktrees)，同时保留冲突提示。确实要关闭模型端提醒，可在 PowerShell 7 中仅对新会话试用以下命令。
+
+```powershell
+claude --settings '{"env":{"CLAUDE_CODE_DISABLE_ATTACHMENTS":"1"}}'
+```
+
+- [官方 SDK 文档](https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts#turn-off-the-context-your-agent-replaces)说明此变量也影响任务列表提醒、可用技能列表和 `@文件` 展开。本机实测 `@文件` 只剩文本，技能描述消失，根目录 `CLAUDE.md` 与模拟 Iris 的 `SessionStart` 纯文本钩子输出仍在。没有对真实 Iris 会话做端到端测试。该变量在[项目和项目本地设置](https://code.claude.com/docs/en/env-vars)里会被忽略。
+- 关闭附件后，模型可能基于旧内容编辑。追加测试中，`Edit` 修改未冲突的行成功并返回文件已变化的提示，匹配文本已被替换时则拒绝写入并要求重读。共享工作区中应在依赖周边内容前重读。不能据此保证所有写入方式都能避免覆盖。
+- [`--bare`](https://code.claude.com/docs/en/headless#start-faster-with-bare-mode) 也能去掉提醒，影响范围更广，连普通用户钩子、`CLAUDE.md` 自动发现和后台任务都会受影响，不建议作为 Iris 日常会话的默认选项。

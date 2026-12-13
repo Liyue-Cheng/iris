@@ -9,7 +9,9 @@
         "icon": "play",
         "description": "启动开发服务器",
         "command": "npm run dev",
-        "terminal": "iris"
+        "terminal": "iris",
+        "id": "2140729d-32bb-4e9d-8f42-093a4a7d686d",
+        "onRepeat": "restart"
       },
       {
         "icon": "rocket",
@@ -27,7 +29,7 @@
   },
   "layoutVersion": 2,
   "softwarePrompt": {
-    "version": 8,
-    "writtenBy": "0.1.19"
+    "version": 9,
+    "writtenBy": "0.1.20"
   }
 }
