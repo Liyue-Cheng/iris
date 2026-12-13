@@ -178,7 +178,9 @@ exports.verify = async (contents, fixture) => {
     for (const index of [0, 1, 2]) {
       const input = last.metrics[`input${index}`];
       const label = last.metrics[`label${index}`];
-      if (input.width !== 16 || input.height !== 16 || Object.keys(input).some((key) => input[key] !== label[key])) {
+      // At 80% zoom Chromium reports 15.996 CSS px on Retina. Allow one
+      // layout unit of rounding, but still require exact input/label overlap.
+      if (Math.abs(input.width - 16) > 1 / 64 || Math.abs(input.height - 16) > 1 / 64 || Object.keys(input).some((key) => input[key] !== label[key])) {
         layoutFailures.push(`${zoom}/${state} input${index} must cover its 16×16 label: ${JSON.stringify(input)}`);
       }
     }

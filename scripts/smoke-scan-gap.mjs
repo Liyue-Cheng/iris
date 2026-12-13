@@ -14,7 +14,7 @@
 // check, not part of `npm test`.
 import { spawn } from 'node:child_process';
 import {
-  closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync,
+  closeSync, realpathSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -45,7 +45,7 @@ if (newer.length > 0) {
   for (const file of newer.slice(0, 10)) console.warn(`  ${file}`);
 }
 
-const profile = mkdtempSync(join(resolve(tmpdir()), 'iris-smoke-scan-'));
+const profile = mkdtempSync(join(realpathSync(tmpdir()), 'iris-smoke-scan-'));
 // The launcher must resolve `chokidar` exactly as the main bundle does, so it
 // lives under the repository (git-ignored node_modules cache), not in temp.
 const launcherDir = join(projectRoot, 'node_modules/.cache/iris-smoke-scan');
@@ -221,7 +221,7 @@ try {
   // Output goes to a file: a GUI child writing into the pipe of a
   // short-lived shell on Windows can die of EPIPE.
   const log = openSync(logPath, 'w');
-  const child = spawn(require('electron'), [launcher, '--disable-gpu', '--no-sandbox'], {
+  const child = spawn(require('electron'), [launcher, '--disable-gpu', ...(process.platform === 'darwin' ? [] : ['--no-sandbox'])], {
     cwd: projectRoot, env, windowsHide: true, stdio: ['ignore', log, log],
   });
   const timeout = setTimeout(() => {
