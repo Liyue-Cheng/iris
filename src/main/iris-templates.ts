@@ -53,7 +53,7 @@ This guide applies to the project root's \`.iris/settings.json\`. The file is st
 export const SETTINGS_PROTOCOL_CHANGELOG: readonly ProtocolRelease[] = [
   {
     version: 1,
-    minApp: '0.1.20',
+    minApp: '0.1.21',
     sha: '6533ea56012c',
     summary: {
       en: 'Define editing permissions, toolbar fields, repeat behavior and how to preserve unrelated settings.',
@@ -106,7 +106,7 @@ Confirm that every moved path exists at its destination and nothing remains at t
 export const DOCUMENT_OPERATIONS_PROTOCOL_CHANGELOG: readonly ProtocolRelease[] = [
   {
     version: 1,
-    minApp: '0.1.20',
+    minApp: '0.1.21',
     sha: '65d4baeb0b22',
     summary: {
       en: 'Describe how to move, rename and delete documents, sections and workspaces while keeping companion directories, links and path lists consistent.',
@@ -246,7 +246,7 @@ export const SOFTWARE_PROMPT_VERSION = 9;
 export const SOFTWARE_PROMPT_CHANGELOG: readonly ProtocolRelease[] = [
   {
     version: 9,
-    minApp: '0.1.20',
+    minApp: '0.1.21',
     sha: '3fc75c311198',
     summary: {
       en: 'Rewritten as numbered chapters in plain prose. Explains how Iris delivers session context and requires the full focused document before any work. Project guidance takes precedence. Labels are replaced by a rule to preserve unknown metadata. Moving, renaming and deleting documents follows a new on-demand guide.',
@@ -255,7 +255,7 @@ export const SOFTWARE_PROMPT_CHANGELOG: readonly ProtocolRelease[] = [
   },
   {
     version: 8,
-    minApp: '0.1.20',
+    minApp: '0.1.21',
     sha: '010e0fc8ada3',
     summary: {
       en: 'Read project settings guidance on demand. Only requested toolbar edits are covered by default.',
@@ -264,7 +264,7 @@ export const SOFTWARE_PROMPT_CHANGELOG: readonly ProtocolRelease[] = [
   },
   {
     version: 7,
-    minApp: '0.1.20',
+    minApp: '0.1.21',
     sha: '73b530ddf016',
     summary: {
       en: 'Name an untitled focused document with a clear topic on first full read. During consultation, update only the title.',
@@ -273,7 +273,7 @@ export const SOFTWARE_PROMPT_CHANGELOG: readonly ProtocolRelease[] = [
   },
   {
     version: 6,
-    minApp: '0.1.20',
+    minApp: '0.1.21',
     sha: '0ebe5b1162f3',
     summary: {
       en: 'Configure project toolbar commands on request, including restart behavior for Iris terminals.',
@@ -282,7 +282,7 @@ export const SOFTWARE_PROMPT_CHANGELOG: readonly ProtocolRelease[] = [
   },
   {
     version: 5,
-    minApp: '0.1.20',
+    minApp: '0.1.21',
     sha: '0c9494999ac5',
     summary: {
       en: 'Register review outputs in artifacts.txt. Quick Access and artifacts use project-relative paths and whole-line comments.',
