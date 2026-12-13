@@ -45,6 +45,8 @@ import { createPlatformServices, type PlatformServices } from './platform';
 import { buildSpawnEnv, injectTerminalHintEnv, validateDimensions } from './pty-utils';
 import { isUsableTerminalViewport } from '@shared/terminal/viewport-size';
 import { childEnvironment } from './platform/child-env';
+import { isProcessAlive } from './platform/process-tree';
+import { setTimeout as delay } from 'node:timers/promises';
 import { logger } from './logger';
 import { mainT } from './i18n';
 import { normalizedIdleThresholdMs, SessionActivityController } from './terminal/session-activity';
@@ -97,6 +99,9 @@ const REPLAY_NUDGE_QUIET_MS = 20;
 const REPLAY_NUDGE_CAP_MS = 150;
 /** Allow node-pty's exit event a bounded window after requesting PTY closure. */
 const PTY_EXIT_WAIT_MS = 2000;
+// Restart must confirm both the shell and clients exited. Give graceful
+// shutdown more time without slowing down normal tab and window closes.
+const COMMAND_RESTART_WAIT_MS = 5000;
 
 interface OutputQuietResult {
   sawOutput: boolean;
@@ -160,6 +165,7 @@ export interface CreateSessionInput {
 export interface CreateCommandSessionInput
   extends Omit<CreateSessionInput, 'agentId' | 'docPath' | 'workspacePath'> {
   actionIndex: number;
+  actionId?: string;
   description: string;
   command: string;
 }
@@ -183,6 +189,7 @@ export class TerminalSessionManager extends EventEmitter {
   private readonly spawnFn: PtySpawnFn;
   private readonly platform: PlatformServices;
   private readonly ptyExitWaitMs: number;
+  private readonly restartWaitMs: number;
   private readonly spawnEnvSource: () => Record<string, string | undefined>;
   private shutdownPromise: Promise<void> | null = null;
   private shuttingDown = false;
@@ -211,6 +218,7 @@ export class TerminalSessionManager extends EventEmitter {
       };
     }
     this.ptyExitWaitMs = options?.ptyExitWaitMs ?? PTY_EXIT_WAIT_MS;
+    this.restartWaitMs = options?.ptyExitWaitMs ?? COMMAND_RESTART_WAIT_MS;
     this.spawnEnvSource = options?.spawnEnv ?? (() => childEnvironment.resolve(process.env));
   }
 
@@ -226,10 +234,13 @@ export class TerminalSessionManager extends EventEmitter {
     return this.createConfiguredSession(input, agent);
   }
 
-  /** Start one project toolbar command as a fresh project-root hub PTY. */
-  createCommandSession(input: CreateCommandSessionInput): TerminalSessionInfo {
+  /** Start an independent interactive PTY, or a dedicated foreground run. */
+  createCommandSession(
+    input: CreateCommandSessionInput,
+    replacement?: { id: string; previous?: string },
+  ): TerminalSessionInfo {
     const launcher: AgentConfig = {
-      id: `project-action:${input.actionIndex}`,
+      id: `project-action:${input.actionId ?? input.actionIndex}`,
       label: input.description,
       command: input.command,
     };
@@ -244,10 +255,89 @@ export class TerminalSessionManager extends EventEmitter {
         rows: input.rows,
       },
       launcher,
+      replacement,
     );
   }
 
-  private createConfiguredSession(input: CreateSessionInput, agent: AgentConfig): TerminalSessionInfo {
+  commandSession(root: string, id: string): TerminalSessionInfo | undefined {
+    return this.list().find(info => info.projectRoot === root && info.toolbarCommand?.id === id);
+  }
+
+  reconcileCommands(scope: ProjectScope, ids: ReadonlySet<string>): void {
+    for (const record of this.sessions.values()) {
+      const info = record.info;
+      if (info.projectRoot === scope.root && info.projectGeneration === scope.generation &&
+          info.toolbarCommand && !ids.has(info.toolbarCommand.id)) {
+        this.emitStateChanged(record, { toolbarCommand: undefined });
+      }
+    }
+  }
+
+  /** Keep the old mirror until a new PTY actually exists. Never use ordinary
+   * close completion as proof of exit: that path may dispose after timeout. */
+  async restartCommandSession(
+    input: CreateCommandSessionInput & { actionId: string },
+    expected: string | null,
+    verify: () => Promise<void>,
+  ): Promise<TerminalSessionInfo> {
+    const id = input.actionId;
+    const current = this.commandSession(input.projectRoot, id);
+    const old = current && this.sessions.get(current.id);
+    const assertOwner = (): void => {
+      const bound = this.commandSession(input.projectRoot, id);
+      if ((bound?.id ?? null) !== expected || bound?.closing || this.shuttingDown ||
+          (bound && bound.projectGeneration !== input.projectGeneration)) {
+        throw new Error(mainT('projectSettings.runChanged'));
+      }
+    };
+    assertOwner();
+    if (!old) return this.createCommandSession(input, { id });
+    if (old.info.restarting) throw new Error(mainT('projectSettings.runChanged'));
+    this.emitStateChanged(old, { restarting: true });
+    try {
+      if (old.pty) {
+        let clients: number[] = [];
+        try {
+          clients = await this.platform.processTree.clients?.(old.info.pid) ?? [];
+        } catch {
+          if (old.pty) throw new Error(mainT('projectSettings.stopUnconfirmed'));
+        }
+        await verify();
+        assertOwner();
+        old.pendingClients = [...new Set([...(old.pendingClients ?? []), ...clients])];
+      }
+      const deadline = performance.now() + this.restartWaitMs;
+      if (old.pty && !(await this.stopPty(old, this.restartWaitMs))) throw new Error(mainT('projectSettings.stopUnconfirmed'));
+      while (old.pendingClients?.length) {
+        // Once a PID disappears never check it again, even on a later retry.
+        old.pendingClients = old.pendingClients.filter(isProcessAlive);
+        if (!old.pendingClients.length) break;
+        const remaining = deadline - performance.now();
+        if (remaining <= 0) throw new Error(mainT('projectSettings.stopUnconfirmed'));
+        await delay(Math.min(40, remaining));
+        assertOwner();
+      }
+      await verify();
+      assertOwner();
+      let next: TerminalSessionInfo;
+      try {
+        next = this.createCommandSession(input, { id, previous: old.info.id });
+      } catch (error) {
+        throw new Error(mainT('projectSettings.stoppedButFailed', {
+          reason: error instanceof Error ? error.message : String(error),
+        }), { cause: error });
+      }
+      await this.destroySession(old, 'command-restarted');
+      return next;
+    } finally {
+      if (this.sessions.has(old.info.id) && !old.info.closing) this.emitStateChanged(old, { restarting: false });
+    }
+  }
+
+  private createConfiguredSession(
+    input: CreateSessionInput, agent: AgentConfig,
+    replacement?: { id: string; previous?: string },
+  ): TerminalSessionInfo {
     if (this.shuttingDown) {
       throw new TerminalSessionError('ManagerClosing', 'Terminal manager is shutting down.');
     }
@@ -287,7 +377,7 @@ export class TerminalSessionManager extends EventEmitter {
     }
 
     const host = this.platform.shell.resolve(env);
-    const args = this.platform.shell.interactiveArgs(host, agent.command);
+    const args = this.platform.shell.interactiveArgs(host, agent.command, !!replacement);
 
     let pty: IPty;
     try {
@@ -314,8 +404,13 @@ export class TerminalSessionManager extends EventEmitter {
     }
 
     const sessionId = randomUUID();
+    const previous = replacement?.previous ? this.sessions.get(replacement.previous)?.info : undefined;
     const info: TerminalSessionInfo = {
       id: sessionId,
+      ...(replacement && {
+        toolbarCommand: { id: replacement.id, command: agent.command },
+        ...(previous && { replacesSessionId: previous.id, toolbarPositionAt: previous.toolbarPositionAt ?? previous.createdAt }),
+      }),
       docPath: input.docPath,
       // Keep the owning workspace on document sessions so an external delete
       // can move the live session to the correct hub without losing scope.
@@ -405,7 +500,17 @@ export class TerminalSessionManager extends EventEmitter {
       processState: 'running',
       closePromise: null,
     };
-    this.sessions.set(sessionId, managed);
+    if (replacement?.previous) {
+      // Match the renderer's replacement order on reload and gap recovery.
+      const entries = [...this.sessions];
+      this.sessions.clear();
+      for (const [key, value] of entries) {
+        if (key === replacement.previous) this.sessions.set(sessionId, managed);
+        this.sessions.set(key, value);
+      }
+    } else {
+      this.sessions.set(sessionId, managed);
+    }
 
     observePtyErrors(pty, (error) => {
       logger.error('session', `PTY stream failed sid=${sessionId} windowId=${this.windowId}`, error);
@@ -501,6 +606,7 @@ export class TerminalSessionManager extends EventEmitter {
     }
     this.emitStateChanged(managed, {
       docPath,
+      toolbarCommand: undefined,
       workspacePath: managed.info.workspacePath,
       ...(managed.info.orphanedDocPath === undefined
         ? {}
@@ -1085,18 +1191,17 @@ export class TerminalSessionManager extends EventEmitter {
     }));
   }
 
-  private async destroySessionNow(
-    managed: SessionRecord,
-    reason: SessionDestroyedPayload['reason'],
-  ): Promise<void> {
+  private stopPty(managed: SessionRecord, timeoutMs = this.ptyExitWaitMs): Promise<boolean> {
+    // Manual close and a toolbar restart can race. Issue a single close.
+    return managed.stopPromise ??= this.stopPtyNow(managed, timeoutMs);
+  }
+
+  private async stopPtyNow(managed: SessionRecord, timeoutMs: number): Promise<boolean> {
     const sid = managed.info.id;
-
-    this.flushPendingEmitBeforeLifecycleChange(managed);
-    managed.activity.dispose();
-
     const pty = managed.pty;
     if (pty) {
-      const exited = this.waitForPtyExit(pty);
+      const exited = this.waitForPtyExit(pty, timeoutMs);
+      let requestFailed = false;
       if (!this.platform.capabilities.supportsConpty && this.platform.processTree) {
         try {
           // Preserve the existing non-ConPTY process-group cleanup.
@@ -1112,12 +1217,28 @@ export class TerminalSessionManager extends EventEmitter {
         pty.kill();
       } catch (err) {
         logger.warn('session', `kill failed sid=${sid}`, err);
+        requestFailed = true;
       }
-      if (!(await exited.promise)) {
+      const confirmed = await exited.promise;
+      // Retry only failed requests. A slow ConPTY close must not be issued twice.
+      if (!confirmed && requestFailed) delete managed.stopPromise;
+      if (!confirmed) {
         logger.warn('session', `pty exit timed out sid=${sid} pid=${managed.info.pid}`);
       }
       exited.dispose();
+      return confirmed;
     }
+    return true;
+  }
+
+  private async destroySessionNow(
+    managed: SessionRecord,
+    reason: SessionDestroyedPayload['reason'],
+  ): Promise<void> {
+    const sid = managed.info.id;
+    this.flushPendingEmitBeforeLifecycleChange(managed);
+    managed.activity.dispose();
+    if (managed.pty) await this.stopPty(managed);
 
     for (const d of managed.disposables) {
       try {
@@ -1146,7 +1267,7 @@ export class TerminalSessionManager extends EventEmitter {
     this.emit('sessionDestroyed', event);
   }
 
-  private waitForPtyExit(pty: IPty): { promise: Promise<boolean>; dispose: () => void } {
+  private waitForPtyExit(pty: IPty, timeoutMs: number): { promise: Promise<boolean>; dispose: () => void } {
     let disposable: IDisposable | null = null;
     let timer: NodeJS.Timeout | null = null;
     let settled = false;
@@ -1162,7 +1283,7 @@ export class TerminalSessionManager extends EventEmitter {
       resolvePromise(exited);
     };
     disposable = pty.onExit(() => settle(true));
-    timer = setTimeout(() => settle(false), this.ptyExitWaitMs);
+    timer = setTimeout(() => settle(false), timeoutMs);
     return {
       promise,
       dispose: () => {

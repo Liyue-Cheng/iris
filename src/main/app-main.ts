@@ -15,7 +15,8 @@
  * window here in the winning main process — VS Code's one-main-process model.
  */
 import { app, autoUpdater, BrowserWindow, dialog, Notification, screen, session as electronSession, shell } from 'electron';
-import { dirname, isAbsolute, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { CommandTrustStore } from './command-trust';
 import { statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -142,6 +143,8 @@ app.on('second-instance', (_event, argv, workingDirectory) => {
 // ProjectManager + TerminalSessionManager are per-window (see window-context.ts):
 // each window binds one project and owns its own watcher + PTY pool.
 const settingsManager = new SettingsManager(new JsonStore(settingsFilePath()));
+// Machine-local, main-process-only record of remembered project commands.
+const commandTrust = new CommandTrustStore(join(appDataDir(), 'command-trust.json'));
 
 /** Build a window's per-window managers, wire its broadcasts, register it. */
 function createWindowContext(win: BrowserWindow, initialRoot: string | null): WindowContext {
@@ -186,6 +189,7 @@ function createWindowContext(win: BrowserWindow, initialRoot: string | null): Wi
     () => ctx.projectScope,
     () => ctx.outputAttachment,
     win,
+    commandTrust,
   );
   ctx = {
     win,
@@ -362,7 +366,7 @@ const appUpdater = createAppUpdater(
         // The installer can still fail to launch. Preserve all backends until
         // its successful quit reaches before-quit; only save/freeze here.
         persistOpenRoots(settingsManager);
-        await settingsManager.flush();
+        await Promise.all([settingsManager.flush(), commandTrust.flush()]);
         if (!unchanged()) throw new Error('Window changed while preparing update install');
         updateCloseApproved = true;
       },
@@ -596,6 +600,7 @@ function createWindow(initialRoot: string | null): BrowserWindow | null {
 
 app.whenReady().then(async () => {
   const source = await settingsManager.initialize();
+  await commandTrust.load(settingsManager.legacyCommandTrustRoots());
   await initializeMainI18n(settingsManager.get().locale, app.getLocale());
   settingsManager.on('settingsChanged', ({ settings }) => {
     void initializeMainI18n(settings.locale, app.getLocale());
@@ -628,7 +633,7 @@ app.whenReady().then(async () => {
     log: (message, error) => logger.warn('notification', message, error),
   });
 
-  registerIpcHandlers(settingsManager);
+  registerIpcHandlers(settingsManager, commandTrust);
   registerIpcHandler(CHANNELS.NOTIFICATION_SHOW, (event, payload: unknown): DesktopNotificationShowResult => {
     const window = BrowserWindow.fromWebContents(event.sender);
     const request = parseNotificationRequest(payload);
@@ -761,7 +766,7 @@ app.on('before-quit', (event) => {
     },
     commit: async () => {
       persistOpenRoots(settingsManager);
-      await settingsManager.flush();
+      await Promise.all([settingsManager.flush(), commandTrust.flush()]);
       if (!unchanged()) throw new Error('Window changed while preparing application quit');
       isQuitting = true;
       await Promise.all(contexts.map((ctx) => shutdownWindowContext(ctx)));

@@ -14,20 +14,7 @@
  */
 import { promises as fs } from 'node:fs';
 import { logger } from './logger';
-
-/** Errors meaning "this file system cannot hard-link here", not "target taken". */
-const LINK_UNSUPPORTED = new Set([
-  'EXDEV',
-  'EPERM',
-  'EACCES',
-  'ENOTSUP',
-  'EOPNOTSUPP',
-  'ENOSYS',
-  'EMLINK',
-  'EINVAL',
-  'EISDIR',
-  'UNKNOWN',
-]);
+import { hardLinkUnavailable } from './atomic-write';
 
 export class TargetExistsError extends Error {
   readonly code = 'EEXIST';
@@ -56,7 +43,7 @@ export async function renameNoReplace(from: string, to: string): Promise<'link' 
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code ?? '';
     if (code === 'EEXIST') throw new TargetExistsError(to);
-    if (code === 'ENOENT' || !LINK_UNSUPPORTED.has(code)) throw err;
+    if (!hardLinkUnavailable(err)) throw err;
     logger.info('project', `hard link unavailable (${code}); moving ${from} -> ${to} by checked rename`);
     if (await pathExists(to)) throw new TargetExistsError(to);
     await fs.rename(from, to);

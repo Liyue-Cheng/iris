@@ -207,9 +207,7 @@ async function settleRun(
 
 function projectManager(): ProjectManager {
   return {
-    softwarePromptState: vi.fn(async () => ({
-      project: { text: '', source: 'default', configured: false, error: null },
-    })),
+    projectPromptText: vi.fn(async () => ''),
     readDoc: vi.fn(async (path: string) => ({ path, raw: '# Focus' })),
   } as unknown as ProjectManager;
 }
@@ -658,11 +656,7 @@ describe('IrisAgentSessionManager v2 timeline', () => {
         expect((await manager.list(scope)).sessions[0]?.pause?.reason).toBe('provider');
       });
       document += '\nLatest requirement before continuing.';
-      const promptState = await project.softwarePromptState();
-      vi.mocked(project.softwarePromptState).mockResolvedValue({
-        ...promptState,
-        project: { ...promptState.project, text: 'Latest project rule.' },
-      });
+      vi.mocked(project.projectPromptText).mockResolvedValue('Latest project rule.');
 
       await manager.retry(scope, created.id);
       const resume = workers[1]!.last('resume');
@@ -672,6 +666,8 @@ describe('IrisAgentSessionManager v2 timeline', () => {
         .toEqual(afterTools ? ['user', 'assistant', 'tool'] : ['user']);
       const prompt = historyText(resume.history.messages[0]!.content);
       expect(prompt).toContain('<iris-software>');
+      expect(prompt).toContain('.iris/settings-protocol.md');
+      expect(prompt).not.toContain('onRepeat');
       expect(prompt).toContain('<iris-project>\nLatest project rule.\n</iris-project>');
       expect(prompt).toContain('<iris-anchor kind="document" path=".iris/issue/task.md">');
       expect(prompt).toContain('Only propose a plan.');

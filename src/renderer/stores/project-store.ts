@@ -1524,11 +1524,22 @@ export const projectStore = {
   async followMovedDocs(scope: ProjectScope, moves: readonly DocMove[]): Promise<void> {
     if (!this.isActionCurrent(scope)) return;
     const byFrom = new Map(moves.map((move) => [move.from, move.to]));
-    // A second window may have received keystrokes during the disk commit.
-    // Never discard that draft to follow a watcher notification.
-    retireDocumentView((path) => byFrom.has(path), true);
-    const draft = editorStore.get();
-    if (draft && byFrom.has(draft.path)) return;
+    // Capture even keystrokes not yet reported by the editor, before any
+    // await can send a late save or a watcher refresh to the old path.
+    const selected = selectedPathForView(state.view);
+    const nextDraft = selected && byFrom.get(selected);
+    const carried = selected && nextDraft && editorStore.followMovedDraft(selected, nextDraft);
+    if (carried) {
+      const view = state.view;
+      if (view.kind === 'doc') setState({ view: { ...view, path: nextDraft } });
+      if (view.kind === 'collection') setState({ view: {
+        ...view, selectedPath: nextDraft, workspacePath: workspaceOf(nextDraft) ?? view.workspacePath,
+      } });
+    } else {
+      retireDocumentView((path) => byFrom.has(path), true);
+      const draft = editorStore.get();
+      if (draft && byFrom.has(draft.path)) return;
+    }
     moveReadingPositions(scope.root, moves);
     for (const [key, path] of collectionSelectionByScope) {
       const next = byFrom.get(path);
@@ -1539,6 +1550,13 @@ export const projectStore = {
       }
     }
     const intentBefore = navigationIntent;
+    if (carried) {
+      await Promise.all([
+        requestScan(scope, { reason: 'command' }),
+        editorStore.handleDiskChange(nextDraft, () => readDocFromDisk(nextDraft)),
+      ]);
+      return;
+    }
     await requestScan(scope, { reason: 'command' });
     if (moves.length === 0 || !this.isActionCurrent(scope) || navigationIntent !== intentBefore) return;
     const view = state.view;

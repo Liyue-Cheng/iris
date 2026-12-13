@@ -117,12 +117,12 @@ export const projectISA: Record<string, InstructionDefinition> = {
 
   'project-command.run': {
     meta: {
-      description: 'Run a trusted project toolbar action in Iris or a system terminal',
+      description: 'Run a remembered or just-confirmed project toolbar action in Iris or a system terminal',
       category: 'system',
-      resourceIdentifier: (payload: { actionIndex: number }) => [
+      resourceIdentifier: (payload: { actionIndex: number; actionId?: string }) => [
         projectScopeRead(),
         'project:settings',
-        `project-command:${payload.actionIndex}`,
+        `project-command:${payload.actionId ?? payload.actionIndex}`,
       ],
       schedulingStrategy: 'read-write',
       priority: 5,
@@ -131,7 +131,6 @@ export const projectISA: Record<string, InstructionDefinition> = {
     executor: 'ipc',
     config: { channel: CHANNELS.PROJECT_COMMAND_RUN, projectScoped: true },
     commit: async (result: ProjectCommandRunResult) => {
-      projectSettingsStore.markTrusted();
       if (result.kind === 'iris') acceptSessionRecord(result.session);
     },
   },

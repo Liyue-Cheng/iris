@@ -111,8 +111,10 @@ export const sessionStore = {
     ) {
       return;
     }
-    const sessions = state.sessions.some(session => session.id === info.id)
-      ? state.sessions.map(session => session.id === info.id ? info : session)
+    const replaces = (session: TerminalSessionInfo): boolean =>
+      session.id === info.id || session.id === info.replacesSessionId;
+    const sessions = state.sessions.some(replaces)
+      ? state.sessions.map(session => replaces(session) ? info : session)
       : [...state.sessions, info];
     setState({ scope, sessions });
   },

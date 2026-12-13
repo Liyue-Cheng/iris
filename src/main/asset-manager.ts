@@ -20,7 +20,7 @@ import { mainT } from './i18n';
 import { writeFileAtomic } from './atomic-write';
 import { readDocumentText } from './document-read';
 import { IRIS_DIR, companionAssetPath, parseDocPath } from '@shared/layout';
-import { ARTIFACTS_FILE, appendPath, removePath, parsePathList, pathKey, resolveInputPath, resolveStoredPath, storedPathFor, isInside as within } from './path-list';
+import { ARTIFACTS_FILE, appendPath, matchesListName, removePath, parsePathList, pathKey, resolveInputPath, resolveStoredPath, storedPathFor, isInside as within } from './path-list';
 import { childSegments, listDirectory } from './quick-access-manager';
 
 interface MarkdownNode {
@@ -87,7 +87,7 @@ export class AssetManager {
     try {
       const entries = await fs.readdir(directoryAbs, { withFileTypes: true });
       for (const entry of entries) {
-        if (entry.name.toLowerCase() === ARTIFACTS_FILE) continue;
+        if (matchesListName(entry.name, ARTIFACTS_FILE)) continue;
         if (!entry.isFile() && !entry.isDirectory()) continue;
         const abs = join(directoryAbs, entry.name);
         const key = pathKey(abs);
@@ -129,7 +129,7 @@ export class AssetManager {
       const first = refs[0];
       if (!first) continue;
       const managed = isInside(directoryAbs, target);
-      if (!managed || dirname(target) !== directoryAbs || basename(target).toLowerCase() === ARTIFACTS_FILE) continue;
+      if (!managed || dirname(target) !== directoryAbs || matchesListName(basename(target), ARTIFACTS_FILE)) continue;
       let stat: Awaited<ReturnType<typeof fs.stat>> | null = null;
       try {
         stat = await fs.lstat(target);
@@ -250,22 +250,41 @@ export class AssetManager {
     return { children, total: listing.total };
   }
 
-  async createFolder(root: string, doc: string, name: string, source?: string): Promise<void> {
-    await this.requireDocument(root, doc);
+  async createFolder(
+    root: string, doc: string, name: string, source?: string,
+    publish: (commit: () => Promise<void>) => Promise<void> = commit => commit(),
+  ): Promise<void> {
     const directory = resolveInside(root, companionPath(doc));
-    await requireSafeDirectoryIfPresent(root, directory);
     const leaf = source ? basename(source) : name.trim();
     if (!leaf || /[\\/:*?"<>|\x00-\x1f]|[. ]$/.test(leaf) || leaf.toLowerCase() === ARTIFACTS_FILE) throw invalidTarget();
-    if (source) {
-      const stat = await fs.lstat(source);
-      const real = await fs.realpath(source);
-      const dest = join(await fs.realpath(dirname(directory)), basename(directory));
-      if (!isAbsolute(source) || !stat.isDirectory() || within(real, dest) || within(dest, real)) throw invalidTarget();
-    }
     const target = join(directory, leaf);
-    await fs.mkdir(directory, { recursive: true });
-    await fs.mkdir(target); // exclusive: never merge an import into an existing folder
-    if (!source) return;
+    const checkDestination = async () => {
+      const { stat } = await this.requireDocument(root, doc);
+      await requireSafeDirectoryIfPresent(root, directory);
+      const existing = await fs.lstat(target).catch(err => {
+        if (!isNotFound(err)) throw err;
+        return null;
+      });
+      if (existing) {
+        throw Object.assign(new Error(mainT('error.assetFolderExists', { name: leaf })), { code: 'EEXIST' });
+      }
+      return stat;
+    };
+    if (!source) return publish(async () => {
+      await checkDestination();
+      await fs.mkdir(directory, { recursive: true });
+      await fs.mkdir(target);
+    });
+
+    const owner = await checkDestination();
+    const sourceStat = await fs.lstat(source);
+    const real = await fs.realpath(source);
+    const dest = join(await fs.realpath(dirname(directory)), basename(directory));
+    if (!isAbsolute(source) || !sourceStat.isDirectory() || within(real, dest) || within(dest, real)) throw invalidTarget();
+
+    // Keep partial copies outside the .iris tree and off the project write
+    // queue. Only publish the completed tree, on the same volume, under lock.
+    const staging = await fs.mkdtemp(join(root, '.iris-import-'));
     const created: string[] = [];
     async function copyTree(from: string, to: string): Promise<void> {
       for (const child of await fs.readdir(from, { withFileTypes: true })) {
@@ -280,14 +299,24 @@ export class AssetManager {
         } else throw invalidTarget();
       }
     }
-    try { await copyTree(source, target); }
+    try {
+      await copyTree(real, staging);
+      await publish(async () => {
+        const current = await checkDestination();
+        if (owner.dev !== current.dev || owner.ino !== current.ino) {
+          throw new AssetError('WriteFailed', mainT('error.assetOwnerChanged', { path: doc }));
+        }
+        await fs.mkdir(directory, { recursive: true });
+        await fs.rename(staging, target);
+      });
+    }
     catch (err) {
       for (const path of created.reverse()) {
         const stat = await fs.lstat(path).catch(() => null);
         if (stat?.isDirectory()) await fs.rmdir(path).catch(() => {});
         else if (stat?.isFile()) await fs.unlink(path).catch(() => {});
       }
-      await fs.rmdir(target).catch(() => {});
+      await fs.rmdir(staging).catch(() => {});
       throw err;
     }
   }
@@ -340,7 +369,7 @@ export class AssetManager {
     async function count(folder: string): Promise<number> {
       let total = 0;
       for (const entry of await fs.readdir(folder, { withFileTypes: true })) {
-        if (folder === directory && entry.name.toLowerCase() === ARTIFACTS_FILE) continue;
+        if (folder === directory && matchesListName(entry.name, ARTIFACTS_FILE)) continue;
         total += entry.isDirectory() ? await count(join(folder, entry.name)) : 1;
       }
       return total;
@@ -355,7 +384,7 @@ export class AssetManager {
   private async requireDocument(
     projectRoot: string,
     docPath: string,
-  ): Promise<{ abs: string }> {
+  ): Promise<{ abs: string; stat: import('node:fs').Stats }> {
     const portable = docPath.replace(/\\/g, '/');
     if (!parseDocPath(portable) || !isIrisDocFileName(portable)) {
       throw new AssetError('InvalidPayload', mainT('error.assetNotIrisDocument', { path: docPath }));
@@ -368,7 +397,7 @@ export class AssetManager {
     const real = await fs.realpath(abs).catch(() => null);
     if (!real) throw new AssetError('ReadFailed', mainT('error.assetDocumentResolve', { path: docPath }));
     resolveInside(await fs.realpath(projectRoot), real);
-    return { abs };
+    return { abs, stat };
   }
 }
 
@@ -386,7 +415,7 @@ function classify(root: string, doc: string, absolute: string, kind: string | nu
   if (!within(join(root, IRIS_DIR), absolute)) return { origin: 'project' as const, projectPath };
   const companion = join(root, companionPath(doc));
   if (within(companion, absolute) && pathKey(companion) !== pathKey(absolute) &&
-      pathKey(join(companion, ARTIFACTS_FILE)) !== pathKey(absolute)) {
+      !(pathKey(dirname(absolute)) === pathKey(companion) && matchesListName(basename(absolute), ARTIFACTS_FILE))) {
     return { origin: 'resource' as const, projectPath, markdownUrl: markdownUrlFor(doc, projectPath) };
   }
   if (kind !== 'directory' && pathKey(join(root, doc)) !== pathKey(absolute) &&
@@ -538,7 +567,11 @@ function sanitizeStem(name: string): string {
 async function allocateUniqueName(directory: string, stem: string, extension: string): Promise<string> {
   for (let index = 0; index < 10000; index += 1) {
     const suffix = index === 0 ? '' : `-${index + 1}`;
-    const candidate = join(directory, `${stem}${suffix}${extension}`);
+    const name = `${stem}${suffix}${extension}`;
+    // Reserve it even before the first registration, including names that
+    // become equivalent only after sanitizing the stem or extension.
+    if (name.toLowerCase() === ARTIFACTS_FILE) continue;
+    const candidate = join(directory, name);
     if (!(await pathExists(candidate))) return candidate;
   }
   throw new AssetError('WriteFailed', mainT('error.assetUniqueName', { name: stem }));

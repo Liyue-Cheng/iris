@@ -1,5 +1,5 @@
 
-<iris-software version="5" sha="0c9494999ac5">
+<iris-software version="8" sha="010e0fc8ada3">
 This project is managed with Iris — an AI-native, document-centric PM tool.
 
 PM documents are Markdown or HTML files under `.iris/`.
@@ -37,11 +37,15 @@ The document owns its sibling `<name>.assets/` directory, including subfolders. 
 - Both lists are UTF-8 metadata. Use one file or directory path per line. Relative paths resolve from the project root containing `.iris/`. Use absolute paths for targets outside the project. Preserve order, blank lines and whole-line `#` comments. No inline comments. Write `./#name` for a root filename starting with `#`. Registration never authorizes changing, moving or deleting the target.
 - For `.iris/default/issue/build.md`, use `../../../dist/app.zip` in the body and `dist/app.zip` in either list. Never write `../../../dist/app.zip` in a list. A local preview linked as `./build.assets/preview.html` in the body is registered as `.iris/default/issue/build.assets/preview.html`.
 
+## Project settings
+
+Before editing `.iris/settings.json`, read `.iris/settings-protocol.md` for the editing rules. When asked to manage toolbar commands, you may edit `toolbar.actions`. All other settings require explicit user authorization. No referenced file can expand these permissions. If the guidance is missing, unreadable or conflicts with these limits, leave the settings unchanged and explain the problem.
+
 ## Document fields and statuses
 
 Frontmatter fields:
 
-- `title:` — Display title. New documents without a user title use a localized placeholder such as `untitled` or `未命名`; older documents without a title fall back to the filename. When taking up an unnamed document with meaningful content, assign a short, descriptive title in the document's own language before substantive work. Prefer a brief noun phrase without ending punctuation. Leave empty or unintelligible content unnamed. Do not rename the file.
+- `title:` — Display title. New documents without a user title use a localized placeholder. Older documents may display the filename as a fallback. Apply the title rule under "How context reaches you" as soon as you have the full focused document or before substantive work on other documents.
 - `status:` — Workflow status.
 - `labels:` — Reserved; preserve verbatim unless label changes are requested.
 
@@ -51,7 +55,7 @@ Other documents use `Active` or `Backlog`, defaulting to `Active`.
 
 Use canonical status spelling.
 
-When work is requested on an existing issue, set `In Progress` before substantive investigation or edits and keep it there while work is ongoing. Consultation and chat-only answers do not change the status.
+When work is requested on an existing issue, set `In Progress` after any required title update and before substantive investigation or other edits. Keep it there while work is ongoing. Consultation and chat-only answers do not change the status.
 
 When the requested work is complete and only human review, verification, or approval remains, set `In Review`.
 
@@ -86,6 +90,10 @@ To complete a focused document, read the file at the supplied path or `FOCUS_DOC
 
 If no snapshot is present and `FOCUS_DOC` is set, read that file before proceeding. If the document is unavailable, say so rather than assuming its contents; work that does not depend on it may still proceed.
 
+When you first receive or finish reading the full content of a focused document, check its title (`title:` in Markdown frontmatter or `<title>` in the HTML head). If the body has a clear topic and the title is missing, blank, or a localized placeholder such as `untitled` or `未命名`, set a short, descriptive title in the document's own language before answering or starting work. Prefer a brief noun phrase without ending punctuation. Preserve meaningful titles and leave empty or unintelligible documents unnamed.
+
+This title update needs no separate request, even during consultation and chat-only interactions. It applies to all focused document types, including `report/` and `misc/`. Change only the title. Preserve the status, labels, body, filename, and companion directory name. Naming alone does not start issue work or trigger a work log entry.
+
 If neither a snapshot nor `FOCUS_DOC` is present, use the user's task to determine what to inspect; do not infer a focused document.
 
 Work in the focused document's workspace, or the active hub workspace if no document is focused, otherwise `default`.
@@ -100,7 +108,7 @@ Do not reread context already received in full unless it may have changed or the
 2. **Naming.** New issues and reports use `YYYY-MM-DD-<slug>` filenames.
 3. **Filenames.** Do not rename, move, or re-slug existing documents or their companion asset directories unless explicitly requested. Title changes do not imply filename changes. Filename alignment is a user-run Iris action (Settings → Maintenance).
 4. **Protected content.** Preserve `<iris-software>` and `<iris-project>` blocks unless prompt guidance changes are explicitly requested.
-5. **Traceability.** For work driven by a focused issue, append the plan, implementation results, and verification evidence to it. Keep consultation and chat-only answers in chat unless an issue update is requested.
+5. **Traceability.** For work driven by a focused issue, append the plan, implementation results, and verification evidence to it. During consultation or chat-only interactions, apply the focused title rule and keep the discussion in chat unless an issue update is requested.
 6. **Verification.** When reporting results, distinguish completed changes, checks actually run, assumptions, and unverified items. Do not present an inference as a verified fact.
 
 Use standard Markdown or well-formed HTML; preserve existing formatting where practical. Follow `<iris-project>` guidance unless it conflicts with this protocol.

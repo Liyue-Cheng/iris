@@ -86,7 +86,7 @@ const runtimes = [
 
 for (const runtime of runtimes) {
   describe.skipIf(!runtime.available)(`${runtime.name} project root resolution`, () => {
-    const focus = '.iris/default/issue/定位.md';
+    const focus = '.iris/default/issue/定位 untitled.md';
     let root: string;
     let hookCwd: string;
     let script: string;
@@ -122,6 +122,7 @@ for (const runtime of runtimes) {
     it.each(['plain', 'agy'])('uses the session project root instead of hook cwd (%s)', (mode) => {
       const output = run(mode, { root, focus });
       expect(output).toContain(`project root: ${root}; focused document: ${focus}`);
+      expect(output).toContain(`<iris-focus path="${focus}">`);
       expect(output).toContain('Correct project document / 正确文档');
       expect(output).not.toContain('Decoy document');
     });
@@ -151,11 +152,13 @@ describe('focus-context completeness reminder', () => {
     ['PowerShell', FOCUS_CONTEXT_SCRIPT],
     ['POSIX', POSIX_FOCUS_CONTEXT_SCRIPT],
   ])('asks for the full content ahead of the focused document (%s)', (_name, script) => {
-    const reminder = script.indexOf('Completing missing context is not rereading');
+    const reminder = script.indexOf('obtain its full content before any analysis, answer or edit');
     expect(reminder).toBeGreaterThan(-1);
     expect(reminder).toBeLessThan(script.lastIndexOf('<iris-focus path='));
-    expect(script).toContain('truncated, folded, or stored separately');
-    expect(script).toContain('read the full content');
+    expect(script).toContain('truncated, folded or separately stored content');
+    expect(script).toContain('read the file at FOCUS_DOC');
+    expect(script).toContain('tell the user and wait for their direction');
+    expect(script).not.toContain('substantive analysis');
     expect(script).not.toContain('do not re-read content already injected');
   });
 });

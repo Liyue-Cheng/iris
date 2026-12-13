@@ -423,8 +423,10 @@ export function Segmented<T extends string>({
   value,
   options,
   onChange,
+  ariaLabel,
 }: {
   value: T;
+  ariaLabel?: string;
   options: Array<{ value: T; label: string; hint?: string }>;
   onChange: (v: T) => void;
 }): JSX.Element {
@@ -437,7 +439,8 @@ export function Segmented<T extends string>({
     // segments, the selected segment filled edge to edge (no inner pill).
     <div
       role="radiogroup"
-      aria-labelledby={labelId}
+      aria-label={ariaLabel}
+      aria-labelledby={ariaLabel ? undefined : labelId}
       className={cn(CONTROL_BOX, 'inline-flex w-[var(--control-width,auto)] items-stretch divide-x divide-foreground/15 overflow-hidden bg-muted transition-colors')}
     >
       {options.map((o) => {

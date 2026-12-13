@@ -69,12 +69,18 @@ vi.mock('./settings-manager', async () => {
       });
       update = vi.fn();
       flush = vi.fn(async () => {});
+      legacyCommandTrustRoots = () => [];
     },
     settingsFilePath: () => '', appDataDir: () => '',
     projectRootsForStartup: () => ['project-a', 'project-b'],
   };
 });
 vi.mock('./persistence', () => ({ JsonStore: class {} }));
+// Startup must never read or write a real authorization file from a test.
+vi.mock('./command-trust', () => ({ CommandTrustStore: class {
+  load = async () => {};
+  flush = async () => {};
+} }));
 vi.mock('./project-manager', () => ({ ProjectManager: class { close = vi.fn(async () => {}); } }));
 vi.mock('./git-manager', () => ({ GitManager: class { close = vi.fn(async () => {}); } }));
 vi.mock('./terminal-session-manager', () => ({ TerminalSessionManager: class {

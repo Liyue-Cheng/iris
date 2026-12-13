@@ -1,0 +1,3 @@
+.iris/default/issue/2026-12-13-协议管理通用化与设置协议独立化.assets/protocols-zh.png
+.iris/default/issue/2026-12-13-协议管理通用化与设置协议独立化.assets/difference-zh.png
+.iris/default/issue/2026-12-13-协议管理通用化与设置协议独立化.assets/difference-en.png

@@ -88,7 +88,8 @@ function snapshot(description: string): ProjectSettingsSnapshot {
     exists: true,
     diagnostics: [],
     error: null,
-    trusted: false,
+    commandTrust: [{ digest: 'd'.repeat(64), remembered: false }],
+    trustAvailable: true,
   };
 }
 
@@ -99,6 +100,16 @@ beforeEach(() => {
 });
 
 describe('project settings store scope boundary', () => {
+  it('takes command authorization only from main-process snapshots of the current project', () => {
+    const scope = { root: 'p', generation: 3 };
+    projectScopeState.set(scope);
+    projectSettingsStore.install(snapshot('new'), scope);
+    const remembered = { ...snapshot('new'), commandTrust: [{ digest: 'd'.repeat(64), remembered: true }] };
+    projectSettingsStore.handleSnapshot(remembered, { ...scope, generation: 1 });
+    expect(projectSettingsStore.get().snapshot?.commandTrust[0]?.remembered).toBe(false);
+    projectSettingsStore.handleSnapshot(remembered, scope);
+    expect(projectSettingsStore.get().snapshot?.commandTrust[0]?.remembered).toBe(true);
+  });
   it('hydrates settings for a restored active project scope', async () => {
     const scope = { root: 'E:\\project-a', generation: 1 };
     const invoke = vi.fn().mockResolvedValue(snapshot('restored'));

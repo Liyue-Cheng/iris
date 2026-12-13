@@ -55,6 +55,8 @@ export const CHANNELS = {
    *  settings viewer (content behind the freshness badges). */
   SOFTWARE_PROMPT_PREVIEW: 'software-prompt:preview',
   SOFTWARE_PROMPT_SYNC_ENTRY: 'software-prompt:sync-entry',
+  /** Restore one standalone protocol guide after the user reviewed its revision. */
+  GUIDE_PROTOCOL_RESTORE: 'guide-protocol:restore',
   PROMPT_SYNC_ALL: 'prompt:sync-all',
   PROMPT_ENTRY_ADD: 'prompt:entry-add',
   PROMPT_ENTRY_REMOVE: 'prompt:entry-remove',
@@ -64,6 +66,13 @@ export const CHANNELS = {
   PROJECT_SETTINGS_GET: 'project-settings:get',
   PROJECT_SETTINGS_UPDATE_TOOLBAR: 'project-settings:update-toolbar',
   PROJECT_COMMAND_RUN: 'project-command:run',
+  /** Resolve what a toolbar command would launch and issue a confirmation token. */
+  PROJECT_COMMAND_PREPARE: 'project-command:prepare',
+  /** Revoke one remembered command, or all of the active project's. */
+  PROJECT_COMMAND_TRUST_REVOKE: 'project-command:trust-revoke',
+  /** Machine-level list of projects with remembered commands. */
+  COMMAND_TRUST_LIST: 'command-trust:list',
+  COMMAND_TRUST_CLEAR: 'command-trust:clear',
   /** UI helper: reveal a path in the system file manager. */
   SHELL_REVEAL: 'shell:reveal',
   /** UI helper: open a path with its operating-system default application. */
@@ -256,6 +265,8 @@ export const EVENTS = {
   STRUCTURE_CHANGE: 'evt:structure:change',
   FS_IRIS_CHANGED: 'evt:fs:iris-changed',
   PROMPT_CHANGED: 'evt:prompt:changed',
+  /** Remembered project commands changed for one project root. */
+  COMMAND_TRUST_CHANGED: 'evt:command-trust:changed',
   GIT_CHANGED: 'evt:git:changed',
   SERVICE_HEALTH_CHANGED: 'evt:service:health-changed',
   SESSION_OUTPUT: 'evt:session:output',

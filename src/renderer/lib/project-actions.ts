@@ -81,6 +81,16 @@ function recordPromptHealth(scope: ProjectScope, promptState: SoftwarePromptStat
 }
 
 function notifyCompatibility(scope: ProjectScope, state: SoftwarePromptState): void {
+  for (const guide of state.guideProtocols) {
+    if (guide.state === 'ok' || guide.state === 'newer') continue;
+    notify({
+      dedupeKey: `guide-protocol:${guide.id}:${scope.root}`,
+      level: 'info',
+      scope,
+      title: translate('settings.guideProtocolAttention'),
+      message: [translate('settings.guideProtocolHelp', { path: guide.path }), guide.error].filter(Boolean).join('\n'),
+    });
+  }
   const message = compatibilityMessage(state);
   if (!message) return;
   notify({
@@ -93,11 +103,17 @@ function notifyCompatibility(scope: ProjectScope, state: SoftwarePromptState): v
   });
 }
 
+function canCheckPrompts(scope: ProjectScope): boolean {
+  const { scan } = projectStore.get();
+  return sameProjectScope(scope, projectScopeState.get()) && !!scan?.hasIris &&
+    !scan.layoutError && scan.workspaces.length > 0;
+}
+
 async function checkPromptProjection(scope: ProjectScope): Promise<SoftwarePromptState | null> {
-  if (!sameProjectScope(scope, projectScopeState.get())) return null;
+  if (!canCheckPrompts(scope)) return null;
   const isCurrent = promptRequests.begin(scope);
   const outcome = await attemptAction(() => loadPromptState(scope));
-  if (!isCurrent()) return null;
+  if (!isCurrent() || !canCheckPrompts(scope)) return null;
   if (outcome.status === 'ok') {
     recordPromptHealth(scope, outcome.value);
     return outcome.value;
@@ -134,8 +150,7 @@ export async function confirmPromptSync(state: SoftwarePromptState, only?: strin
 
 /**
  * Open-time prompt check. Reads only: reports a newer Iris and, when a sync
- * would change anything, asks the user. Nothing is written without that
- * confirmation — not even a pure protocol upgrade.
+ * would change entries or settings, asks the user before writing them.
  */
 export async function offerPromptProjectionRepair(): Promise<void> {
   const scope = projectStore.get().scope;
@@ -143,7 +158,7 @@ export async function offerPromptProjectionRepair(): Promise<void> {
   const promptState = await checkPromptProjection(scope);
   if (!promptState) return;
   const stillCurrent = (): boolean =>
-    sameProjectScope(scope, projectScopeState.get()) && !projectScopeState.isSwitching();
+    canCheckPrompts(scope) && !projectScopeState.isSwitching();
   if (!stillCurrent()) return;
   notifyCompatibility(scope, promptState);
   if (!promptRepairable(promptState)) return;

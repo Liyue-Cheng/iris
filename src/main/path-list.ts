@@ -6,14 +6,21 @@ import type { PathListEntry, WorkspaceQuickAccess } from '@shared/types';
 export const ARTIFACTS_FILE = 'artifacts.txt';
 export const QUICK_ACCESS_FILE = 'quick-access.txt';
 
+// Keep discovery in sync with reads through the canonical list name. On
+// case-sensitive hosts a differently cased file can be an unrelated resource.
+export function matchesListName(name: string, canonical: string): boolean {
+  return name === canonical || ((process.platform === 'win32' || process.platform === 'darwin') &&
+    name.toLowerCase() === canonical);
+}
+
 // Only these two locations have list semantics. A nested artifacts.txt in
 // an imported directory is a resource, not another index.
 export function isPathListFile(file: string): boolean {
   const parts = file.split('/');
-  if (parts.length === 3 && parts[2] === QUICK_ACCESS_FILE) {
+  if (parts.length === 3 && matchesListName(parts[2]!, QUICK_ACCESS_FILE)) {
     return isValidWorkspacePath(parts.slice(0, 2).join('/'));
   }
-  return parts.length >= 5 && parts.at(-1) === ARTIFACTS_FILE &&
+  return parts.length >= 5 && matchesListName(parts.at(-1)!, ARTIFACTS_FILE) &&
     parts.findIndex(part => part.toLowerCase().endsWith('.assets')) === parts.length - 2 &&
     !!parseDocPath(parts.slice(0, -1).join('/'));
 }

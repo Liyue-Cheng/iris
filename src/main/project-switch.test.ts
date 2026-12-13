@@ -56,7 +56,8 @@ function projectSettings(description = 'toolbar action'): ProjectSettingsSnapsho
     exists: true,
     diagnostics: [],
     error: null,
-    trusted: false,
+    commandTrust: [{ digest: 'd'.repeat(64), remembered: false }],
+    trustAvailable: true,
   };
 }
 

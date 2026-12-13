@@ -92,7 +92,7 @@ describe('prompt version management', () => {
   });
 
   it('a confirmed sync restores hand edits', async () => {
-    const edited = (await readAgents()).replace('Folder semantics', 'My own semantics');
+    const edited = (await readAgents()).replace('Workspaces and Directory Structure', 'My own semantics');
     await fs.writeFile(join(dir, 'AGENTS.md'), edited, 'utf8');
     expect((await pm.softwarePromptState()).entries[0]?.state).toBe('modified');
     await pm.syncAllPromptEntries();

@@ -20,6 +20,9 @@ export interface SessionRecord {
   recorder: TerminalFlightRecorder;
   processState: TerminalProcessState;
   closePromise: Promise<void> | null;
+  stopPromise?: Promise<boolean>;
+  /** A failed stop must not let a still-running client escape on retry. */
+  pendingClients?: number[];
   /** OSC 7501 records, present only for commands configured to report. */
   programStatusTracker?: ProgramStatusTracker;
 }

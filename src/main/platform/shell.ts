@@ -18,10 +18,10 @@ function windowsShell(env: Record<string, string | undefined>): ShellSpec {
 export function createShellService(platform: NodeJS.Platform): ShellService {
   return {
     resolve: (env) => platform === 'win32' ? windowsShell(env) : posixShell(env),
-    interactiveArgs: (shell, command) => {
+    interactiveArgs: (shell, command, exitAfterCommand = false) => {
       if (shell.kind === 'powershell') return shell.executable === 'cmd.exe'
-        ? (command ? ['/k', command] : [])
-        : (command ? ['-NoLogo', '-NoExit', '-Command', command] : ['-NoLogo']);
+        ? (command ? [exitAfterCommand ? '/c' : '/k', command] : [])
+        : (command ? ['-NoLogo', ...(exitAfterCommand ? [] : ['-NoExit']), '-Command', command] : ['-NoLogo']);
       return command ? ['-ilc', command] : ['-il'];
     },
     commandArgs: (shell, command) => shell.kind === 'powershell'

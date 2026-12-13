@@ -12,6 +12,7 @@ import { runProjectAction } from './action-runtime';
 import { translate } from '@renderer/i18n';
 import { sessionCloseOutcome, type SessionCloseOutcome } from './session-close-outcome';
 import { DEFAULT_WORKSPACE_PATH } from '@shared/layout';
+import { focusTerminalAfter } from './terminal-focus';
 
 function initialTerminalDims(scope: TerminalLayoutScope): { cols: number; rows: number } {
   return getLastTerminalDims(projectStore.get().scan?.projectRoot, scope);
@@ -20,9 +21,9 @@ function initialTerminalDims(scope: TerminalLayoutScope): { cols: number; rows: 
 async function performOpenSession(
   docPath: string | null,
   agentId: string,
-  workspacePath?: string | null,
-  isCurrent: () => boolean = () => true,
-): Promise<void> {
+  workspacePath: string | null | undefined,
+  isCurrent: () => boolean,
+): Promise<string | undefined> {
   // Flush first so the spawned agent reads the current document bytes.
   if (!(await editorStore.flushBeforeSwitch('before-external-action'))) return;
   if (!isCurrent()) return;
@@ -49,14 +50,14 @@ async function performOpenSession(
     cols,
     rows,
   });
-  if (isCurrent()) await projectStore.activateSession(created.id);
+  return created.id;
 }
 
 async function performOpenWorkspaceSession(
   workspacePath: string,
   agentId: string,
   isCurrent: () => boolean,
-): Promise<void> {
+): Promise<string | undefined> {
   if (!(await editorStore.flushBeforeSwitch('before-external-action'))) return;
   if (!isCurrent()) return;
   const navigated = workspacePath === DEFAULT_WORKSPACE_PATH
@@ -83,17 +84,30 @@ async function performOpenWorkspaceSession(
     cols,
     rows,
   });
-  if (isCurrent()) await projectStore.activateSession(created.id);
+  return created.id;
 }
 
-async function runSessionOpen(
+async function runTerminalAction(
   dedupeKey: string,
-  operation: (isCurrent: () => boolean) => Promise<void>,
+  target: string | ((inProject: () => boolean) => Promise<string | undefined>),
+  options?: { reveal?: boolean },
 ): Promise<void> {
   await runProjectAction(
     { title: translate('errors.sessionOpenFailed'), dedupeKey, concurrency: 'independent' },
-    operation,
+    (inProject) => focusTerminalAfter(async (current) => {
+      // Independent opens may finish in either order. Keep both sessions,
+      // but never navigate back to an older one over a newer user gesture.
+      const id = typeof target === 'string' ? target : await target(inProject);
+      if (!id || !inProject() || !current()) return;
+      return await projectStore.activateSession(id, options) ? id : undefined;
+    }),
   );
+}
+
+/** Let the navigation transaction commit the selection only after it can
+ * leave the current view. A refused activation must not change the pane. */
+export async function activateTerminalSession(sessionId: string, options?: { reveal?: boolean }): Promise<void> {
+  await runTerminalAction(`session:activate:${sessionId}`, sessionId, options);
 }
 
 export async function openSession(
@@ -101,14 +115,14 @@ export async function openSession(
   agentId: string,
   workspacePath?: string | null,
 ): Promise<void> {
-  await runSessionOpen(
+  await runTerminalAction(
     `session:open:${docPath ?? 'root'}:${agentId}`,
     (isCurrent) => performOpenSession(docPath, agentId, workspacePath, isCurrent),
   );
 }
 
 export async function openWorkspaceSession(workspacePath: string, agentId: string): Promise<void> {
-  await runSessionOpen(
+  await runTerminalAction(
     `session:open:${workspacePath}:${agentId}`,
     (isCurrent) => performOpenWorkspaceSession(workspacePath, agentId, isCurrent),
   );

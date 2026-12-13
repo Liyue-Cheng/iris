@@ -16,6 +16,7 @@ import {
 } from './agent-injection';
 import { logger } from './logger';
 import { createPlatformServices } from './platform';
+import * as processTree from './platform/process-tree';
 import { TerminalSessionManager, type CreateSessionInput, type PtySpawnFn } from './terminal-session-manager';
 
 afterEach(() => {
@@ -114,6 +115,128 @@ async function spawnEnvFor(
   if (!capturedEnv) throw new Error('PTY spawn did not capture an environment');
   return capturedEnv;
 }
+
+describe('dedicated project toolbar terminals', () => {
+  const input = {
+    actionId: 'dev', actionIndex: 0, description: 'Dev', command: 'npm run dev',
+    projectRoot: process.cwd(), projectGeneration: 1, cols: 90, rows: 24,
+  };
+  const verify = async () => {};
+
+  it('leaves a running terminal alone if client enumeration fails', async () => {
+    const first = controllablePty();
+    const platform = createPlatformServices('win32');
+    platform.processTree.clients = vi.fn().mockRejectedValue(new Error('unavailable'));
+    const spawn = vi.fn<PtySpawnFn>(() => first.pty);
+    const manager = new TerminalSessionManager(fakeSettingsManager(), { platform, spawnFn: spawn });
+    const old = await manager.restartCommandSession(input, null, verify);
+    await expect(manager.restartCommandSession(input, old.id, verify)).rejects.toThrow();
+    expect(first.pty.kill).not.toHaveBeenCalled();
+    expect(spawn).toHaveBeenCalledOnce();
+    expect(manager.get(old.id)?.restarting).toBe(false);
+    first.emitExit();
+    await manager.shutdown();
+  });
+
+  it('allows a graceful exit after the ordinary two-second close timeout', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const first = controllablePty();
+    vi.mocked(first.pty.kill).mockImplementation(() => { setTimeout(() => first.emitExit(), 2600); });
+    const spawn = vi.fn<PtySpawnFn>(() => fakePty()).mockReturnValueOnce(first.pty);
+    const manager = new TerminalSessionManager(fakeSettingsManager(), {
+      platform: createPlatformServices('win32'), spawnFn: spawn, processTreeKillFn: null,
+    });
+    const old = await manager.restartCommandSession(input, null, verify);
+    const run = manager.restartCommandSession(input, old.id, verify);
+    await vi.advanceTimersByTimeAsync(2700);
+    expect((await run).replacesSessionId).toBe(old.id);
+    expect(spawn).toHaveBeenCalledTimes(2);
+    await manager.shutdown();
+  });
+
+  it('blocks on a live client, then retries without waiting on a previously exited PID', async () => {
+    const platform = createPlatformServices('win32');
+    platform.processTree.clients = vi.fn().mockResolvedValue([123, 456]);
+    const alive = vi.spyOn(processTree, 'isProcessAlive').mockImplementation(pid => pid === 456);
+    const spawn = vi.fn<PtySpawnFn>(() => fakePty());
+    const manager = new TerminalSessionManager(fakeSettingsManager(), { platform, spawnFn: spawn, ptyExitWaitMs: 20 });
+    const old = await manager.restartCommandSession(input, null, verify);
+    await expect(manager.restartCommandSession(input, old.id, verify)).rejects.toThrow();
+    expect(spawn).toHaveBeenCalledOnce();
+    alive.mockImplementation(pid => pid === 123);
+    expect((await manager.restartCommandSession(input, old.id, verify)).replacesSessionId).toBe(old.id);
+    expect(alive.mock.calls.filter(([pid]) => pid === 123)).toHaveLength(1);
+    expect(spawn).toHaveBeenCalledTimes(2);
+    await manager.shutdown();
+  });
+
+  it('waits for exit, retains the slot across reordering and ignores a late exit', async () => {
+    const first = controllablePty();
+    const spawn = vi.fn<PtySpawnFn>(() => fakePty()).mockReturnValueOnce(first.pty);
+    const manager = new TerminalSessionManager(fakeSettingsManager(), {
+      spawnFn: spawn, platform: createPlatformServices('win32'), processTreeKillFn: null, ptyExitWaitMs: 500,
+    });
+    const old = await manager.restartCommandSession(input, null, verify);
+    const separate = manager.createCommandSession(input);
+    expect(spawn.mock.calls[0]?.[1]).not.toContain('-NoExit');
+    expect(spawn.mock.calls[0]?.[1]).not.toContain('/k');
+    const run = manager.restartCommandSession({ ...input, actionIndex: 3, command: 'changed' }, old.id, verify);
+    await vi.waitFor(() => expect(first.pty.kill).toHaveBeenCalledOnce());
+    expect(spawn).toHaveBeenCalledTimes(2);
+    expect(manager.get(old.id)?.restarting).toBe(true);
+    first.emitExit();
+    const next = await run;
+    first.emitExit();
+    expect(next).toMatchObject({ replacesSessionId: old.id, toolbarCommand: { id: 'dev', command: 'changed' } });
+    expect(manager.list().map(s => s.id)).toEqual([next.id, separate.id]);
+    expect(manager.get(next.id)?.state).toBe('idle');
+    await manager.shutdown();
+  });
+
+  it('fails closed on timeout, keeps the previous output and allows a retry after late exit', async () => {
+    const first = controllablePty();
+    const spawn = vi.fn<PtySpawnFn>(() => fakePty()).mockReturnValueOnce(first.pty);
+    const manager = new TerminalSessionManager(fakeSettingsManager(), { spawnFn: spawn, processTreeKillFn: null, ptyExitWaitMs: 1 });
+    const old = await manager.restartCommandSession(input, null, verify);
+    first.emitData('first output');
+    await expect(manager.restartCommandSession(input, old.id, verify)).rejects.toThrow();
+    expect(manager.list()).toHaveLength(1);
+    expect(spawn).toHaveBeenCalledOnce();
+    first.emitExit();
+    const replay = await manager.prepareReplay(old.id, 90, 24);
+    expect(Buffer.from(replay!.data, 'base64').toString()).toContain('first output');
+    await manager.restartCommandSession(input, old.id, verify);
+    expect(spawn).toHaveBeenCalledTimes(2);
+    await manager.shutdown();
+  });
+
+  it.each(['manual close', 'reanchor', 'remove', 'settings revision', 'failed spawn'])(
+    'does not replace an invalidated session after %s', async reason => {
+      const first = controllablePty();
+      const spawn = vi.fn<PtySpawnFn>(() => { throw new Error('spawn failed'); }).mockReturnValueOnce(first.pty);
+      const manager = new TerminalSessionManager(fakeSettingsManager(), {
+        spawnFn: spawn, processTreeKillFn: null, ptyExitWaitMs: 500,
+      });
+      const old = await manager.restartCommandSession(input, null, verify);
+      let invalid = false;
+      const run = manager.restartCommandSession(input, old.id, async () => {
+        if (invalid) throw new Error('settings changed');
+      });
+      await vi.waitFor(() => expect(first.pty.kill).toHaveBeenCalledOnce());
+      invalid = reason === 'settings revision';
+      const close = reason === 'manual close' ? manager.closeSession(old.id) : undefined;
+      if (reason === 'reanchor') manager.reanchor(old.id, 'other.md');
+      if (reason === 'remove') manager.reconcileCommands({ root: input.projectRoot, generation: 1 }, new Set());
+      first.emitExit();
+      await expect(run).rejects.toThrow();
+      await close;
+      expect(first.pty.kill).toHaveBeenCalledOnce();
+      expect(spawn).toHaveBeenCalledTimes(reason === 'failed spawn' ? 2 : 1);
+      if (reason !== 'manual close') expect(manager.get(old.id)?.state).toBe('exited');
+      await manager.shutdown();
+    },
+  );
+});
 
 describe('session input bytes', () => {
   it('writes high-bit legacy mouse coordinates and UTF-8 text to the PTY unchanged', async () => {

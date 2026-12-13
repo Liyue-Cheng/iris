@@ -57,6 +57,7 @@ import {
   isLucideIconName,
 } from '@renderer/components/ui/lucide-dynamic-icon';
 import { runProjectToolbarAction } from '@renderer/lib/project-command-actions';
+import { preserveTerminalFocus } from '@renderer/lib/terminal-focus';
 import { alertDialog } from '@renderer/components/ui/confirm-dialog';
 import { useLeftPanePrefs, type LeftPaneMode } from '@renderer/lib/left-pane-prefs';
 import { useSettings } from '@renderer/stores/settings-store';
@@ -116,7 +117,7 @@ export function ProjectToolbarActions(): JSX.Element | null {
       className="flex min-w-7 flex-1 items-center justify-end gap-1 overflow-hidden"
     >
       {visible.map((action, index) => (
-        <Tooltip key={`${index}:${action.icon}:${action.description}`}>
+        <Tooltip key={action.id ?? `legacy:${index}`}>
           <TooltipTrigger asChild>
             <Button
               variant="ghost"
@@ -133,7 +134,10 @@ export function ProjectToolbarActions(): JSX.Element | null {
               )}
             </Button>
           </TooltipTrigger>
-          <TooltipContent>{action.description}</TooltipContent>
+          <TooltipContent>
+            {action.description}
+            {action.onRepeat === 'restart' && ` · ${t('projectSettings.restart')}`}
+          </TooltipContent>
         </Tooltip>
       ))}
       {overflow.length > 0 && (
@@ -153,17 +157,22 @@ export function ProjectToolbarActions(): JSX.Element | null {
             </TooltipTrigger>
             <TooltipContent>{t('projectSettings.moreActions')}</TooltipContent>
           </Tooltip>
-          <DropdownMenuContent align="start" className="max-w-80">
+          <DropdownMenuContent align="start" className="max-w-80" onCloseAutoFocus={preserveTerminalFocus}>
             {overflow.map((action, overflowIndex) => {
               const index = visibleCount + overflowIndex;
               return (
                 <DropdownMenuItem
-                  key={`${index}:${action.icon}:${action.description}`}
+                  key={action.id ?? `legacy:${index}`}
+                  aria-label={action.description}
                   disabled={pendingIndex !== null || !isLucideIconName(action.icon)}
                   onClick={() => void run(index)}
                 >
-                  <LucideDynamicIcon name={action.icon} className="h-4 w-4" />
+                  {pendingIndex === index ? <Loader2 className="h-4 w-4 animate-spin" /> :
+                    <LucideDynamicIcon name={action.icon} className="h-4 w-4" />}
                   <span className="truncate">{action.description}</span>
+                  {action.onRepeat === 'restart' && (
+                    <span className="ml-auto text-xs text-muted-foreground">{t('projectSettings.restartShort')}</span>
+                  )}
                 </DropdownMenuItem>
               );
             })}

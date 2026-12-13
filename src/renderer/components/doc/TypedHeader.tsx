@@ -144,7 +144,7 @@ function StatusEditor({
   return (
     <DropdownMenu open={interactive && open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
-        <button type="button" aria-label={t('editor.status')}>
+        <button type="button" className="rounded-sm" aria-label={t('editor.status')}>
           {badge}
         </button>
       </DropdownMenuTrigger>
@@ -208,7 +208,7 @@ export function TypedHeader({
   const settings = useSettings();
   const bodyAlign = settings?.behavior.editorBodyAlign ?? 'center';
   const showConflict =
-    session.conflict !== null && (settings?.behavior.editorConflictPolicy ?? 'ask') === 'ask';
+    session.conflict !== null && (session.movedDraft || (settings?.behavior.editorConflictPolicy ?? 'ask') === 'ask');
   const column = cn(
     'px-6',
     fluid

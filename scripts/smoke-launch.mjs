@@ -24,9 +24,15 @@ const htmlCheck = process.argv[3] === '--html-preview';
 const sectionDragCheck = process.argv[3] === '--section-drag';
 const readingCheck = process.argv[3] === '--reading-position';
 const watcherCheck = process.argv[3] === '--file-watcher';
+const commandCheck = process.argv[3] === '--project-commands';
+const protocolCheck = process.argv[3] === '--settings-protocol';
+const focusCheck = process.argv[3] === '--keyboard-focus';
 // Opt into the normal Electron graphics path for desktop paint regressions.
 const systemGpu = process.argv.slice(4).includes('--system-gpu');
 const probeNames = {
+  '--keyboard-focus': 'smoke-keyboard-focus.cjs',
+  '--project-commands': 'smoke-project-commands.cjs',
+  '--settings-protocol': 'smoke-settings-protocol.cjs',
   '--html-preview': 'smoke-html-preview.cjs',
   '--section-drag': 'smoke-section-drag.cjs',
   '--reading-position': 'smoke-reading-position.cjs',
@@ -67,6 +73,9 @@ if (documentCheck) {
     mkdirSync(join(profile, namespace), { recursive: true });
     writeFileSync(join(profile, namespace, 'settings.json'), JSON.stringify({
       version: 1,
+      ...(focusCheck && { locale: 'en-US', agents: [{ id: 'focus', label: 'Focus', command: 'node input.cjs' }] }),
+      ...(commandCheck && { locale: process.env.IRIS_COMMAND_LOCALE || 'zh-CN' }),
+      ...(protocolCheck && { locale: process.env.IRIS_PROTOCOL_LOCALE || 'zh-CN' }),
       behavior: { restoreProjectsOnStartup: true },
       project: { openRoots: [fixtureRoot] },
     }));
@@ -137,7 +146,7 @@ BrowserWindow.prototype.show = function () {};
 app.on('browser-window-created', (_event, win) => {
   primaryWindowId ??= win.id;
   const contents = win.webContents;
-  if (${readingCheck || watcherCheck}) {
+  if (${readingCheck || watcherCheck || commandCheck || focusCheck || protocolCheck}) {
     // A never-presented Chromium surface can suspend animation frames on Windows.
     // This transparent, non-activating window still performs actual layout.
     win.setSkipTaskbar(true);

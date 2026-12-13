@@ -60,6 +60,19 @@ beforeEach(() => {
 afterEach(() => { healthStore.clear(); clearNotifications(); vi.restoreAllMocks(); });
 
 describe('error ownership and recovery', () => {
+  it('skips open-time and watcher prompt checks in an uninitialized directory', async () => {
+    projectStore.handleOpened({ scope: scopeB, sessions: [], scan: {
+      projectRoot: scopeB.root, projectName: 'ordinary', hasIris: false,
+      layoutError: null, workspaces: [], scannedAt: 1,
+    } });
+    await projectActions.offerPromptProjectionRepair();
+    await projectActions.refreshPromptProjectionHealth();
+    expect(mocks.invoke).not.toHaveBeenCalled();
+    expect(mocks.dispatch).not.toHaveBeenCalled();
+    expect(healthStore.get()).toHaveLength(0);
+    expect(getNotifications()).toHaveLength(0);
+  });
+
   for (const [name, start] of [
     ['terminal list', () => hydrateSessions()],
     ['Agent list', () => hydrateIrisAgentSessions()],

@@ -69,6 +69,38 @@ describe('atomic file paths', () => {
     expect((await fs.readdir(root)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
   });
 
+  it('publishes a new file without overwriting a late creator', async () => {
+    const target = join(root, 'guide.md');
+    await expect(writeFileAtomic(target, 'replacement', {
+      createOnly: true,
+      beforeReplace: () => fs.writeFile(target, 'concurrent creation'),
+    })).rejects.toMatchObject({ code: 'EEXIST' });
+    expect(await fs.readFile(target, 'utf8')).toBe('concurrent creation');
+    expect(await fs.readdir(root)).toEqual(['guide.md']);
+  });
+
+  it('falls back to exclusive creation on volumes without links, including a racing writer', async () => {
+    vi.spyOn(fs, 'link').mockRejectedValue(Object.assign(new Error('no links'), { code: 'ENOTSUP' }));
+    const target = join(root, 'guide.md');
+    await writeFileAtomic(target, 'first', { createOnly: true });
+    await expect(writeFileAtomic(target, 'second', { createOnly: true })).rejects.toMatchObject({ code: 'EEXIST' });
+    expect(await fs.readFile(target, 'utf8')).toBe('first');
+    expect(await fs.readdir(root)).toEqual(['guide.md']);
+  });
+
+  it('retries only cleanup after publishing a guide', async () => {
+    const target = join(root, 'guide.md');
+    const link = vi.spyOn(fs, 'link');
+    const unlink = vi.spyOn(fs, 'unlink').mockRejectedValueOnce(Object.assign(new Error('busy'), { code: 'EBUSY' }));
+    const validateBeforeReplace = vi.fn(async () => {});
+    await writeFileAtomic(target, 'first', { createOnly: true, validateBeforeReplace });
+    expect(link).toHaveBeenCalledOnce();
+    expect(validateBeforeReplace).toHaveBeenCalledOnce();
+    expect(unlink).toHaveBeenCalledTimes(2);
+    expect(await fs.readdir(root)).toEqual(['guide.md']);
+    expect(await fs.readFile(target, 'utf8')).toBe('first');
+  });
+
   it('creates collision-free sibling files for concurrent writes', async () => {
     const targets = Array.from({ length: 32 }, (_, index) => join(root, `file-${index}.md`));
 

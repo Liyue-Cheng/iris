@@ -42,11 +42,6 @@ export const projectSettingsStore = {
     setState({ scope, snapshot, loading: false, error: snapshot.error });
   },
 
-  markTrusted(): void {
-    if (!state.snapshot) return;
-    setState({ snapshot: { ...state.snapshot, trusted: true } });
-  },
-
   async refresh(scope = projectScopeState.get()): Promise<void> {
     if (!scope) {
       this.reset(null);

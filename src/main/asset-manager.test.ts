@@ -24,6 +24,19 @@ afterEach(async () => {
 });
 
 describe('AssetManager', () => {
+  it.each(['artifacts.txt', 'Artifacts.TXT', '.artifacts-.txt'])('reserves the missing index when importing %s', async name => {
+    const file = { docPath, name, mimeType: 'text/plain', bytes: Buffer.from('output.md\n') };
+    const first = await assets.import(dir, file);
+    expect(first.name.toLowerCase()).toBe('artifacts-2.txt');
+    expect((await assets.import(dir, file)).name.toLowerCase()).toBe('artifacts-3.txt');
+    const listing = await assets.list(dir, docPath);
+    expect(listing.artifacts).toEqual([]);
+    expect(listing.assets).toHaveLength(2);
+    expect(await assets.managedFileCount(dir, docPath)).toBe(2);
+    expect(await fs.readFile(join(dir, first.path))).toEqual(file.bytes);
+    await expect(fs.stat(join(dir, listing.directoryPath, 'artifacts.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
   it('continues listing when an enumerated file disappears and preserves its missing reference', async () => {
     const assetDir = join(dir, '.iris/default/issue/测试 文档.assets');
     await fs.mkdir(assetDir);

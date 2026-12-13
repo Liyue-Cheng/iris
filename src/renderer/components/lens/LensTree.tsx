@@ -97,7 +97,8 @@ import { cn } from '@renderer/lib/utils';
 import { docDisplayTitle, isActiveIssue, shouldShowLensStatusBadge } from '@renderer/lib/doc-utils';
 import { useLensPrefs, type LensSort } from '@renderer/stores/lens-prefs';
 import { useSettings } from '@renderer/stores/settings-store';
-import { openWorkspaceSession } from '@renderer/lib/session-actions';
+import { activateTerminalSession, openWorkspaceSession } from '@renderer/lib/session-actions';
+import { preserveTerminalFocus } from '@renderer/lib/terminal-focus';
 import { openIrisAgent } from '@renderer/lib/iris-agent-actions';
 import { closeProjectedSession } from '@renderer/lib/session-projection-actions';
 import { isActiveDocumentStatus } from '@shared/document-status';
@@ -992,7 +993,7 @@ function NewWorkspaceSessionButton({
           <Plus className="h-3.5 w-3.5" />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="max-h-80 w-64 overflow-y-auto">
+      <DropdownMenuContent onCloseAutoFocus={preserveTerminalFocus} align="end" className="max-h-80 w-64 overflow-y-auto">
         <DropdownMenuLabel className="max-w-52 truncate">{t('layout.workspaceFallback', { name: label })}</DropdownMenuLabel>
         {irisAgentEnabled && (
           <DropdownMenuItem
@@ -1045,7 +1046,7 @@ function WorkspaceContextMenu({
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
-      <ContextMenuContent className="w-56">
+      <ContextMenuContent className="w-56" onCloseAutoFocus={preserveTerminalFocus}>
         <ContextMenuLabel className="truncate">{label}</ContextMenuLabel>
         <ContextMenuSub>
           <ContextMenuSubTrigger disabled={!hasLaunchers}>
@@ -1167,10 +1168,12 @@ function WorkspaceSessionList({
               <button
                 type="button"
                 onClick={() => {
+                  if (s.kind === 'terminal') {
+                    void activateTerminalSession(s.id);
+                    return;
+                  }
                   if (scope) sessionViewStore.select(scope, hubKey, s.key);
-                  if (s.kind === 'terminal') void projectStore.activateSession(s.id);
-                  else if (workspacePath === DEFAULT_WORKSPACE_PATH) void projectStore.selectRoot();
-                  else void projectStore.selectWorkspace(workspacePath);
+                  selectHub(workspacePath);
                 }}
                 className={cn(
                   'flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm leading-tight',

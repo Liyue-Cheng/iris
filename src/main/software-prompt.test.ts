@@ -24,7 +24,7 @@ describe('software prompt block', () => {
       `<iris-software version="${SOFTWARE_PROMPT_VERSION}" sha="${softwarePromptSha(SOFTWARE_PROMPT_TEMPLATE)}">\n`,
     )).toBe(true);
     const parsed = parseSoftwareBlock(block);
-    expect(parsed?.body).toContain('Folder semantics');
+    expect(parsed?.body).toContain('## 1. Workspaces and Directory Structure');
     expect(parsed?.attrs.version).toBe(String(SOFTWARE_PROMPT_VERSION));
     expect(classifySoftwareBlock(block)).toEqual({ state: 'ok', diskVersion: SOFTWARE_PROMPT_VERSION });
   });
@@ -89,7 +89,7 @@ describe('software prompt block', () => {
     const twice = upsertSoftwareBlock(once.text);
     expect(twice).toEqual({ text: once.text, action: 'unchanged', previousVersion: SOFTWARE_PROMPT_VERSION });
 
-    const drifted = once.text.replace('Folder semantics', 'Changed by hand');
+    const drifted = once.text.replace('Workspaces and Directory Structure', 'Changed by hand');
     expect(classifySoftwareBlock(drifted).state).toBe('modified');
     const restored = upsertSoftwareBlock(drifted);
     expect(restored.action).toBe('updated');
@@ -169,42 +169,68 @@ describe('software prompt invariants', () => {
     for (const status of [...ISSUE_STATUSES, ...REPORT_STATUSES]) {
       expect(SOFTWARE_PROMPT_TEMPLATE).toContain(`\`${status}\``);
     }
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('one unchecked GFM task');
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('Use standard Markdown');
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('<name>.assets/');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('as an unchecked task (`- [ ] …`)');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('into its Todo panel');
     expect(SOFTWARE_PROMPT_TEMPLATE).toContain('`<name>.assets/artifacts.txt`');
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('`quick-access.txt`');
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('from the project root containing');
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('`../../../dist/app.zip` in the body and `dist/app.zip` in either list');
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('A workspace-root `quick-access.txt`');
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('proactively register');
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('never deletes external targets');
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('Removing a reference does not authorize deleting its asset');
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('Write PM results');
-    expect(SOFTWARE_PROMPT_TEMPLATE).not.toContain('Never create a new file');
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('entry file');
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('`labels:` — Reserved; preserve verbatim');
-    expect(SOFTWARE_PROMPT_TEMPLATE).not.toContain('feeds the filter chips');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('`.iris/<workspace>/quick-access.txt`');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('these paths resolve from the project root');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('as `../../../dist/app.zip` in its body but lists it as `dist/app.zip`');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('`.iris/settings-protocol.md`');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('`toolbar.actions`');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain("every other setting requires the user's explicit authorization");
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('`.iris/document-operations-protocol.md`');
+    expect(SOFTWARE_PROMPT_TEMPLATE).not.toContain('onRepeat');
+    expect(SOFTWARE_PROMPT_TEMPLATE).not.toContain('npm run dev');
+    expect(SOFTWARE_PROMPT_TEMPLATE).not.toContain('stem must be free');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('Removing a link does not authorize deleting its target');
+    expect(SOFTWARE_PROMPT_TEMPLATE).not.toContain('labels');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('Preserve them unchanged');
     expect(SOFTWARE_PROMPT_TEMPLATE).not.toContain('iris-user');
     expect(SOFTWARE_PROMPT_TEMPLATE).not.toContain('~/.iris/CONVENTIONS.md');
-    expect(SOFTWARE_PROMPT_TEMPLATE).not.toContain('reflects:');
     expect(SOFTWARE_PROMPT_TEMPLATE).not.toContain('git HEAD');
   });
 
-  it('requires complete context before substantive work (protocol v4)', () => {
+  it('gives project guidance precedence and keeps generic agent advice out (protocol v9)', () => {
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain("`<iris-project>` holds the user's guidance for this project and takes precedence");
+    expect(SOFTWARE_PROMPT_TEMPLATE).not.toContain('unless it conflicts with this protocol');
+    expect(SOFTWARE_PROMPT_TEMPLATE).not.toContain('Do not present an inference as a verified fact');
+    expect(SOFTWARE_PROMPT_TEMPLATE).not.toMatch(/\| --- \|/);
+    expect(SOFTWARE_PROMPT_TEMPLATE).not.toMatch(/Section \d/);
+  });
+
+  it('explains context delivery and requires the full focused document before any work (protocol v9)', () => {
     // Issue 不阅读issue: a CLI may hand the model only a preview of the hook
-    // output. The protocol must not let a partial snapshot count as read.
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('Use complete injected snapshots directly');
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('truncated, folded, or stored separately');
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('obtain the full content before substantive analysis or edits');
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('Completing missing context is not rereading');
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('continue reading until all of it is available');
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('do not infer a focused document');
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('including its latest decisions and updates');
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('Do not reread context already received in full');
-    expect(SOFTWARE_PROMPT_TEMPLATE).not.toContain('Do not reread injected context');
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('Consultation and chat-only answers do not change the status');
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('Do not present an inference as a verified fact');
+    // output. The protocol must explain why, and not let a preview count as read.
+    const context = SOFTWARE_PROMPT_TEMPLATE.split('## 4. How Context Reaches You')[1]?.split('## 5.')[0];
+    expect(context).toContain('`IRIS_PROJECT_ROOT`');
+    expect(context).toContain('`FOCUS_DOC`');
+    expect(context).toContain('`IRIS_WORKSPACE_PATH`');
+    expect(context).toContain('The variables are reliable; the injection is not.');
+    expect(context).toContain('obtain its full content before any analysis, answer or edit');
+    expect(context).toContain('tell the user and wait for their direction');
+    expect(context).toContain('a terminal opened outside Iris has neither the variables nor injected context');
+    expect(context).toContain('do not infer a focus from the workspace or a likely filename');
+    expect(context).not.toContain('KiB');
+    expect(context).not.toContain('substantive');
+  });
+
+  it('warns that issue records are not evidence (protocol v9)', () => {
+    const issues = SOFTWARE_PROMPT_TEMPLATE.split('## 6. Working on Issues')[1]?.split('## 7.')[0];
+    expect(issues).toContain('marked `Done` without anyone checking the result');
+    expect(issues).toContain('not as evidence of how things currently are');
+    expect(issues).toContain('set its status to `In Progress` before you start');
+    expect(issues).toContain('Set `Blocked`, `On Hold`, `Done` or `Canceled` only when the user asks');
+  });
+
+  it('checks the title as soon as the full focused document is available', () => {
+    const operations = SOFTWARE_PROMPT_TEMPLATE.split('## 5. Document Operations')[1]?.split('## 6.')[0];
+    expect(operations).toContain('When you have the full content of the focused document, check its title before doing anything else');
+    expect(operations).toContain('placeholder title such as `untitled` or `未命名`');
+    expect(operations).toContain("in the document's own language");
+    expect(operations).toContain('Keep meaningful titles');
+    expect(operations).toContain('needs no separate request');
+    expect(operations).toContain('titling neither starts work on an issue nor calls for a work record');
+    expect(operations).not.toContain('displayed under their filename');
   });
 
   it('keeps new-document skeletons aligned with the prompt', () => {

@@ -62,6 +62,8 @@ import type {
   PingResult,
   ProjectOpenResult,
   ProjectPromptUpdateResult,
+  CommandTrustProject,
+  ProjectCommandConfirmation,
   ProjectCommandRunResult,
   ProjectSettingsSnapshot,
   ProjectScope,
@@ -110,6 +112,7 @@ import {
   updateIrisAgentProviderModels,
 } from './agent/provider-profiles';
 import { logger } from './logger';
+import { CommandTrustStore, commandDigest, effectiveRepeat } from './command-trust';
 import { enqueueProjectSwitch } from './project-switch';
 import { createPlatformServices } from './platform';
 import { childEnvironment } from './platform/child-env';
@@ -274,7 +277,34 @@ function readAttachmentUploads(value: unknown): IrisAgentAttachmentUpload[] {
   });
 }
 
-export function registerIpcHandlers(settingsManager: SettingsManager): void {
+export function registerIpcHandlers(
+  settingsManager: SettingsManager,
+  commandTrust: CommandTrustStore = new CommandTrustStore(null),
+): void {
+  // One in-flight replacement per canonical project root and action, across windows.
+  const restarts = new Map<string, {
+    ctx: WindowContext;
+    epoch: number;
+    generation: number;
+    digest: string;
+    previous: string | null;
+    run: Promise<TerminalSessionInfo>;
+  }>();
+  // One-time answers to a confirmation the main process described itself.
+  const confirmations = new Map<string, {
+    ctx: WindowContext;
+    epoch: number;
+    root: string;
+    generation: number;
+    digest: string;
+    actionId: string | undefined;
+    previous: string | null | undefined;
+    trustRevision: number;
+    expires: number;
+  }>();
+  commandTrust.onChange((root) => {
+    for (const window of allContexts()) sendToWindow(window.win, EVENTS.COMMAND_TRUST_CHANGED, { root });
+  });
   // Per-window handlers (project / session / doc / styles / software-prompt /
   // shell) resolve the calling window's managers from event.sender via
   // requireContext(event). Machine-level handlers (settings / machine / agent
@@ -381,13 +411,33 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
     },
   );
 
+  /**
+   * Find the clicked button in the current file. Order, icons and descriptions
+   * may have changed since the renderer's snapshot; what would run may not.
+   */
+  const locateCommand = (
+    actions: readonly ProjectToolbarAction[],
+    request: { actionIndex: number; actionId?: string; digest: string },
+  ): { action: ProjectToolbarAction; index: number } | null => {
+    const matches = (action: ProjectToolbarAction | undefined): action is ProjectToolbarAction =>
+      !!action && action.id === request.actionId && commandDigest(action) === request.digest;
+    const clicked = actions[request.actionIndex];
+    if (matches(clicked)) return { action: clicked, index: request.actionIndex };
+    const index = actions.findIndex(matches);
+    const action = actions[index];
+    return action ? { action, index } : null;
+  };
   const withProjectTrust = (
     scope: ProjectScope,
     snapshot: Awaited<ReturnType<ProjectManager['projectSettings']>>,
-  ): ProjectSettingsSnapshot => ({
-    ...snapshot,
-    trusted: settingsManager.get().project.commandTrust[scope.root] === snapshot.revision,
-  });
+  ): ProjectSettingsSnapshot => {
+    const digests = commandTrust.observe(scope.root, snapshot);
+    return {
+      ...snapshot,
+      commandTrust: digests.map(digest => ({ digest, remembered: commandTrust.has(scope.root, digest) })),
+      trustAvailable: commandTrust.available,
+    };
+  };
 
   // ── project ────────────────────────────────────────────────────────
 
@@ -515,6 +565,15 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
     },
   );
 
+  ipcMain.handle(
+    CHANNELS.GUIDE_PROTOCOL_RESTORE,
+    (event, payload: { id: string; expectedRevision: string } & ProjectScopedPayload) => {
+      const ctx = requireContext(event);
+      requireProjectScope(ctx, payload, CHANNELS.GUIDE_PROTOCOL_RESTORE);
+      return ctx.projectManager.restoreGuideProtocol(payload.id, payload.expectedRevision);
+    },
+  );
+
   ipcMain.handle(CHANNELS.PROMPT_SYNC_ALL, (event, payload: ProjectScopedPayload) => {
     const ctx = requireContext(event);
     requireProjectScope(ctx, payload, CHANNELS.PROMPT_SYNC_ALL);
@@ -600,14 +659,71 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
     },
   );
 
+  /** The managed run a restart would stop: only a live session of this command in this window. */
+  const liveCommandSession = (ctx: WindowContext, root: string, action: ProjectToolbarAction) => {
+    if (effectiveRepeat(action) !== 'restart' || !action.id) return undefined;
+    const session = ctx.terminalSessionManager.commandSession(root, action.id);
+    return session && session.state !== 'exited' ? session : undefined;
+  };
+
+  ipcMain.handle(
+    CHANNELS.PROJECT_COMMAND_PREPARE,
+    async (
+      event,
+      payload: {
+        actionIndex: number;
+        actionId?: string;
+        digest: string;
+        previousSessionId?: string | null;
+      } & ProjectScopedPayload,
+    ): Promise<ProjectCommandConfirmation> => {
+      const ctx = requireContext(event);
+      const scope = requireProjectScope(ctx, payload, CHANNELS.PROJECT_COMMAND_PREPARE);
+      const snapshot = await ctx.projectManager.projectSettings();
+      requireContext(event);
+      requireProjectScope(ctx, payload, CHANNELS.PROJECT_COMMAND_PREPARE);
+      commandTrust.observe(scope.root, snapshot);
+      if (snapshot.error) throw new Error(`[${CHANNELS.PROJECT_COMMAND_PREPARE}] ${snapshot.error}`);
+      const located = locateCommand(snapshot.settings.toolbar.actions, payload);
+      if (!located) throw new Error(mainT('projectSettings.runChanged'));
+      const { action } = located;
+      const now = Date.now();
+      // Abandoned dialogs leave nothing usable behind for long, and never pile up.
+      for (const [token, entry] of confirmations) {
+        if (entry.expires < now) confirmations.delete(token);
+      }
+      while (confirmations.size >= 32) confirmations.delete(confirmations.keys().next().value!);
+      const token = randomUUID();
+      confirmations.set(token, {
+        ctx, epoch: ctx.rendererEpoch, root: scope.root, generation: scope.generation,
+        digest: payload.digest, actionId: action.id, previous: payload.previousSessionId,
+        trustRevision: commandTrust.revision(scope.root), expires: now + 10 * 60_000,
+      });
+      return {
+        token,
+        description: action.description,
+        command: action.command,
+        cwd: scope.root,
+        terminal: action.terminal,
+        repeat: effectiveRepeat(action),
+        stops: liveCommandSession(ctx, scope.root, action)?.toolbarCommand?.command ?? null,
+        canRemember: commandTrust.available,
+        legacyNotice: commandTrust.isLegacy(scope.root),
+      };
+    },
+  );
+
   ipcMain.handle(
     CHANNELS.PROJECT_COMMAND_RUN,
     async (
       event,
       payload: {
         actionIndex: number;
-        revision: string;
-        approveRevision?: string;
+        actionId?: string;
+        previousSessionId?: string | null;
+        digest: string;
+        token?: string;
+        remember?: boolean;
         cols: number;
         rows: number;
       } & ProjectScopedPayload,
@@ -617,46 +733,145 @@ export function registerIpcHandlers(settingsManager: SettingsManager): void {
       if (!Number.isInteger(payload.actionIndex) || payload.actionIndex < 0) {
         throw new Error(`[${CHANNELS.PROJECT_COMMAND_RUN}] invalid action index`);
       }
+      // A confirmation answers one request; cancelling, failing or timing out spends it too.
+      const confirmation = typeof payload.token === 'string' ? confirmations.get(payload.token) : undefined;
+      if (typeof payload.token === 'string') confirmations.delete(payload.token);
+      // Leave a margin for the renderer's 15s dispatch timeout.
+      const deadline = Date.now() + 14_000;
       const snapshot = await ctx.projectManager.projectSettings();
       requireContext(event);
       requireProjectScope(ctx, payload, CHANNELS.PROJECT_COMMAND_RUN);
+      commandTrust.observe(scope.root, snapshot);
       if (snapshot.error) throw new Error(`[${CHANNELS.PROJECT_COMMAND_RUN}] ${snapshot.error}`);
-      if (snapshot.revision !== payload.revision) {
-        throw new Error(`[${CHANNELS.PROJECT_COMMAND_RUN}] stale project settings revision`);
-      }
-      const action = snapshot.settings.toolbar.actions[payload.actionIndex];
-      if (!action) throw new Error(`[${CHANNELS.PROJECT_COMMAND_RUN}] action not found`);
+      const located = locateCommand(snapshot.settings.toolbar.actions, payload);
+      if (!located) throw new Error(mainT('projectSettings.runChanged'));
+      const { action } = located;
+      const digest = payload.digest;
 
-      const trustedRevision = settingsManager.get().project.commandTrust[scope.root];
-      if (trustedRevision !== snapshot.revision) {
-        if (payload.approveRevision !== snapshot.revision) {
-          throw new Error(`[${CHANNELS.PROJECT_COMMAND_RUN}] project command trust required`);
+      // Replacing a run that was started from a different command is its own
+      // decision, even when the new command is already remembered.
+      const replaced = liveCommandSession(ctx, scope.root, action);
+      const remembered = commandTrust.has(scope.root, digest) &&
+        (!replaced || replaced.toolbarCommand?.command === action.command);
+      const confirmed = !!confirmation && confirmation.ctx === ctx &&
+        confirmation.epoch === ctx.rendererEpoch && confirmation.root === scope.root &&
+        confirmation.generation === scope.generation && confirmation.digest === digest &&
+        confirmation.actionId === action.id && confirmation.previous === payload.previousSessionId &&
+        confirmation.expires >= Date.now() &&
+        confirmation.trustRevision === commandTrust.revision(scope.root);
+      if (!remembered && !confirmed) throw new Error(mainT('projectSettings.confirmRequired'));
+      const trustRevision = confirmation?.trustRevision ?? commandTrust.revision(scope.root);
+
+      const verify = async (): Promise<void> => {
+        const latest = await ctx.projectManager.projectSettings();
+        requireContext(event);
+        requireProjectScope(ctx, payload, CHANNELS.PROJECT_COMMAND_RUN);
+        commandTrust.observe(scope.root, latest);
+        // Unrelated edits to the file are fine; the command must still be there
+        // unchanged, and its authorization must not have been revoked meanwhile.
+        if (latest.error || Date.now() > deadline ||
+            !locateCommand(latest.settings.toolbar.actions, payload) ||
+            commandTrust.revision(scope.root) !== trustRevision ||
+            (!confirmed && !commandTrust.has(scope.root, digest))) {
+          throw new Error(mainT('projectSettings.runChanged'));
         }
-        settingsManager.trustProjectCommands(scope.root, snapshot.revision);
-      }
-
+      };
+      /** Runs only after the terminal exists: a refused or failed launch remembers nothing. */
+      const started = async <T extends ProjectCommandRunResult>(result: T): Promise<T> => {
+        if (!confirmed) return result;
+        void commandTrust.acknowledgeLegacy(scope.root);
+        if (payload.remember !== true) return result;
+        try {
+          if (await commandTrust.remember(scope.root, digest, trustRevision)) return result;
+        } catch (err) {
+          logger.warn('CommandTrust', 'the command started but its authorization was not saved', err);
+        }
+        return { ...result, rememberFailed: true };
+      };
       // Pick up Path changes made since Iris started (e.g. a CLI installer).
       await childEnvironment.refresh();
-      requireContext(event);
-      requireProjectScope(ctx, payload, CHANNELS.PROJECT_COMMAND_RUN);
+      await verify();
       if (action.terminal === 'iris') {
-        const session = ctx.terminalSessionManager.createCommandSession({
-          actionIndex: payload.actionIndex,
+        const input = {
+          actionIndex: located.index,
+          ...(action.id && { actionId: action.id }),
           description: action.description,
           command: action.command,
           projectRoot: scope.root,
           projectGeneration: scope.generation,
           cols: payload.cols,
           rows: payload.rows,
-        });
-        return { kind: 'iris', session };
+        };
+        const manager = ctx.terminalSessionManager;
+        if (action.onRepeat !== 'restart') return started({ kind: 'iris', session: manager.createCommandSession(input) });
+        const id = action.id;
+        const previous = payload.previousSessionId;
+        if (!id || previous === undefined) throw new Error(mainT('projectSettings.runChanged'));
+        const key = JSON.stringify([scope.root, id]);
+        const pending = restarts.get(key);
+        if ((pending && pending.ctx !== ctx) ||
+            allContexts().some(other => other !== ctx && other.terminalSessionManager.commandSession(scope.root, id))) {
+          throw new Error(mainT('projectSettings.otherWindow'));
+        }
+        if (pending) {
+          if (pending.epoch !== ctx.rendererEpoch || pending.generation !== scope.generation ||
+              pending.digest !== digest || pending.previous !== previous) {
+            throw new Error(mainT('projectSettings.runChanged'));
+          }
+          return { kind: 'iris', session: await pending.run };
+        }
+        const run = manager.restartCommandSession({ ...input, actionId: id }, previous, verify);
+        restarts.set(key, { ctx, epoch: ctx.rendererEpoch, generation: scope.generation, digest, previous, run });
+        try {
+          return await started({ kind: 'iris', session: await run });
+        } finally {
+          restarts.delete(key);
+        }
       }
       const pid = await createPlatformServices().systemTerminal.launch(
         action.command,
         scope.root,
         childEnvironment.resolve(process.env),
       );
-      return { kind: 'system', pid };
+      return started({ kind: 'system', pid });
+    },
+  );
+
+  ipcMain.handle(
+    CHANNELS.PROJECT_COMMAND_TRUST_REVOKE,
+    async (event, payload: { digest?: string } & ProjectScopedPayload): Promise<ProjectSettingsSnapshot> => {
+      const ctx = requireContext(event);
+      const scope = requireProjectScope(ctx, payload, CHANNELS.PROJECT_COMMAND_TRUST_REVOKE);
+      if (payload.digest !== undefined && typeof payload.digest !== 'string') {
+        throw new Error(`[${CHANNELS.PROJECT_COMMAND_TRUST_REVOKE}] invalid digest`);
+      }
+      try {
+        await commandTrust.revoke(scope.root, payload.digest);
+      } catch (err) {
+        logger.warn('CommandTrust', 'revocation was not written to disk', err);
+        throw new Error(mainT('projectSettings.revokeNotSaved'));
+      }
+      requireContext(event);
+      requireProjectScope(ctx, payload, CHANNELS.PROJECT_COMMAND_TRUST_REVOKE);
+      return withProjectTrust(scope, await ctx.projectManager.projectSettings());
+    },
+  );
+
+  // An inaccessible store is different from a machine with no remembered commands.
+  ipcMain.handle(CHANNELS.COMMAND_TRUST_LIST, (): CommandTrustProject[] | null =>
+    commandTrust.available ? commandTrust.projects() : null);
+
+  ipcMain.handle(
+    CHANNELS.COMMAND_TRUST_CLEAR,
+    async (_event, payload: { root: string }): Promise<CommandTrustProject[]> => {
+      if (typeof payload?.root !== 'string') throw new Error(`[${CHANNELS.COMMAND_TRUST_CLEAR}] invalid root`);
+      try {
+        await commandTrust.revoke(payload.root);
+      } catch (err) {
+        logger.warn('CommandTrust', 'revocation was not written to disk', err);
+        throw new Error(mainT('projectSettings.revokeNotSaved'));
+      }
+      return commandTrust.projects();
     },
   );
 
@@ -2051,6 +2266,7 @@ export function wireBroadcasts(
   getProjectScope: () => ProjectScope | null,
   getOutputAttachment: () => TerminalOutputAttachment | null,
   window: BrowserWindow,
+  commandTrust: CommandTrustStore,
 ): () => void {
   type RawHealthChange = {
     domain: HealthDomain;
@@ -2072,6 +2288,14 @@ export function wireBroadcasts(
     send(EVENTS.FS_IRIS_CHANGED, { ...e, projectGeneration: scope.generation });
   };
   const onPromptChanged = (): void => send(EVENTS.PROMPT_CHANGED, undefined);
+  const onToolbarChanged = (
+    root: string, ids: Set<string>, snapshot: Awaited<ReturnType<ProjectManager['projectSettings']>>,
+  ): void => {
+    const scope = getProjectScope();
+    if (scope?.root !== root) return;
+    commandTrust.observe(root, snapshot);
+    terminalSessionManager.reconcileCommands(scope, ids);
+  };
   const onGitChanged = (): void =>
     send(EVENTS.GIT_CHANGED, { projectScope: getProjectScope() } satisfies GitChangedEvent);
   const onHealthChanged = (event: RawHealthChange): void => {
@@ -2119,6 +2343,7 @@ export function wireBroadcasts(
   settingsManager.on('settingsChanged', onJtpSettings);
   projectManager.on('irisChanged', onIrisChanged);
   projectManager.on('promptChanged', onPromptChanged);
+  projectManager.on('toolbarChanged', onToolbarChanged);
   gitManager.on('changed', onGitChanged);
   gitManager.on('healthChanged', onHealthChanged);
   projectManager.on('healthChanged', onHealthChanged);
@@ -2139,6 +2364,7 @@ export function wireBroadcasts(
     settingsManager.off('settingsChanged', onJtpSettings);
     projectManager.off('irisChanged', onIrisChanged);
     projectManager.off('promptChanged', onPromptChanged);
+    projectManager.off('toolbarChanged', onToolbarChanged);
     gitManager.off('changed', onGitChanged);
     gitManager.off('healthChanged', onHealthChanged);
     projectManager.off('healthChanged', onHealthChanged);

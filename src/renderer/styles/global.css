@@ -18,6 +18,24 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Baseline for native controls, including Radix triggers rendered asChild.
+ * Keep specificity at zero so controls with their own indicator win. An
+ * inset line stays visible in clipped tree rows and at the window edges.
+ * Editors and the terminal manage their own focus and selection surfaces. */
+:where(:focus-visible:not(.milkdown *, .cm-editor *, .xterm *)):where(
+  button, a[href], summary, input, select, textarea, [tabindex="0"]
+) {
+  outline: 1px solid var(--ring);
+  outline-offset: -1px;
+
+  /* Box shadows disappear in forced colors. Keep a system outline even
+   * on components which normally provide their own shadow-based ring. */
+  @media (forced-colors: active) {
+    outline: 2px solid Highlight !important;
+    outline-offset: -2px !important;
+  }
+}
+
 [data-theme] {
   --status-neutral: var(--rp-muted);
   --status-progress: var(--rp-foam);
@@ -60,12 +78,6 @@
 button:hover > .iris-status-badge,
 button:hover .iris-status-badge {
   background: color-mix(in srgb, var(--badge-color) 20%, transparent);
-}
-
-button:focus-visible > .iris-status-badge,
-button:focus-visible .iris-status-badge {
-  outline: 2px solid color-mix(in srgb, var(--badge-color) 50%, transparent);
-  outline-offset: 2px;
 }
 
 @keyframes iris-dialog-fade-in {

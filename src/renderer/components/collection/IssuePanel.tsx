@@ -272,7 +272,7 @@ function StatusEditor({ item }: { item: CollectedDoc }): JSX.Element {
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          className="flex w-full min-w-0 max-w-full items-center overflow-hidden"
+          className="flex w-full min-w-0 max-w-full items-center overflow-hidden rounded-sm"
           aria-label={item.doc.status ?? t('collection.noStatus')}
           onClick={(e) => e.stopPropagation()}
         >

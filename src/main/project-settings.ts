@@ -94,7 +94,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
-function normalizeAction(value: unknown, index: number): {
+function duplicateIds(actions: readonly unknown[]): Set<string> {
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const entry of actions) {
+    if (!isRecord(entry) || typeof entry.id !== 'string') continue;
+    if (seen.has(entry.id)) duplicates.add(entry.id);
+    seen.add(entry.id);
+  }
+  return duplicates;
+}
+
+function normalizeAction(value: unknown, index: number, duplicates: Set<string>): {
   action: ProjectToolbarAction | null;
   diagnostic: string | null;
 } {
@@ -103,7 +114,8 @@ function normalizeAction(value: unknown, index: number): {
   }
   const icon = typeof value.icon === 'string' ? value.icon.trim() : '';
   const description = typeof value.description === 'string' ? value.description.trim() : '';
-  const command = typeof value.command === 'string' ? value.command.trim() : '';
+  // Validate blank input without changing the text displayed, hashed and executed.
+  const command = typeof value.command === 'string' ? value.command : '';
   const terminal = value.terminal;
   if (
     !icon ||
@@ -122,7 +134,7 @@ function normalizeAction(value: unknown, index: number): {
       diagnostic: `toolbar.actions[${index}].description must be 1-${MAX_PROJECT_DESCRIPTION_LENGTH} characters`,
     };
   }
-  if (!command || command.length > MAX_PROJECT_COMMAND_LENGTH) {
+  if (!command.trim() || command.length > MAX_PROJECT_COMMAND_LENGTH) {
     return {
       action: null,
       diagnostic: `toolbar.actions[${index}].command must be 1-${MAX_PROJECT_COMMAND_LENGTH} characters`,
@@ -134,7 +146,20 @@ function normalizeAction(value: unknown, index: number): {
       diagnostic: `toolbar.actions[${index}].terminal must be iris or system`,
     };
   }
-  return { action: { icon, description, command, terminal }, diagnostic: null };
+  const { id, onRepeat } = value;
+  if (id !== undefined && (typeof id !== 'string' || !/^[a-z0-9-]{1,64}$/.test(id) || duplicates.has(id))) {
+    return { action: null, diagnostic: `toolbar.actions[${index}].id must be unique and match [a-z0-9-]{1,64}` };
+  }
+  if (onRepeat !== undefined && onRepeat !== 'new' && onRepeat !== 'restart') {
+    return { action: null, diagnostic: `toolbar.actions[${index}].onRepeat must be new or restart` };
+  }
+  if (onRepeat === 'restart' && (!id || terminal !== 'iris')) {
+    return { action: null, diagnostic: `toolbar.actions[${index}].onRepeat restart requires an id and an Iris terminal` };
+  }
+  // Keep extension fields when the settings panel edits or reorders existing entries.
+  const action: ProjectToolbarAction = { ...value, icon, description, command, terminal };
+  if (terminal === 'system') delete action.onRepeat;
+  return { action, diagnostic: null };
 }
 
 function parseSettings(text: string): {
@@ -252,12 +277,13 @@ function parseSettings(text: string): {
   }
   const diagnostics: string[] = [];
   const actions: ProjectToolbarAction[] = [];
+  const duplicates = duplicateIds(rawActions ?? []);
   for (const [index, value] of (rawActions ?? []).entries()) {
     if (index >= MAX_PROJECT_TOOLBAR_ACTIONS) {
       diagnostics.push(`toolbar.actions is limited to ${MAX_PROJECT_TOOLBAR_ACTIONS} entries`);
       break;
     }
-    const normalized = normalizeAction(value, index);
+    const normalized = normalizeAction(value, index, duplicates);
     if (normalized.action) actions.push(normalized.action);
     if (normalized.diagnostic) diagnostics.push(normalized.diagnostic);
   }
@@ -274,7 +300,7 @@ function parseSettings(text: string): {
   };
 }
 
-export type ProjectSettingsFileSnapshot = Omit<ProjectSettingsSnapshot, 'trusted'> & {
+export type ProjectSettingsFileSnapshot = Omit<ProjectSettingsSnapshot, 'commandTrust' | 'trustAvailable'> & {
   entryListExplicit: boolean;
 };
 
@@ -325,15 +351,18 @@ export async function updateProjectToolbar(
       `toolbar.actions must contain at most ${MAX_PROJECT_TOOLBAR_ACTIONS} entries`,
     );
   }
+  const duplicates = duplicateIds(actions);
   const normalizedActions = actions.map((action, index) => {
-    const normalized = normalizeAction(action, index);
+    const normalized = normalizeAction(action, index, duplicates);
     if (!normalized.action) {
       throw new ProjectSettingsError('InvalidSettings', normalized.diagnostic ?? 'Invalid action');
     }
     return normalized.action;
   });
 
-  return updateProjectSettings(root, expectedRevision, (raw) => {
+  return updateProjectSettings(root, expectedRevision, (raw, diagnostics) => {
+    // The renderer only sees valid entries. Reject a lossy round trip.
+    if (diagnostics.length) throw new ProjectSettingsError('InvalidSettings', diagnostics.join('\n'));
     const previousToolbar = isRecord(raw.toolbar) ? raw.toolbar : {};
     return {
       ...raw,
@@ -435,7 +464,7 @@ export async function initializeProjectSettingsFile(
 async function updateProjectSettings(
   root: string,
   expectedRevision: string,
-  mutate: (raw: Record<string, unknown>) => Record<string, unknown>,
+  mutate: (raw: Record<string, unknown>, diagnostics: string[]) => Record<string, unknown>,
 ): Promise<ProjectSettingsFileSnapshot> {
   const file = await readFile(root);
   if (file.error) throw new ProjectSettingsError('ReadFailed', file.error);
@@ -444,15 +473,20 @@ async function updateProjectSettings(
   }
 
   let raw: Record<string, unknown> = {};
+  let diagnostics: string[] = [];
   if (file.text !== null) {
     const parsed = parseSettings(file.text);
     if (parsed.error || !parsed.raw) {
       throw new ProjectSettingsError('InvalidSettings', parsed.error ?? 'Invalid project settings');
     }
     raw = parsed.raw;
+    diagnostics = parsed.diagnostics;
   }
-  const next = mutate(raw);
+  const next = mutate(raw, diagnostics);
   const text = `${JSON.stringify(next, null, 2)}\n`;
+  if (Buffer.byteLength(text, 'utf8') > MAX_PROJECT_SETTINGS_BYTES) {
+    throw new ProjectSettingsError('InvalidSettings', 'Project settings exceeds the size limit');
+  }
   const target = settingsPath(root);
   try {
     await writeFileAtomic(target, text);

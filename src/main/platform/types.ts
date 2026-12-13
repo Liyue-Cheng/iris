@@ -30,7 +30,7 @@ export interface PtySpawnSpec {
 
 export interface ShellService {
   resolve(env: Record<string, string | undefined>): ShellSpec;
-  interactiveArgs(shell: ShellSpec, command?: string): string[];
+  interactiveArgs(shell: ShellSpec, command?: string, exitAfterCommand?: boolean): string[];
   commandArgs(shell: ShellSpec, command: string): string[];
   quote(path: string): string;
   pathSeparator: ':' | ';';
@@ -38,6 +38,8 @@ export interface ShellService {
 
 export interface ProcessTreeService {
   kill(pid: number): Promise<void>;
+  /** Observe foreground clients before closing the terminal, without signalling them. */
+  clients?(pid: number): Promise<number[]>;
 }
 
 export interface SystemTerminalService {

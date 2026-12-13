@@ -14,7 +14,7 @@
  * - doc: a `.md` / `.html` file.
  *
  * `.iris/` itself holds only workspace folders plus the project files
- * (`settings.json`, `styles.json`). The legacy layout (typed folders directly
+ * (`settings.json`, `settings-protocol.md`, `document-operations-protocol.md`, `styles.json`). The legacy layout (typed folders directly
  * under `.iris/`) is rejected, never adapted.
  *
  * Every path is project-relative with forward slashes. Other modules build,
@@ -28,9 +28,11 @@ export const LAYOUT_VERSION = 2;
 export const DEFAULT_WORKSPACE_NAME = 'default';
 export const DEFAULT_WORKSPACE_PATH = `${IRIS_DIR}/${DEFAULT_WORKSPACE_NAME}`;
 export const PROJECT_SETTINGS_PATH = `${IRIS_DIR}/settings.json`;
+export const SETTINGS_PROTOCOL_PATH = `${IRIS_DIR}/settings-protocol.md`;
+export const DOCUMENT_OPERATIONS_PROTOCOL_PATH = `${IRIS_DIR}/document-operations-protocol.md`;
 export const PROJECT_STYLES_PATH = `${IRIS_DIR}/styles.json`;
 /** Project-level files that live directly in `.iris/`. */
-export const PROJECT_FILE_NAMES: readonly string[] = ['settings.json', 'styles.json'];
+export const PROJECT_FILE_NAMES: readonly string[] = ['settings.json', 'settings-protocol.md', 'document-operations-protocol.md', 'styles.json'];
 
 export function isDocType(name: string): name is DocType {
   return (DOC_TYPES as readonly string[]).includes(name);

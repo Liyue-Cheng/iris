@@ -101,7 +101,6 @@ export const DEFAULT_SETTINGS: Settings = {
     lastRoot: null,
     openRoots: [],
     recentRoots: [],
-    commandTrust: {},
   },
   experimental: {
     irisAgent: false,
@@ -147,6 +146,7 @@ export class SettingsError extends Error {
 
 export class SettingsManager extends EventEmitter {
   private settings: Settings = DEFAULT_SETTINGS;
+  private legacyTrustRoots: string[] = [];
 
   constructor(private readonly store: JsonStore<Settings>) {
     super();
@@ -165,6 +165,11 @@ export class SettingsManager extends EventEmitter {
           typeof agent === 'object' &&
           ('injection' in agent || 'onExit' in agent),
       );
+    // Whole-project command trust moved to the per-command authorization
+    // store. The old records are dropped, never converted; their roots are
+    // handed over once so the next confirmation can explain the change.
+    const legacyTrust = dropLegacyCommandTrust(loaded);
+    this.legacyTrustRoots = legacyTrust ?? [];
     const merged = normalizeAgentSettings(loaded);
     // Only migrate the untouched built-in Gemini launcher on load. Keep its
     // stable id for session references, and leave user-edited launchers alone.
@@ -219,7 +224,7 @@ export class SettingsManager extends EventEmitter {
     validateSettings(merged);
     this.settings = merged;
     if (
-      (hadLegacyAgentFields || migratedGemini || migratedCodex || migratedStatusProtocol || unknownTheme || legacyUiFont) &&
+      (hadLegacyAgentFields || legacyTrust !== null || migratedGemini || migratedCodex || migratedStatusProtocol || unknownTheme || legacyUiFont) &&
       result.source === 'main'
     ) {
       this.store.set(structuredClone(merged));
@@ -244,6 +249,8 @@ export class SettingsManager extends EventEmitter {
       );
     }
     const next = normalizeAgentSettings(deepMerge(this.settings, partial));
+    // The generic settings channel must not be able to bring trust back.
+    dropLegacyCommandTrust(next);
     if (!VALID_THEMES.includes(next.appearance.theme)) next.appearance.theme = DEFAULT_THEME;
     validateSettings(next);
 
@@ -269,9 +276,9 @@ export class SettingsManager extends EventEmitter {
     });
   }
 
-  /** Approve one exact revision of executable project settings on this machine. */
-  trustProjectCommands(root: string, revision: string): void {
-    this.update({ project: { commandTrust: { [root]: revision } } });
+  /** Project roots that held whole-project command trust in a file written by an older Iris. */
+  legacyCommandTrustRoots(): string[] {
+    return [...this.legacyTrustRoots];
   }
 
   /** Wait for pending writes (call before quit). */
@@ -283,6 +290,17 @@ export class SettingsManager extends EventEmitter {
 // ──────────────────────────────────────────────────────────────────
 // Utilities (exported for unit tests)
 // ──────────────────────────────────────────────────────────────────
+
+/** Remove the retired `project.commandTrust` map in place; returns its roots, or null if absent. */
+export function dropLegacyCommandTrust(settings: Settings): string[] | null {
+  const project = settings.project as Settings['project'] & { commandTrust?: unknown };
+  if (!project || typeof project !== 'object' || !('commandTrust' in project)) return null;
+  const legacy = project.commandTrust;
+  delete project.commandTrust;
+  return legacy && typeof legacy === 'object' && !Array.isArray(legacy)
+    ? Object.keys(legacy).filter(root => isAbsolute(root))
+    : [];
+}
 
 /** Deep-merge objects; arrays are replaced wholesale; undefined never overwrites. */
 export function deepMerge<T>(target: T, partial: DeepPartial<T> | undefined): T {
@@ -607,17 +625,10 @@ export function validateSettings(s: Settings): void {
       `project.recentRoots must be an absolute string[] with at most ${MAX_RECENT_ROOTS} entries`,
     );
   }
-  if (
-    !s.project.commandTrust ||
-    typeof s.project.commandTrust !== 'object' ||
-    Array.isArray(s.project.commandTrust) ||
-    Object.entries(s.project.commandTrust).some(
-      ([root, revision]) => !isAbsolute(root) || !/^[a-f\d]{64}$/.test(revision),
-    )
-  ) {
+  if ('commandTrust' in s.project) {
     throw new SettingsError(
       'InvalidSettings',
-      'project.commandTrust must map absolute project roots to SHA-256 revisions',
+      'project.commandTrust is no longer stored in settings; command authorizations are per command',
     );
   }
   if (typeof s.experimental.irisAgent !== 'boolean') {

@@ -29,7 +29,7 @@ describe('i18n protocol boundary', () => {
     ]);
     expect(REPORT_STATUSES).toEqual(['Active', 'Backlog']);
     expect(WRITABLE_FRONTMATTER_KEYS).toEqual(['title:', 'status:']);
-    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('`labels:` — Reserved');
+    expect(SOFTWARE_PROMPT_TEMPLATE).toContain('Documents may contain metadata fields or elements you do not recognize');
     expect(PROTOCOL_TAGS).toEqual([
       '<iris-software>',
       '<iris-project>',

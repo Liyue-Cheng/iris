@@ -156,7 +156,6 @@ export interface Settings {
     recentRoots: string[];
     /** Machine-local trust for executable project settings. Keyed by the
      * canonical project root; value is the approved project-settings revision. */
-    commandTrust: Record<string, string>;
   };
   experimental: {
     /** Embedded Iris Agent is still under development and opt-in. */
@@ -325,8 +324,8 @@ export interface SoftwareEntryStatus {
   diskVersion: number | null;
 }
 
-/** One software-prompt protocol release (newest first in changelogs). */
-export interface SoftwarePromptRelease {
+/** One built-in protocol release (newest first in changelogs). */
+export interface ProtocolRelease {
   version: number;
   /** First Iris app version shipping this protocol. */
   minApp: string;
@@ -388,13 +387,32 @@ export interface ProjectPromptEntryStatus {
   error: string | null;
 }
 
+/** Standalone protocol guides Iris maintains under `.iris/`. */
+export type GuideProtocolId = 'settings' | 'document-operations';
+
+export interface GuideProtocolState {
+  id: GuideProtocolId;
+  path: string;
+  version: number;
+  diskVersion: number | null;
+  state: Exclude<SoftwareBlockStateUi, 'no-entry'>;
+  /** Byte-level read guard. Null when the file cannot safely be replaced. */
+  revision: string | null;
+  diskText: string | null;
+  standardText: string;
+  changelog: readonly ProtocolRelease[];
+  error: string | null;
+}
+
 export interface SoftwarePromptState {
+  /** One entry per standalone guide, in display order. */
+  guideProtocols: GuideProtocolState[];
   /** Canonical app-owned software block, independent of any on-disk drift. */
   softwareText: string;
   /** This build's protocol version, its minimum app version, and history. */
   software: {
     version: number;
-    changelog: SoftwarePromptRelease[];
+    changelog: ProtocolRelease[];
   };
   compatibility: ProjectCompatibility;
   /**
@@ -716,15 +734,19 @@ export interface ProjectScope {
 // ──────────────────────────────────────────────────────────────────
 
 export type ProjectCommandTerminal = 'iris' | 'system';
+export type ProjectCommandRepeat = 'new' | 'restart';
 
 export interface ProjectToolbarAction {
+  /** Stable within this project. Legacy entries without an id can only open new terminals. */
+  id?: string;
+  onRepeat?: ProjectCommandRepeat;
   /** Canonical Lucide icon slug, e.g. "rocket" or "database-backup". */
   icon: string;
   /** Human-facing tooltip, accessible name, and overflow-menu label. */
   description: string;
   /** Plain command line executed by the user's host shell. */
   command: string;
-  /** New Iris root-hub PTY, or an external operating-system terminal. */
+  /** Iris root-hub PTY, or an external operating-system terminal. */
   terminal: ProjectCommandTerminal;
 }
 
@@ -739,7 +761,7 @@ export interface ProjectSettings {
     entries: string[];
   };
   toolbar: {
-    /** Array order is toolbar order; actions deliberately have no stored id. */
+    /** Array order is toolbar order, independent of command identity. */
     actions: ProjectToolbarAction[];
   };
 }
@@ -753,8 +775,43 @@ export interface ProjectSettingsSnapshot {
   diagnostics: string[];
   /** Whole-file parse/schema failures block edits until repaired on disk. */
   error: string | null;
-  /** Derived from machine-level trust; never persisted in the project. */
-  trusted: boolean;
+  /**
+   * One entry per toolbar action, in order. Derived from the machine-level
+   * authorization store; never persisted in the project.
+   */
+  commandTrust: ProjectCommandTrust[];
+  /** False when the machine store is unreadable or uses a newer format. */
+  trustAvailable: boolean;
+}
+
+export interface ProjectCommandTrust {
+  /** Digest of the command string, terminal type and repeat policy. */
+  digest: string;
+  /** This machine remembered this exact command for this project. */
+  remembered: boolean;
+}
+
+/** What the user is asked to approve, as resolved by the main process. */
+export interface ProjectCommandConfirmation {
+  /** Single-use; binds the answer to this window, project, command and old session. */
+  token: string;
+  description: string;
+  command: string;
+  cwd: string;
+  terminal: ProjectCommandTerminal;
+  repeat: ProjectCommandRepeat;
+  /** Command of the managed run this launch will stop, if any. */
+  stops: string | null;
+  /** False when this machine cannot store authorizations. */
+  canRemember: boolean;
+  /** This project held the old whole-project trust; explain the change once. */
+  legacyNotice: boolean;
+}
+
+/** A project with remembered commands on this machine. */
+export interface CommandTrustProject {
+  root: string;
+  count: number;
 }
 
 export interface ProjectPromptUpdateResult {
@@ -762,9 +819,13 @@ export interface ProjectPromptUpdateResult {
   prompt: SoftwarePromptState['project'];
 }
 
-export type ProjectCommandRunResult =
+export type ProjectCommandRunResult = (
   | { kind: 'iris'; session: TerminalSessionInfo }
-  | { kind: 'system'; pid: number };
+  | { kind: 'system'; pid: number }
+) & {
+  /** The command started, but the requested authorization was not saved. */
+  rememberFailed?: boolean;
+};
 
 /** Renderer boot distinguishes a requested first open from an already-live project. */
 export interface WindowBootstrapState {
@@ -904,6 +965,12 @@ export interface DesktopNotificationTestResult {
 }
 
 export interface TerminalSessionInfo {
+  /** Only a dedicated foreground toolbar PTY can be replaced by the same action. */
+  toolbarCommand?: { id: string; command: string } | undefined;
+  toolbarPositionAt?: number;
+  restarting?: boolean;
+  /** Use this session's position when applying a replacement creation event. */
+  replacesSessionId?: string;
   /** Window-local ordering of the last lifecycle mutation. */
   revision?: number;
   id: string;
@@ -993,7 +1060,7 @@ export interface SessionDestroyedPayload {
   destroyedAt: number;
   scope: ProjectScope;
   sessionId: string;
-  reason: 'user-closed' | 'document-status' | 'project-switched' | 'app-quit';
+  reason: 'user-closed' | 'document-status' | 'project-switched' | 'app-quit' | 'command-restarted';
 }
 
 export interface DocumentSessionTarget {

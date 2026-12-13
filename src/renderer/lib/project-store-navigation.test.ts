@@ -107,6 +107,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   mocks.invoke.mockReset();
+  mocks.dispatch.mockReset();
   healthStore.clear();
   // A new generation per test: reopening the same scope would keep the
   // previous test's view.
@@ -191,6 +192,29 @@ describe('repeated navigation to a document that is still loading', () => {
       changes: [], resync: 'watcher-ready',
     });
     expect(reads()).toHaveLength(1);
+  });
+
+  it.each(['doc', 'collection'] as const)('carries edits typed during a %s move to the new path only', async kind => {
+    const target = '.iris/default/issue/review/a.md';
+    mocks.invoke.mockResolvedValue(content(A));
+    if (kind === 'collection') await store.openCollection('issue', '.iris/default');
+    await (kind === 'doc' ? store.selectDoc(A) : store.selectCollectionDoc(A));
+    const current = editor.get()!;
+    editor.finishBodyHydration(A, current.generation, current.originalBody);
+    const op = store.beginMoveTransaction(scope, path => path === A);
+    editor.registerBodyFlush(A, current.generation, () => 'late keystrokes');
+    mocks.invoke.mockImplementation((channel: string) => Promise.resolve(
+      channel === CHANNELS.PROJECT_SCAN ? scan([target, B]) : { ...content(A), path: target },
+    ));
+    await store.followMovedDocs(scope, [{ from: A, to: target }]);
+    store.settleOp(op, 'success');
+    expect(store.get().view).toMatchObject(kind === 'doc' ? { kind, path: target } : { kind, selectedPath: target });
+    expect(editor.get()).toMatchObject({ path: target, originalBody: 'late keystrokes', dirty: true, conflict: null });
+    editor.setBodyFromEditor(A, current.generation, 'stale');
+    await expect(editor.save()).resolves.toEqual({ status: 'saved' });
+    expect(mocks.dispatch).toHaveBeenCalledExactlyOnceWith('doc.save', {
+      path: target, content: 'late keystrokes', expectedContent: current.baselineRaw,
+    });
   });
 
   it.each(['doc', 'collection'] as const)('preserves an unreported %s draft through deletion and recreation', async (kind) => {

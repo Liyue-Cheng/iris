@@ -39,6 +39,52 @@ afterEach(async () => {
 });
 
 describe('resource trees and project-root manifests', () => {
+  it.each(['publish', 'collision', 'moved', 'reopened', 'copy error'] as const)(
+    'allows a second window to save during a folder import and rechecks before commit (%s)', async outcome => {
+      const manager = new ProjectManager();
+      const peer = new ProjectManager();
+      await manager.open(root);
+      await peer.open(root);
+      const target = assets + '/dist';
+      const copy = fs.copyFile.bind(fs);
+      let release!: () => void;
+      const paused = new Promise<void>(resolve => { release = resolve; });
+      let signal!: () => void;
+      const started = new Promise<void>(resolve => { signal = resolve; });
+      vi.spyOn(fs, 'copyFile').mockImplementationOnce(async (...args) => {
+        signal();
+        await paused;
+        if (outcome === 'copy error') throw new Error('interrupted copy');
+        await copy(...args);
+      });
+      const pending = manager.createAssetFolder(issue, '', join(root, 'dist'));
+      try {
+        await Promise.race([started, pending]);
+        expect(await fs.readdir(join(root, assets))).not.toContain('dist');
+        await peer.writeDoc(report, 'new content', 'original');
+        expect(await read(report)).toBe('new content');
+        if (outcome === 'collision') await put(target + '/original.txt', 'keep me');
+        if (outcome === 'moved') await peer.moveDoc({ path: issue, sectionPath: 'moved' });
+        if (outcome === 'reopened') await manager.open(root);
+        release();
+        if (outcome === 'publish') {
+          await pending;
+          expect(await read(target + '/version/app.exe')).toBe('executable fixture');
+        } else {
+          await expect(pending).rejects.toThrow();
+          await expect(read(target + '/version/app.exe')).rejects.toMatchObject({ code: 'ENOENT' });
+          if (outcome === 'collision') expect(await read(target + '/original.txt')).toBe('keep me');
+          if (outcome === 'moved') await expect(fs.stat(join(root, assets))).rejects.toMatchObject({ code: 'ENOENT' });
+        }
+        expect((await fs.readdir(root)).filter(f => f.startsWith('.iris-import-'))).toEqual([]);
+      } finally {
+        release();
+        await pending.catch(() => {});
+        await Promise.all([manager.close(), peer.close()]);
+      }
+    },
+  );
+
   it('deduplicates promoted resources and counts the entire owned tree only for deletion', async () => {
     const initial = await asset.list(root, issue);
     expect(initial.assets).toHaveLength(0);
@@ -192,6 +238,20 @@ describe('resource trees and project-root manifests', () => {
 });
 
 describe('structure preview and integrity across workspaces', () => {
+  it.runIf(process.platform === 'win32')('rewrites mixed-case lists that Windows opens by their canonical names', async () => {
+    await fs.rename(join(root, manifest), join(root, assets, 'Artifacts.txt'));
+    await fs.rename(join(root, quick), join(root, '.iris/release/Quick-Access.txt'));
+    const manager = new ProjectManager();
+    await manager.open(root);
+    try {
+      const { moves } = await manager.moveDoc({ path: report, sectionPath: 'checked' });
+      const next = moves[0]!.to;
+      expect((await asset.list(root, issue)).artifacts).toContainEqual(expect.objectContaining({ path: next, exists: true }));
+      expect((await new QuickAccessManager().list(root, '.iris/release')).entries)
+        .toContainEqual(expect.objectContaining({ storedPath: next, exists: true }));
+    } finally { await manager.close(); }
+  });
+
   it.each(['', 'windows'])('round trips across workspaces at section "%s" without rebinding a same-name report', async sectionPath => {
     const manager = new ProjectManager();
     await manager.open(root);

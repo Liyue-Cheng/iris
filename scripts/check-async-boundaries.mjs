@@ -14,6 +14,7 @@ const checker = program.getTypeChecker();
 // all expected rejections. Additions require a concrete code-review reason.
 const SAFE_VOID_CALLEES = new Map([
   ['alertDialog', 'FIFO dialog service always resolves'],
+  ['activateTerminalSession', 'session activation awaits the runProjectAction error boundary'],
   ['addEntry', 'settings panel catches and renders inline errors'],
   ['addImageFiles', 'composer records every rejection as an inline attachment error'],
   ['addArtifact', 'asset panel catches and renders inline errors'],

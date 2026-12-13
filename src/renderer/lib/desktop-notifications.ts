@@ -22,6 +22,7 @@ import { getSettings } from '@renderer/stores/settings-store';
 import { stripDocExtension } from '@shared/html-doc';
 import { docDisplayTitle, findDocByPath } from './doc-utils';
 import { activateIrisAgentSession } from './iris-agent-actions';
+import { activateTerminalSession } from './session-actions';
 import { projectSessions, sessionProjectionAnchorKey, type SessionAnchor, type SessionKey } from './session-projection';
 import { SessionTransitionTracker, type SessionNotificationEvent } from './session-notifications';
 
@@ -111,7 +112,7 @@ export function shownSessionKey(): SessionKey | null {
 async function activateTarget(target: DesktopNotificationTarget): Promise<void> {
   if (!sameProjectScope(target.scope, projectScopeState.get())) return;
   if (target.kind === 'terminal') {
-    await projectStore.activateSession(target.sessionId);
+    await activateTerminalSession(target.sessionId);
     return;
   }
   await activateIrisAgentSession(target.sessionId);

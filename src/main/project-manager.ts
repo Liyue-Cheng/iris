@@ -84,6 +84,7 @@ import {
   scanRawTree,
 } from './iris-scanner';
 import { scanDocPaths } from '@shared/scan-merge';
+import { ensureGuideProtocol, GUIDE_PROTOCOLS, guideProtocolById, readGuideProtocol, restoreGuideProtocol } from './guide-protocol';
 import {
   FOREIGN_AGENT_ENTRIES,
   SOFTWARE_PROMPT_CHANGELOG,
@@ -236,6 +237,8 @@ export class ProjectManager extends EventEmitter {
   private watcherGeneration = 0;
   private promptReconcileTail: Promise<void> = Promise.resolve();
   private projectPromptConflicts: ProjectPromptConflict[] = [];
+  /** Last automatic write failure per guide, keyed by guide id. */
+  private readonly protocolWriteFailures = new Map<string, { revision: string; error: string }>();
   private readonly projectPromptWriteErrors = new Map<string, string>();
   private projectSettingsError: string | null = null;
 
@@ -275,11 +278,10 @@ export class ProjectManager extends EventEmitter {
     // services, so failures here degrade the opened project instead of
     // stranding main on B while renderer rolls back to A.
     try {
-      // Opening never writes prompt state (issue: 实现提示词的版本管理): it
-      // only inspects settings and legacy entry blocks. Creating settings,
-      // importing a legacy project prompt and every entry-file write wait for
-      // an explicit, confirmed user action.
+      // Only a missing or pristine app-owned protocol can be updated on open.
+      // Settings, legacy imports and entry files still await confirmation.
       if (prepared.scan.hasIris && !prepared.scan.layoutError) {
+        if (prepared.scan.workspaces.length > 0) await this.prepareProjectProtocols(prepared.root);
         await this.inspectProjectSettings(prepared.root);
       }
       this.emit('healthChanged', { domain: 'prompt-projection', state: 'healthy' });
@@ -323,6 +325,7 @@ export class ProjectManager extends EventEmitter {
     this.watcherGeneration += 1;
     this.pendingChanges = [];
     this.pendingPromptChanges = [];
+    this.protocolWriteFailures.clear();
     if (this.watcher) {
       await this.watcher.close().catch(() => {});
       this.watcher = null;
@@ -475,14 +478,24 @@ export class ProjectManager extends EventEmitter {
   }
 
   /** Replace only toolbar.actions, preserving future/unknown project settings. */
-  updateProjectToolbar(
+  async updateProjectToolbar(
     actions: readonly ProjectToolbarAction[],
     expectedRevision: string,
   ): Promise<ProjectSettingsFileSnapshot> {
     if (this.projectPromptConflicts.length > 0) {
       throw new ProjectError('WriteConflict', 'Resolve the project prompt migration conflict first');
     }
-    return updateProjectToolbar(this.requireRoot(), actions, expectedRevision);
+    const root = this.requireRoot();
+    const result = await updateProjectToolbar(root, actions, expectedRevision);
+    this.notifyToolbarChanged(root, result);
+    return result;
+  }
+
+  private notifyToolbarChanged(root: string, snapshot: ProjectSettingsFileSnapshot): void {
+    if (root !== this.projectRoot || snapshot.error) return;
+    const ids = snapshot.settings.toolbar.actions.flatMap(action =>
+      action.onRepeat === 'restart' && action.id ? [action.id] : []);
+    this.emit('toolbarChanged', root, new Set(ids), snapshot);
   }
 
   async listAssets(docPath: string): Promise<AssetInventory> {
@@ -498,7 +511,15 @@ export class ProjectManager extends EventEmitter {
   }
 
   createAssetFolder(docPath: string, name: string, source?: string): Promise<void> {
-    return this.structural(() => this.assetManager.createFolder(this.requireRoot(), docPath, name, source));
+    const root = this.requireRoot();
+    const generation = this.watcherGeneration;
+    return this.assetManager.createFolder(root, docPath, name, source, commit =>
+      this.structural(() => {
+        if (this.projectRoot !== root || generation !== this.watcherGeneration) {
+          throw new ProjectError('NoProject', mainT('error.projectNoProject'));
+        }
+        return commit();
+      }));
   }
 
   async importAsset(payload: AssetImportPayload): Promise<AssetImportResult> {
@@ -1049,6 +1070,7 @@ export class ProjectManager extends EventEmitter {
     const createdQuickAccessFile = !(await exists(quickAccessPath));
     if (createdQuickAccessFile) await writeFileAtomic(quickAccessPath, '');
 
+    await this.prepareProjectProtocols(root, true);
     await this.initializeProjectSettings(root);
     if (this.projectPromptConflicts.length === 0) await ensureProjectLayoutVersion(root);
     const settings = await readProjectSettings(root);
@@ -1106,6 +1128,51 @@ export class ProjectManager extends EventEmitter {
 
   // ── prompt governance (issue: iris软件提示词治理) ────────────────────
 
+  private async prepareProjectProtocols(root: string, initializing = false): Promise<void> {
+    // Each guide is maintained independently: one failure never blocks another.
+    let firstError: string | null = null;
+    for (const spec of GUIDE_PROTOCOLS) {
+      const result = await ensureGuideProtocol(root, spec);
+      if (result.error && result.revision) {
+        this.protocolWriteFailures.set(spec.id, { revision: result.revision, error: result.error });
+      } else {
+        this.protocolWriteFailures.delete(spec.id);
+      }
+      if (result.error) {
+        logger.warn('project', `Could not maintain ${result.path}: ${result.error}`);
+        firstError ??= result.error;
+      }
+    }
+    if (initializing && firstError) throw new ProjectError('WriteFailed', firstError);
+  }
+
+  private async requireInitializedLayout(root: string): Promise<void> {
+    if (await detectLayout(root) !== 'v2') {
+      throw new ProjectError('InvalidLayout', mainT('error.projectInvalidLayout'));
+    }
+  }
+
+  async restoreGuideProtocol(id: string, expectedRevision: string): Promise<void> {
+    const root = this.requireRoot();
+    const spec = guideProtocolById(id);
+    if (!spec || typeof expectedRevision !== 'string') {
+      throw new ProjectError('InvalidPayload', mainT('error.guideProtocolUnknown', { id: String(id) }));
+    }
+    await this.requireInitializedLayout(root);
+    await restoreGuideProtocol(root, spec, expectedRevision);
+    this.protocolWriteFailures.delete(spec.id);
+    this.emit('promptChanged');
+  }
+
+  /** Agent turns need only the user-owned prompt. Never read standalone guides here. */
+  async projectPromptText(): Promise<string> {
+    const root = this.requireRoot();
+    const settings = await readProjectSettings(root);
+    if (settings.exists || settings.error) return settings.settings.prompts.project;
+    const plan = await this.planProjectSettingsInit(root, settings);
+    return plan.kind === 'create' ? plan.project : settings.settings.prompts.project;
+  }
+
   /**
    * Read-only governance snapshot for the open project: the `<iris-software>`
    * block state in AGENTS.md (always listed) + any existing vendor entries,
@@ -1113,12 +1180,13 @@ export class ProjectManager extends EventEmitter {
    */
   async softwarePromptState(): Promise<SoftwarePromptState> {
     const root = this.requireRoot();
+    const initialized = await detectLayout(root) === 'v2';
     const settings = await readProjectSettings(root);
     // Until the user confirms initialization, report against what it would
     // produce (pending entry list / imported legacy prompt) without writing.
-    const plan = await this.planProjectSettingsInit(root, settings);
+    const plan: SettingsInitPlan = initialized ? await this.planProjectSettingsInit(root, settings) : { kind: 'none' };
     const pendingSettingsInit = plan.kind === 'entries' || plan.kind === 'create';
-    const participants = pendingSettingsInit ? plan.entries : settings.settings.agentContext.entries;
+    const participants = !initialized ? [] : pendingSettingsInit ? plan.entries : settings.settings.agentContext.entries;
     const entries = await Promise.all(
       participants.map((rel) => this.entryStatus(root, rel, rel === 'AGENTS.md')),
     );
@@ -1131,7 +1199,19 @@ export class ProjectManager extends EventEmitter {
       (entry) => entry.state === 'drifted' || entry.state === 'missing',
     );
     const error = settings.error ?? this.projectSettingsError;
+    const guideProtocols = await Promise.all((initialized ? GUIDE_PROTOCOLS : []).map(async (spec) => {
+      const guide = await readGuideProtocol(root, spec);
+      const failure = this.protocolWriteFailures.get(spec.id);
+      if (failure && failure.revision === guide.revision) {
+        guide.state = 'write-failed';
+        guide.error = failure.error;
+      }
+      return guide;
+    }));
+    const compatibility = await this.projectCompatibility(root, entries);
+    if (guideProtocols.some(guide => guide.state === 'newer')) compatibility.requiresNewerApp = true;
     return {
+      guideProtocols,
       softwareText: buildSoftwareBlock().trimEnd(),
       software: {
         version: SOFTWARE_PROMPT_VERSION,
@@ -1140,7 +1220,7 @@ export class ProjectManager extends EventEmitter {
           summary: { ...release.summary },
         })),
       },
-      compatibility: await this.projectCompatibility(root, entries),
+      compatibility,
       pendingSettingsInit,
       entries,
       availableEntries: WRITABLE_ENTRIES.filter((entry) => !participants.includes(entry)),
@@ -1368,6 +1448,7 @@ export class ProjectManager extends EventEmitter {
     root: string,
     expectedRevision: string,
   ): Promise<ProjectSettingsFileSnapshot> {
+    await this.requireInitializedLayout(root);
     let current = await readProjectSettings(root);
     if (current.revision !== expectedRevision) {
       throw new ProjectError('WriteConflict', 'Project settings changed on disk; reload and retry');
@@ -1392,6 +1473,7 @@ export class ProjectManager extends EventEmitter {
       throw new ProjectError('InvalidPayload', mainT('error.projectPromptPayload'));
     }
     const root = this.requireRoot();
+    await this.requireInitializedLayout(root);
     const normalized = normalizePromptBody(text);
     const current = await readProjectSettings(root);
     let snapshot: ProjectSettingsFileSnapshot;
@@ -1542,6 +1624,7 @@ export class ProjectManager extends EventEmitter {
 
   /** Apply the settings initialization plan. Only explicit user actions call this. */
   private async initializeProjectSettings(root: string): Promise<void> {
+    await this.requireInitializedLayout(root);
     const settings = await readProjectSettings(root);
     this.projectSettingsError = settings.error;
     this.projectPromptWriteErrors.clear();
@@ -1574,6 +1657,7 @@ export class ProjectManager extends EventEmitter {
   private async reconcileProjectSettingsChange(root: string): Promise<void> {
     if (this.projectRoot !== root) return;
     const settings = await readProjectSettings(root);
+    this.notifyToolbarChanged(root, settings);
     this.projectSettingsError = settings.error ?? (!settings.exists ? 'Project settings is missing' : null);
     if (settings.exists && !settings.error) {
       this.projectPromptConflicts = [];
@@ -1679,6 +1763,10 @@ export class ProjectManager extends EventEmitter {
       if (!isCurrent()) return;
       const abs = normalize(path);
       const rel = abs.slice(root.length + 1).split(sep).join('/');
+      if (GUIDE_PROTOCOLS.some(spec => spec.path === rel)) {
+        this.emit('promptChanged');
+        return;
+      }
       if ((WRITABLE_ENTRIES as readonly string[]).includes(rel)) {
         this.pendingPromptChanges.push({ kind, path: rel });
       } else if (abs === irisAbs || abs.startsWith(`${irisAbs}${sep}`)) {

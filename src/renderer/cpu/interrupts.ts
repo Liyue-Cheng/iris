@@ -41,6 +41,10 @@ export function wireInterrupts(): void {
     if (!sameProjectScope(event.projectScope, projectScopeState.get())) return;
     healthStore.handleServiceEvent(event);
   });
+  // Remembered commands changed (here or in another window of this project).
+  window.api.on<{ root: string }>(EVENTS.COMMAND_TRUST_CHANGED, ({ root }) => {
+    if (projectScopeState.get()?.root === root) void projectSettingsStore.refresh();
+  });
   window.api.on(EVENTS.PROMPT_CHANGED, () => {
     void refreshPromptProjectionHealth();
   });

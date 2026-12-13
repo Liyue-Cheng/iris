@@ -31,6 +31,7 @@ import {
 import { anchorShownInTree } from '@renderer/lib/lens-visibility';
 import { useLensPrefs } from '@renderer/stores/lens-prefs';
 import { closeProjectedSession } from '@renderer/lib/session-projection-actions';
+import { activateTerminalSession } from '@renderer/lib/session-actions';
 import { leftPanePrefs, useLeftPanePrefs } from '@renderer/lib/left-pane-prefs';
 import { SessionDot } from '@renderer/components/ui/session-dot';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip';
@@ -72,15 +73,16 @@ function anchorTitle(
 /** Same navigation as clicking the session elsewhere: select it on its
  *  anchor, then open that document or hub. */
 function activate(session: SessionProjection, scope: ProjectScope | null): void {
-  const anchorKey = sessionProjectionAnchorKey(session.anchor);
-  if (scope) sessionViewStore.select(scope, anchorKey, session.key);
   // reveal: false — unfolding the tree here would drop the clicked row from a
   // "not in tree" list, right under the pointer.
-  if (session.kind === 'terminal') void projectStore.activateSession(session.id, { reveal: false });
-  else if (session.anchor.kind === 'document') {
-    void projectStore.selectDoc(session.anchor.path, { reveal: false });
+  if (session.kind === 'terminal') {
+    void activateTerminalSession(session.id, { reveal: false });
+    return;
   }
-  else if (session.anchor.path === DEFAULT_WORKSPACE_PATH) void projectStore.selectRoot();
+  if (scope) sessionViewStore.select(scope, sessionProjectionAnchorKey(session.anchor), session.key);
+  if (session.anchor.kind === 'document') {
+    void projectStore.selectDoc(session.anchor.path, { reveal: false });
+  } else if (session.anchor.path === DEFAULT_WORKSPACE_PATH) void projectStore.selectRoot();
   else void projectStore.selectWorkspace(session.anchor.path);
 }
 

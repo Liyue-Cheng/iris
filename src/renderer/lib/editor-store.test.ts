@@ -63,6 +63,25 @@ describe('editorStore transaction coordinator', () => {
     projectScopeState.set(null);
   });
 
+  it('requires review of links rewritten by a move even with automatic overwrite enabled', async () => {
+    mocks.behavior.editorConflictPolicy = 'overwrite';
+    editorStore.toggleMode();
+    const { path, generation } = editorStore.get()!;
+    editorStore.setSourceText(path, generation, 'my draft');
+    const target = '.iris/default/issue/next/test.md';
+    expect(editorStore.followMovedDraft(path, target)).toBe(true);
+    const disk = { ...doc('[report](../../report/file.md)'), path: target };
+    await editorStore.handleDiskChange(target, async () => disk);
+    expect(editorStore.get()).toMatchObject({ path: target, sourceText: 'my draft', dirty: true, conflict: disk });
+    await expect(editorStore.save('body-idle')).resolves.toEqual({ status: 'blocked', reason: 'external-conflict' });
+    expect(mocks.dispatch).not.toHaveBeenCalled();
+    await editorStore.overwriteConflict();
+    expect(mocks.dispatch).toHaveBeenCalledExactlyOnceWith('doc.save', {
+      path: target, content: 'my draft', expectedContent: disk.raw,
+    });
+    expect(editorStore.get()).toMatchObject({ dirty: false, movedDraft: false, conflict: null });
+  });
+
   it('ignores an external read from before a close, switch or revisit of the same path', async () => {
     const original = doc('initial');
     const other = { ...doc('other'), path: '.iris/issue/b.md' };

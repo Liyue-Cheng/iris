@@ -8,6 +8,7 @@ import {
   AlertDialog,
   ConfirmDialog,
 } from '@renderer/components/ui/confirm-dialog';
+import { CommandConfirmDialog } from '@renderer/components/ui/command-confirm-dialog';
 import { NotificationHost } from '@renderer/components/ui/notification-host';
 import { AppErrorBoundary } from '@renderer/components/ui/error-boundary';
 import { SettingsDialog } from '@renderer/components/settings/SettingsDialog';
@@ -58,6 +59,7 @@ export function App(): JSX.Element {
       <ConfirmDialog />
       <AlertDialog />
       <ActionDialog />
+      <CommandConfirmDialog />
       <NotificationHost />
     </TooltipProvider>
     </AppErrorBoundary>
