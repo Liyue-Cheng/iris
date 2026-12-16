@@ -15,9 +15,9 @@ const outputPath = resolve(root, 'THIRD_PARTY_NOTICES.txt');
 const packageJson = readJson(resolve(root, 'package.json'));
 const lockfile = readJson(resolve(root, 'package-lock.json'));
 
-// These packages contribute generated code or styles without appearing in a
-// TypeScript import. Keep the list small and document why each entry ships.
-const additionalDistributedRoots = ['tailwindcss-animate'];
+// The generated stylesheet includes these utilities. Their optional build
+// tools (e.g. a platform-specific file watcher) do not ship with the CSS.
+const generatedStyleRoots = ['tailwindcss-animate'];
 
 // A few npm tarballs declare a standard license but omit the license file.
 // Prefer a license from the same installed monorepo; otherwise preserve the
@@ -210,7 +210,7 @@ function resolveDependency(fromPath, dependency) {
   }
 }
 
-function collectDependencyClosure(rootNames) {
+function collectDependencyClosure(rootNames, { includeOptional = true } = {}) {
   const paths = new Set();
   const queue = [...rootNames].map((name) => {
     const path = resolveDependency('', name);
@@ -226,7 +226,7 @@ function collectDependencyClosure(rootNames) {
     const peerMeta = entry.peerDependenciesMeta ?? {};
     const dependencies = {
       ...(entry.dependencies ?? {}),
-      ...(entry.optionalDependencies ?? {}),
+      ...(includeOptional ? entry.optionalDependencies : {}),
       ...Object.fromEntries(
         Object.entries(entry.peerDependencies ?? {}).filter(
           ([name]) => !peerMeta[name]?.optional,
@@ -407,14 +407,19 @@ const declaredDependencies = new Set([
 ]);
 const roots = collectSourceImports();
 for (const name of Object.keys(packageJson.dependencies ?? {})) roots.add(name);
-for (const name of additionalDistributedRoots) roots.add(name);
-for (const name of roots) {
+for (const name of [...roots, ...generatedStyleRoots]) {
   if (!declaredDependencies.has(name)) {
     throw new Error(`Source import ${name} is not declared in package.json`);
   }
 }
 
-const notices = renderNotices(collectDependencyClosure(roots));
+// Traverse independently so an optional package also reached from the app
+// or renderer still gets its full notice, even if the CSS tooling uses it.
+const packages = collectDependencyClosure(roots);
+for (const path of collectDependencyClosure(generatedStyleRoots, { includeOptional: false })) {
+  packages.add(path);
+}
+const notices = renderNotices(packages);
 if (process.argv.includes('--check')) {
   const current = existsSync(outputPath) ? readFileSync(outputPath, 'utf8') : '';
   if (normalizeText(current) !== normalizeText(notices)) {

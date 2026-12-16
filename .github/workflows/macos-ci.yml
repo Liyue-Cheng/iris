@@ -1,0 +1,96 @@
+name: macOS CI
+
+# Keep Mac runner availability independent of the Windows-only Release and CI gate.
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+
+jobs:
+  verify:
+    name: Verify and smoke-test macOS arm64
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          architecture: arm64
+          cache: npm
+      - name: Require native Apple Silicon
+        run: |
+          sw_vers
+          test "$(uname -m)" = arm64
+          test "$(node -p 'process.platform + "-" + process.arch')" = darwin-arm64
+          git rev-parse HEAD >> "$GITHUB_STEP_SUMMARY"
+      - run: npm ci
+      - name: Run tests, build and Electron smoke tests
+        run: npm run verify
+      - name: Require the macOS login PTY regression to have run
+        # The full suite includes native tests for several different platforms.
+        run: |
+          passed=$(xmllint --xpath 'boolean(//testsuite[@name="src/main/terminal-session-manager.native.test.ts"]/testcase[contains(@name,"macOS login PTY") and not(skipped or failure or error)])' .cache/ci/tests.xml)
+          test "$passed" = true || { echo "::error::Missing or skipped macOS login PTY test"; exit 1; }
+      - run: npm run licenses:check
+      - name: Build an ad-hoc signed test DMG
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: >-
+          ./node_modules/.bin/electron-builder --mac dmg --arm64 --publish never
+          -c.mac.identity=- -c.mac.hardenedRuntime=false
+      - name: Verify the DMG and launch its packaged Iris.app
+        id: smoke
+        shell: bash
+        run: |
+          version="$(node -p 'require("./package.json").version')"
+          dmg="dist/release/$version/Iris-$version-arm64.dmg"
+          test -s "$dmg"
+          hdiutil verify "$dmg"
+          volume="$(mktemp -d "$RUNNER_TEMP/iris-dmg.XXXXXX")"
+          hdiutil attach -readonly -nobrowse -mountpoint "$volume" "$dmg"
+          trap 'hdiutil detach "$volume"' EXIT
+          app="$volume/Iris.app"
+          exe="$app/Contents/MacOS/Iris"
+          pty="$app/Contents/Resources/app.asar.unpacked/node_modules/node-pty/prebuilds/darwin-arm64"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          test "$(lipo -archs "$exe")" = arm64
+          lipo "$pty/pty.node" -verify_arch arm64
+          lipo "$pty/spawn-helper" -verify_arch arm64
+          test -x "$pty/spawn-helper"
+          cmp THIRD_PARTY_NOTICES.txt "$app/Contents/Resources/THIRD_PARTY_NOTICES.txt"
+          node scripts/smoke-packaged.mjs "$exe"
+          echo "Test only · ad-hoc signed · not notarized" >> "$GITHUB_STEP_SUMMARY"
+          shasum -a 256 "$dmg" >> "$GITHUB_STEP_SUMMARY"
+          echo "dmg=$dmg" >> "$GITHUB_OUTPUT"
+      - name: Retain the tested DMG in Actions only
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v7
+        with:
+          name: iris-macos-arm64-test
+          path: ${{ steps.smoke.outputs.dmg }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-diagnostics-macos-arm64
+          path: |
+            .cache/ci/
+            .cache/terminal-compat/
+            .cache/packaged-smoke/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14

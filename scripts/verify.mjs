@@ -14,7 +14,7 @@ if (!npm) throw new Error('Run via npm run verify');
 const commands = [
   ['electron', process.execPath, ['node_modules/electron/install.js']],
   ['metadata', process.execPath, [npm, 'run', 'metadata:check']],
-  ['release-checks', process.execPath, ['--test', 'scripts/release-artifacts.test.mjs']],
+  ['release-checks', process.execPath, ['--test', 'scripts/release-artifacts.test.mjs', 'scripts/generate-third-party-notices.test.mjs']],
   ['terminal-harness', process.execPath, ['--test', 'scripts/terminal-compat/run-options.test.mjs']],
   ['terminal-fixture-types', process.execPath, ['node_modules/typescript/bin/tsc', '--noEmit', '-p', 'scripts/terminal-compat/tsconfig.json']],
   ...(process.platform === 'win32' ? [['licenses', process.execPath, [npm, 'run', 'licenses:check']]] : []),
