@@ -36,12 +36,17 @@ jobs:
           git rev-parse HEAD >> "$GITHUB_STEP_SUMMARY"
       - run: npm ci
       - name: Run tests, build and Electron smoke tests
+        env:
+          IRIS_TEST_COMMAND_PTY: '1'
         run: npm run verify
-      - name: Require the macOS login PTY regression to have run
-        # The full suite includes native tests for several different platforms.
+      - name: Require login and project command PTY regressions to pass
+        # The login suite also contains Windows-only cases. A skipped suite is not a pass.
         run: |
-          passed=$(xmllint --xpath 'boolean(//testsuite[@name="src/main/terminal-session-manager.native.test.ts"]/testcase[contains(@name,"macOS login PTY") and not(skipped or failure or error)])' .cache/ci/tests.xml)
-          test "$passed" = true || { echo "::error::Missing or skipped macOS login PTY test"; exit 1; }
+          for suite in terminal-session-manager project-command; do
+            file="src/main/$suite.native.test.ts"
+            passed=$(xmllint --xpath "boolean(//testsuite[@name='$file']/testcase[not(skipped or failure or error)])" .cache/ci/tests.xml)
+            test "$passed" = true || { echo "::error::No passing native PTY case in $file"; exit 1; }
+          done
       - run: npm run licenses:check
       - name: Build an ad-hoc signed test DMG
         env:
@@ -71,7 +76,7 @@ jobs:
           cmp THIRD_PARTY_NOTICES.txt "$app/Contents/Resources/THIRD_PARTY_NOTICES.txt"
           node scripts/smoke-packaged.mjs "$exe"
           echo "Test only · ad-hoc signed · not notarized" >> "$GITHUB_STEP_SUMMARY"
-          shasum -a 256 "$dmg" >> "$GITHUB_STEP_SUMMARY"
+          shasum -a 256 "$dmg" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "dmg=$dmg" >> "$GITHUB_OUTPUT"
       - name: Retain the tested DMG in Actions only
         if: github.event_name != 'pull_request'
