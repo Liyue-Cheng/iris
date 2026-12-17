@@ -106,7 +106,7 @@ export function removeContext(id: number): WindowContext | undefined {
 /**
  * Snapshot every open window's bound project into settings so the next launch
  * restores them (one window per root). De-duped — the same project open in two
- * windows restores as one. Also writes lastRoot (deprecated) for back-compat.
+ * windows restores as one.
  */
 export function persistOpenRoots(settingsManager: SettingsManager): void {
   const roots = [
@@ -116,5 +116,5 @@ export function persistOpenRoots(settingsManager: SettingsManager): void {
         .filter((r): r is string => !!r),
     ),
   ];
-  settingsManager.update({ project: { openRoots: roots, lastRoot: roots.at(-1) ?? null } });
+  settingsManager.update({ project: { openRoots: roots } });
 }

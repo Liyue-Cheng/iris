@@ -1,4 +1,4 @@
-<!-- iris-settings-protocol version="1" sha="6533ea56012c" -->
+<!-- iris-settings-protocol version="2" sha="497290481063" -->
 
 # Iris project settings
 
@@ -27,7 +27,7 @@ This guide applies to the project root's `.iris/settings.json`. The file is stan
 }
 ```
 
-- `id` must be unique within this project. Use 1–64 lowercase ASCII letters, digits or hyphens. Assign a new ID to new buttons or when editing an older entry without one.
+- Every entry needs an `id` that is unique within this project. Use 1–64 lowercase ASCII letters, digits or hyphens.
 - `icon` is an available Lucide name such as `play` or `rocket`. Use a nonempty `description` in the user's language (up to 160 characters) and a nonempty `command` (up to 4096 characters).
 - Default to `terminal` set to `iris` and `onRepeat` set to `new`. Use `restart` for requested restarts or clearly single-instance foreground services. Restart replaces only the previous managed run of this button. For `system`, omit `onRepeat`.
 

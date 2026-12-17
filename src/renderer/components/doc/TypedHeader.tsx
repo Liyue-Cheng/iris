@@ -230,16 +230,19 @@ export function TypedHeader({
                 -ml-1.5 cancels the input's px-1.5 so the title glyph is flush at the
                 column's left edge (= body text), while the hover bg keeps its inset. */}
             <TooltipTrigger asChild>
-              {/* The title hugs its own text (field-sizing) and stops at 60% of
-                  the row, so the rest of the header stays draggable — a
-                  full-width input would swallow nearly the whole drag region. */}
-              <span className="app-region-no-drag -ml-1.5 flex min-w-0 max-w-[60%] shrink">
+              {/* The title hugs its own text (field-sizing), so a short title
+                  is only as wide as its glyphs (+ a small min so an empty
+                  field stays clickable). A long title grows until it meets
+                  the controls and is truncated right before them; the spacer
+                  below keeps a minimum gap (wider in the columns style, where
+                  that gap is the window's drag region). */}
+              <span className="app-region-no-drag -ml-1.5 flex min-w-0 shrink">
                 <FieldInput
                   value={title}
                   placeholder={stripDocExtension(session.path.split('/').pop() ?? '')}
                   disabled={!fmEditable}
                   onCommit={(v) => void editorStore.setFrontmatterField('title', v)}
-                  className="w-auto min-w-[4rem] max-w-full px-1.5 text-lg font-semibold [field-sizing:content]"
+                  className="w-auto min-w-[2rem] max-w-full text-ellipsis px-1.5 text-lg font-semibold [field-sizing:content]"
                 />
               </span>
             </TooltipTrigger>
@@ -247,7 +250,7 @@ export function TypedHeader({
           </Tooltip>
 
           {/* Empty space between the title and the controls drags the window. */}
-          <div aria-hidden="true" className="h-full min-w-2 flex-1" />
+          <div aria-hidden="true" className={cn('h-full flex-1', drag ? 'min-w-16' : 'min-w-2')} />
 
           <span className="app-region-no-drag flex shrink-0">
             <StatusEditor type={type} path={session.path} value={status} disabled={!fmEditable} interactive={interactive} />

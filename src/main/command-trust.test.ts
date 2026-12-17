@@ -29,8 +29,8 @@ describe('commandDigest', () => {
   });
 
   it('does not depend on the action having an id', () => {
-    const { id: _id, ...legacy } = base;
-    expect(commandDigest(legacy)).toBe(digest);
+    const { id: _id, ...withoutId } = base;
+    expect(commandDigest(withoutId)).toBe(digest);
   });
 
   it('asks again in both directions between new and restart', () => {
@@ -54,9 +54,9 @@ describe('CommandTrustStore', () => {
     vi.restoreAllMocks();
     await fs.rm(dir, { recursive: true, force: true });
   });
-  const open = async (legacy: string[] = []): Promise<CommandTrustStore> => {
+  const open = async (): Promise<CommandTrustStore> => {
     const store = new CommandTrustStore(path);
-    await store.load(legacy);
+    await store.load();
     return store;
   };
 
@@ -211,11 +211,11 @@ describe('CommandTrustStore', () => {
     expect(store.has(root, digest)).toBe(false);
   });
 
-  it('keeps an unreadable store intact through migration, remember and revoke', async () => {
-    const original = JSON.stringify({ version: 2, projects: {}, legacyRoots: [] });
+  it('keeps an unreadable store intact through remember and revoke', async () => {
+    const original = JSON.stringify({ version: 2, projects: {} });
     await fs.writeFile(path, original);
     vi.spyOn(fs, 'readFile').mockRejectedValueOnce(Object.assign(new Error('busy'), { code: 'EBUSY' }));
-    const store = await open([other]);
+    const store = await open();
     expect(store.available).toBe(false);
     expect(await store.remember(root, digest, 0)).toBe(false);
     await store.revoke(root);
@@ -224,9 +224,9 @@ describe('CommandTrustStore', () => {
   });
 
   it('asks every time and leaves the file alone when it was written by a newer Iris', async () => {
-    const newer = JSON.stringify({ version: 2, projects: { [root]: { [digest]: { rule: 1, confirmedAt: 'x' } } }, legacyRoots: [] });
+    const newer = JSON.stringify({ version: 2, projects: { [root]: { [digest]: { rule: 1, confirmedAt: 'x' } } } });
     await fs.writeFile(path, newer);
-    const store = await open([other]);
+    const store = await open();
     expect(store.available).toBe(false);
     expect(store.has(root, digest)).toBe(false);
     expect(await store.remember(root, digest, 0)).toBe(false);
@@ -236,9 +236,9 @@ describe('CommandTrustStore', () => {
 
   it.each([
     ['not JSON', '{'],
-    ['wrong shape', JSON.stringify({ version: 1, projects: [], legacyRoots: [] })],
-    ['a relative root', JSON.stringify({ version: 1, projects: { 'relative': {} }, legacyRoots: [] })],
-    ['a malformed digest', JSON.stringify({ version: 1, projects: { [root]: { nope: { rule: 1, confirmedAt: 'x' } } }, legacyRoots: [] })],
+    ['wrong shape', JSON.stringify({ version: 1, projects: [] })],
+    ['a relative root', JSON.stringify({ version: 1, projects: { 'relative': {} } })],
+    ['a malformed digest', JSON.stringify({ version: 1, projects: { [root]: { nope: { rule: 1, confirmedAt: 'x' } } } })],
   ])('starts empty instead of trusting a damaged file: %s', async (_name, text) => {
     await fs.writeFile(path, text);
     const store = await open();
@@ -250,17 +250,8 @@ describe('CommandTrustStore', () => {
 
   it('ignores records made under a different digest rule', async () => {
     await fs.writeFile(path, JSON.stringify({ version: 1,
-      projects: { [root]: { [digest]: { rule: 0, confirmedAt: 'x' } } }, legacyRoots: [] }));
+      projects: { [root]: { [digest]: { rule: 0, confirmedAt: 'x' } } } }));
     expect((await open()).has(root, digest)).toBe(false);
-  });
-
-  it('carries old whole-project trust over only as a one-time notice', async () => {
-    const store = await open([root]);
-    expect(store.isLegacy(root)).toBe(true);
-    expect(store.has(root, digest)).toBe(false);
-    expect(store.projects()).toEqual([]);
-    await store.acknowledgeLegacy(root);
-    expect((await open([])).isLegacy(root)).toBe(false);
   });
 
   it('notifies listeners with the affected project', async () => {

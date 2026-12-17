@@ -43,9 +43,9 @@ describe('document status semantics', () => {
     expect(isResolvedIssueStatus(ISSUE_STATUS.canceled)).toBe(true);
   });
 
-  it('preserves soft-value compatibility and visible unknown fallback', () => {
-    expect(classifyIssueStatus('CLOSED').resolution).toBe('resolved');
-    expect(classifyIssueStatus('cancelled').resolution).toBe('resolved');
+  it('keeps unknown values visible as open issues', () => {
+    expect(classifyIssueStatus('CLOSED').resolution).toBe('open');
+    expect(classifyIssueStatus('DONE').resolution).toBe('resolved');
     expect(classifyIssueStatus('Custom')).toEqual(classifyIssueStatus(null));
     expect(isActiveIssueStatus('Custom')).toBe(true);
   });

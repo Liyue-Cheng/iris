@@ -69,7 +69,6 @@ vi.mock('./settings-manager', async () => {
       });
       update = vi.fn();
       flush = vi.fn(async () => {});
-      legacyCommandTrustRoots = () => [];
     },
     settingsFilePath: () => '', appDataDir: () => '',
     projectRootsForStartup: () => ['project-a', 'project-b'],
@@ -374,6 +373,6 @@ it('waits for update shutdown before closing windows and never resumes after cle
     expect(ctx.agentSessionManager.shutdown).toHaveBeenCalledOnce();
   }
   expect(state.settings.update).toHaveBeenLastCalledWith({
-    project: { openRoots: ['project-a', 'project-b'], lastRoot: 'project-b' },
+    project: { openRoots: ['project-a', 'project-b'] },
   });
 });

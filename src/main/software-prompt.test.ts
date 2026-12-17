@@ -41,18 +41,16 @@ describe('software prompt block', () => {
     expect(classifySoftwareBlock('# prose\n')).toEqual({ state: 'missing', diskVersion: null });
   });
 
-  it('treats unstamped blocks as legacy: pristine bodies upgrade, others are hand edits', () => {
+  it('treats unstamped blocks as hand edits, even with the current body', () => {
     const unstamped = `<iris-software>\n${SOFTWARE_PROMPT_TEMPLATE}\n</iris-software>\n`;
-    expect(classifySoftwareBlock(unstamped)).toEqual({ state: 'outdated', diskVersion: 0 });
-    expect(classifySoftwareBlock('<iris-software>\nold body\n</iris-software>\n'))
-      .toEqual({ state: 'modified', diskVersion: 0 });
-    // The obsolete attribute scheme is legacy too, and is rewritten on upsert.
-    const legacyAttrs = buildSoftwareBlock().replace(
+    expect(classifySoftwareBlock(unstamped)).toEqual({ state: 'modified', diskVersion: null });
+    const otherAttrs = buildSoftwareBlock().replace(
       /<iris-software [^>]+>/,
       '<iris-software version="old" protocol="2" sha="deadbeef">',
     );
-    expect(classifySoftwareBlock(legacyAttrs)).toEqual({ state: 'outdated', diskVersion: 0 });
-    expect(upsertSoftwareBlock(legacyAttrs).text).toBe(buildSoftwareBlock());
+    expect(classifySoftwareBlock(otherAttrs)).toEqual({ state: 'modified', diskVersion: null });
+    // An explicit sync still replaces it with the built-in block.
+    expect(upsertSoftwareBlock(otherAttrs).text).toBe(buildSoftwareBlock());
   });
 
   it('normalizes a non-canonical tag for the current body', () => {

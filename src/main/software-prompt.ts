@@ -10,7 +10,6 @@ import type { DocType } from '@shared/types';
 import { ISSUE_STATUS, REPORT_STATUS } from '@shared/document-status';
 import { yamlScalar } from '@shared/markdown-utils';
 import {
-  LEGACY_SOFTWARE_PROMPT_HASHES,
   PROJECT_BLOCK_TAG,
   SOFTWARE_BLOCK_TAG,
   SOFTWARE_PROMPT_TEMPLATE,
@@ -118,7 +117,7 @@ export type SoftwareBlockState =
 
 export interface SoftwareBlockClassification {
   state: SoftwareBlockState;
-  /** Stamped protocol version; 0 = unstamped legacy; null = no single block. */
+  /** Stamped protocol version; null = unstamped or no single block. */
   diskVersion: number | null;
 }
 
@@ -127,15 +126,8 @@ function inspectSoftwareBlock(
   build: SoftwarePromptBuild,
 ): SoftwareBlockClassification {
   const version = stampedVersion(block.attrs.version);
-  if (version === null) {
-    const bodySha = softwarePromptSha(block.body);
-    // Unstamped (or an obsolete attribute scheme): pristine only if Iris once
-    // shipped exactly this body.
-    const pristine =
-      bodySha === softwarePromptSha(build.body) ||
-      Object.prototype.hasOwnProperty.call(LEGACY_SOFTWARE_PROMPT_HASHES, bodySha);
-    return { state: pristine ? 'outdated' : 'modified', diskVersion: 0 };
-  }
+  // Iris always stamps the blocks it writes; an unstamped block is not one of its bodies.
+  if (version === null) return { state: 'modified', diskVersion: null };
   const state = classifyVersionedBody({ version, sha: block.attrs.sha, body: block.body }, build);
   if (state !== 'ok') return { state, diskVersion: version };
   // Same content, non-canonical tag (attribute order, extra attrs): normalize.

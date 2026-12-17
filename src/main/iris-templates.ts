@@ -16,7 +16,7 @@ export const PROJECT_BLOCK_TAG = 'iris-project';
 
 /** The standalone file has its own release history. Only the short prose
  * pointer in SOFTWARE_PROMPT_TEMPLATE is included in agent entry files. */
-export const SETTINGS_PROTOCOL_VERSION = 1;
+export const SETTINGS_PROTOCOL_VERSION = 2;
 export const SETTINGS_PROTOCOL_TEMPLATE = `# Iris project settings
 
 This guide applies to the project root's \`.iris/settings.json\`. The file is standard JSON shared by the project's workspaces. Resolve all paths here from the project root.
@@ -44,13 +44,22 @@ This guide applies to the project root's \`.iris/settings.json\`. The file is st
 }
 \`\`\`
 
-- \`id\` must be unique within this project. Use 1–64 lowercase ASCII letters, digits or hyphens. Assign a new ID to new buttons or when editing an older entry without one.
+- Every entry needs an \`id\` that is unique within this project. Use 1–64 lowercase ASCII letters, digits or hyphens.
 - \`icon\` is an available Lucide name such as \`play\` or \`rocket\`. Use a nonempty \`description\` in the user's language (up to 160 characters) and a nonempty \`command\` (up to 4096 characters).
 - Default to \`terminal\` set to \`iris\` and \`onRepeat\` set to \`new\`. Use \`restart\` for requested restarts or clearly single-instance foreground services. Restart replaces only the previous managed run of this button. For \`system\`, omit \`onRepeat\`.
 
 4. Recheck the latest file before saving. Merge concurrent edits carefully or report a conflict. Verify the saved JSON, the intended changes and the preservation of all unrelated data. Tell the user what changed and what remains unverified.`;
 
 export const SETTINGS_PROTOCOL_CHANGELOG: readonly ProtocolRelease[] = [
+  {
+    version: 2,
+    minApp: '0.1.21',
+    sha: '497290481063',
+    summary: {
+      en: 'Every toolbar entry requires an id.',
+      zh: '每个快捷命令都必须有 id。',
+    },
+  },
   {
     version: 1,
     minApp: '0.1.20',
@@ -327,37 +336,13 @@ export const SOFTWARE_PROMPT_CHANGELOG: readonly ProtocolRelease[] = [
   },
 ];
 
-/**
- * Bodies shipped by Iris releases before blocks were stamped (sha → the last
- * Iris version observed shipping it). An unstamped block whose body matches
- * one of these is a pristine older protocol and is upgraded automatically;
- * anything else unstamped is treated as hand-modified.
- */
-export const LEGACY_SOFTWARE_PROMPT_HASHES: Readonly<Record<string, string>> = {
-  '165027499160': '0.1.7',
-  '8426e4cf336a': '0.1.3',
-  '93047fb5d89d': '0.1.0-beta.26',
-  ecf208d3dad3: '0.1.0-beta.24',
-  '56d0b7b1942d': '0.1.0-beta.23',
-  '9ab73d78d910': '0.1.0-beta.22',
-  '837f6ac43381': '0.1.0-beta.21',
-  '4589e89aeec1': '0.1.0-beta.10',
-  '59b7b5153946': '0.1.0-beta.9',
-  '39114a528a5d': '0.1.0-beta.5',
-  faa6c5db7eaa: '0.1.0-beta.1',
-  '015168036310': '0.0.2-alpha.9',
-  e24e98a5b8d2: '0.0.2-alpha.8',
-  '787bcd6a3a44': '0.0.2-alpha.7',
-};
-
 // ──────────────────────────────────────────────────────────────────
-// AGENTS.md guidance — now the `<iris-software>` managed block.
+// AGENTS.md guidance — the `<iris-software>` managed block.
 // ──────────────────────────────────────────────────────────────────
 
 /**
  * Marker used for idempotent detect/upsert of the Iris block in entry files.
- * Switched from the old `## Project management (Iris)` heading to the opening
- * tag: the block is now tag-delimited, so the tag IS the boundary.
+ * The block is tag-delimited, so the opening tag IS the boundary.
  */
 export const AGENTS_GUIDANCE_MARKER = `<${SOFTWARE_BLOCK_TAG}`;
 

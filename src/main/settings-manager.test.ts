@@ -56,7 +56,7 @@ describe('title bar settings', () => {
 });
 
 describe('agent launcher settings', () => {
-  it('strips legacy behavior fields without changing launcher identity or order', () => {
+  it('strips unknown launcher fields without changing launcher identity or order', () => {
     const legacy = structuredClone(DEFAULT_SETTINGS) as Settings;
     legacy.agents = [
       {
@@ -98,126 +98,9 @@ describe('agent launcher settings', () => {
     expect(AGENT_PRESETS.map((preset) => preset.id)).toContain('pi');
     expect(AGENT_PRESETS.length).toBeGreaterThan(DEFAULT_SETTINGS.agents.length);
     expect(DEFAULT_SETTINGS.agents.find((agent) => agent.id === 'antigravity'))
-      .toEqual({ id: 'antigravity', label: 'Antigravity', command: 'agy' });
+      .toEqual({ id: 'antigravity', label: 'Antigravity', command: 'agy', statusProtocol: 'osc7501' });
     expect(DEFAULT_SETTINGS.agents.find((agent) => agent.id === 'deepseek-harness'))
       .toEqual({ id: 'deepseek-harness', label: 'DeepSeek Harness', command: 'dsh --profile tui' });
-  });
-
-  it('migrates the untouched Gemini default, preserving identity and order, and persists once', async () => {
-    const legacy = structuredClone(DEFAULT_SETTINGS);
-    legacy.agents[2] = { id: 'gemini', label: 'gemini', command: 'gemini' };
-    const store = {
-      load: vi.fn(async () => ({ value: legacy, source: 'main' as const })),
-      set: vi.fn(),
-    } as unknown as JsonStore<Settings>;
-    const manager = new SettingsManager(store);
-    await manager.initialize();
-    const expected = structuredClone(legacy.agents).map((agent) => ({
-      ...agent,
-      statusProtocol:
-        agent.statusProtocol ?? (agent.id === 'claude' || agent.id === 'codex' ? 'osc7501' : 'activity'),
-    }));
-    expected[2] = { id: 'gemini', label: 'Antigravity', command: 'agy', statusProtocol: 'activity' };
-    expect(manager.get().agents).toEqual(expected);
-    expect(store.set).toHaveBeenCalledWith(expect.objectContaining({ agents: expected }));
-    legacy.agents = expected;
-    vi.mocked(store.set).mockClear();
-    await manager.initialize();
-    expect(store.set).not.toHaveBeenCalled();
-  });
-
-  it('migrates the untouched Codex launcher to a session-local server and persists once', async () => {
-    expect(AGENT_PRESETS.find((agent) => agent.id === 'codex')?.command).toBe('codex --no-daemon');
-    const legacy = structuredClone(DEFAULT_SETTINGS);
-    legacy.agents = legacy.agents.map((agent) => ({
-      ...agent,
-      command: agent.id === 'codex' ? 'codex' : agent.command,
-      statusProtocol: agent.statusProtocol ?? 'activity',
-    }));
-    const store = {
-      load: vi.fn(async () => ({ value: legacy, source: 'main' as const })),
-      set: vi.fn(),
-    } as unknown as JsonStore<Settings>;
-    const manager = new SettingsManager(store);
-    await manager.initialize();
-    const expected = legacy.agents.map((agent) => agent.id === 'codex'
-      ? { ...agent, command: 'codex --no-daemon' }
-      : agent);
-    expect(manager.get().agents).toEqual(expected);
-    expect(store.set).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agents: expected }));
-    legacy.agents = expected;
-    vi.mocked(store.set).mockClear();
-    await manager.initialize();
-    expect(store.set).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    [{ id: 'codex', label: 'My Codex', command: 'codex', statusProtocol: 'osc7501' }],
-    [{ id: 'codex', label: 'codex', command: 'codex --profile work', statusProtocol: 'osc7501' }],
-    [{ id: 'codex', label: 'codex', command: 'codex --no-daemon', statusProtocol: 'osc7501' }],
-    [{ id: 'custom', label: 'codex', command: 'codex', statusProtocol: 'activity' }],
-    [{ id: 'shell', label: 'terminal', command: '', statusProtocol: 'activity' }],
-  ])('preserves customized or removed Codex launchers: %j', async (...agents) => {
-    const saved = { ...structuredClone(DEFAULT_SETTINGS), agents };
-    const store = {
-      load: vi.fn(async () => ({ value: saved, source: 'main' as const })),
-      set: vi.fn(),
-    } as unknown as JsonStore<Settings>;
-    const manager = new SettingsManager(store);
-    await manager.initialize();
-    expect(manager.get().agents).toEqual(agents);
-    expect(store.set).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    [{ id: 'gemini', label: 'My Gemini', command: 'gemini' }],
-    [{ id: 'gemini', label: 'gemini', command: 'gemini --model custom' }],
-    [{ id: 'custom', label: 'gemini', command: 'gemini' }],
-    [{ id: 'shell', label: 'terminal', command: '' }],
-  ])('preserves customized or removed Gemini launchers: %j', async (...agents) => {
-    const saved = { ...structuredClone(DEFAULT_SETTINGS), agents };
-    const store = {
-      load: vi.fn(async () => ({ value: saved, source: 'main' as const })),
-      set: vi.fn(),
-    } as unknown as JsonStore<Settings>;
-    const manager = new SettingsManager(store);
-    await manager.initialize();
-    expect(manager.get().agents).toEqual(
-      agents.map((agent) => ({
-        ...agent,
-        statusProtocol: agent.id === 'claude' || agent.id === 'codex' ? 'osc7501' : 'activity',
-      })),
-    );
-    // The status-source migration is the only rewrite.
-    expect(store.set).toHaveBeenCalledTimes(1);
-  });
-
-  it('persists the normalized launcher list when loading a legacy main file', async () => {
-    const legacy = structuredClone(DEFAULT_SETTINGS);
-    legacy.agents = [
-      {
-        id: 'codex',
-        label: 'codex',
-        command: 'codex',
-        injection: 'hook',
-        onExit: 'close',
-      },
-    ] as unknown as Settings['agents'];
-    const set = vi.fn();
-    const store = {
-      load: vi.fn(async () => ({ value: legacy, source: 'main' as const })),
-      set,
-    } as unknown as JsonStore<Settings>;
-    const manager = new SettingsManager(store);
-
-    await expect(manager.initialize()).resolves.toBe('main');
-
-    expect(manager.get().agents).toEqual([
-      { id: 'codex', label: 'codex', command: 'codex --no-daemon', statusProtocol: 'osc7501' },
-    ]);
-    expect(set).toHaveBeenCalledWith(expect.objectContaining({
-      agents: [{ id: 'codex', label: 'codex', command: 'codex --no-daemon', statusProtocol: 'osc7501' }],
-    }));
   });
 });
 
@@ -276,22 +159,6 @@ describe('theme font settings', () => {
   it('follows the theme font by default', () => {
     expect(DEFAULT_SETTINGS.appearance.uiFontFamily).toBe('');
     expect(() => validateSettings(structuredClone(DEFAULT_SETTINGS))).not.toThrow();
-  });
-
-  it('migrates the old built-in UI font default to follow-theme and persists it', async () => {
-    const legacy = structuredClone(DEFAULT_SETTINGS);
-    legacy.appearance.uiFontFamily = "'LXGW WenKai', system-ui, sans-serif";
-    const set = vi.fn();
-    const store = {
-      load: vi.fn(async () => ({ value: legacy, source: 'main' as const })),
-      set,
-    } as unknown as JsonStore<Settings>;
-    const manager = new SettingsManager(store);
-
-    await manager.initialize();
-
-    expect(manager.get().appearance.uiFontFamily).toBe('');
-    expect(set).toHaveBeenCalled();
   });
 
   it('keeps a user-chosen UI font as an override', async () => {
@@ -372,31 +239,8 @@ describe('recent project settings', () => {
     expect(() => validateSettings(merged)).not.toThrow();
   });
 
-  it('retires whole-project command trust on load and never lets a settings update restore it', async () => {
-    const root = resolve('fixtures', 'trusted-project');
-    const legacy = structuredClone(DEFAULT_SETTINGS) as Settings & { project: { commandTrust?: unknown } };
-    legacy.project.commandTrust = { [root]: 'a'.repeat(64), 'relative/project': 'b'.repeat(64) };
-    const store = {
-      load: vi.fn(async () => ({ value: legacy, source: 'main' as const })),
-      set: vi.fn(),
-    } as unknown as JsonStore<Settings>;
-    const manager = new SettingsManager(store);
-    await manager.initialize();
-
-    // Roots are handed over for a one-time explanation; no trust survives.
-    expect(manager.legacyCommandTrustRoots()).toEqual([root]);
-    expect(manager.get().project).not.toHaveProperty('commandTrust');
-    expect(vi.mocked(store.set).mock.calls.at(-1)?.[0].project).not.toHaveProperty('commandTrust');
-
-    manager.update({ project: { commandTrust: { [root]: 'a'.repeat(64) } } } as unknown as DeepPartial<Settings>);
-    expect(manager.get().project).not.toHaveProperty('commandTrust');
-    expect(() => validateSettings({ ...manager.get(), project: { ...manager.get().project, commandTrust: {} } } as Settings))
-      .toThrow(/commandTrust/);
-  });
-
   it('starts on welcome by default and restores roots only when enabled', () => {
     const settings = structuredClone(DEFAULT_SETTINGS);
-    settings.project.lastRoot = resolve('fixtures', 'legacy-project');
     settings.project.openRoots = [
       resolve('fixtures', 'first-project'),
       resolve('fixtures', 'second-project'),
@@ -407,8 +251,6 @@ describe('recent project settings', () => {
     settings.behavior.restoreProjectsOnStartup = true;
     expect(projectRootsForStartup(settings)).toEqual(settings.project.openRoots);
 
-    settings.project.openRoots = [];
-    expect(projectRootsForStartup(settings)).toEqual([settings.project.lastRoot]);
   });
 
   it('accepts only supported locale preferences', () => {
@@ -492,33 +334,9 @@ describe('recent project settings', () => {
 });
 
 describe('program status source per launcher', () => {
-  it('defaults the two protocol-speaking CLIs to OSC 7501', () => {
-    expect(DEFAULT_SETTINGS.agents.find((agent) => agent.id === 'claude'))
-      .toMatchObject({ statusProtocol: 'osc7501' });
-    expect(DEFAULT_SETTINGS.agents.find((agent) => agent.id === 'codex'))
-      .toMatchObject({ statusProtocol: 'osc7501' });
-    // Unknown commands keep the safe default: the output heuristic.
-    expect(DEFAULT_SETTINGS.agents.find((agent) => agent.id === 'antigravity')?.statusProtocol)
-      .toBeUndefined();
-  });
-
-  it('fills the status source on load for files written before the field existed', async () => {
-    const legacy = structuredClone(DEFAULT_SETTINGS);
-    legacy.agents = [
-      { id: 'claude', label: 'claude', command: 'claude' },
-      { id: 'shell', label: 'terminal', command: '' },
-    ];
-    const store = {
-      load: vi.fn(async () => ({ value: legacy, source: 'main' as const })),
-      set: vi.fn(),
-    } as unknown as JsonStore<Settings>;
-    const manager = new SettingsManager(store);
-    await manager.initialize();
-    expect(manager.get().agents).toEqual([
-      { id: 'claude', label: 'claude', command: 'claude', statusProtocol: 'osc7501' },
-      { id: 'shell', label: 'terminal', command: '', statusProtocol: 'activity' },
-    ]);
-    expect(store.set).toHaveBeenCalledWith(expect.objectContaining({ agents: manager.get().agents }));
+  it('enables OSC 7501 by default for the launchers that report their status', () => {
+    const reporting = DEFAULT_SETTINGS.agents.filter((agent) => agent.statusProtocol === 'osc7501');
+    expect(reporting.map((agent) => agent.id)).toEqual(['claude', 'codex', 'antigravity']);
   });
 
   it('keeps an explicit choice through normalization and rejects unknown values', () => {

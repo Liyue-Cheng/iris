@@ -31,7 +31,7 @@ export const CHANNELS = {
   NOTIFICATION_TEST: 'notification:test',
   SETTINGS_GET: 'settings:get',
   SETTINGS_UPDATE: 'settings:update',
-  /** Verb (instruction-backed): open a project, start watching, persist lastRoot. */
+  /** Verb (instruction-backed): open a project, start watching, record the recent project. */
   PROJECT_OPEN: 'project:open',
   /** Read-side projection for the welcome page's MRU list. */
   PROJECT_RECENT_LIST: 'project:recent-list',

@@ -297,7 +297,7 @@ export function registerIpcHandlers(
     root: string;
     generation: number;
     digest: string;
-    actionId: string | undefined;
+    actionId: string;
     previous: string | null | undefined;
     trustRevision: number;
     expires: number;
@@ -708,7 +708,6 @@ export function registerIpcHandlers(
         repeat: effectiveRepeat(action),
         stops: liveCommandSession(ctx, scope.root, action)?.toolbarCommand?.command ?? null,
         canRemember: commandTrust.available,
-        legacyNotice: commandTrust.isLegacy(scope.root),
       };
     },
   );
@@ -778,9 +777,7 @@ export function registerIpcHandlers(
       };
       /** Runs only after the terminal exists: a refused or failed launch remembers nothing. */
       const started = async <T extends ProjectCommandRunResult>(result: T): Promise<T> => {
-        if (!confirmed) return result;
-        void commandTrust.acknowledgeLegacy(scope.root);
-        if (payload.remember !== true) return result;
+        if (!confirmed || payload.remember !== true) return result;
         try {
           if (await commandTrust.remember(scope.root, digest, trustRevision)) return result;
         } catch (err) {
@@ -794,7 +791,7 @@ export function registerIpcHandlers(
       if (action.terminal === 'iris') {
         const input = {
           actionIndex: located.index,
-          ...(action.id && { actionId: action.id }),
+          actionId: action.id,
           description: action.description,
           command: action.command,
           projectRoot: scope.root,
@@ -806,7 +803,7 @@ export function registerIpcHandlers(
         if (action.onRepeat !== 'restart') return started({ kind: 'iris', session: manager.createCommandSession(input) });
         const id = action.id;
         const previous = payload.previousSessionId;
-        if (!id || previous === undefined) throw new Error(mainT('projectSettings.runChanged'));
+        if (previous === undefined) throw new Error(mainT('projectSettings.runChanged'));
         const key = JSON.stringify([scope.root, id]);
         const pending = restarts.get(key);
         if ((pending && pending.ctx !== ctx) ||
@@ -820,7 +817,7 @@ export function registerIpcHandlers(
           }
           return { kind: 'iris', session: await pending.run };
         }
-        const run = manager.restartCommandSession({ ...input, actionId: id }, previous, verify);
+        const run = manager.restartCommandSession(input, previous, verify);
         restarts.set(key, { ctx, epoch: ctx.rendererEpoch, generation: scope.generation, digest, previous, run });
         try {
           return await started({ kind: 'iris', session: await run });

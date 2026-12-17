@@ -53,6 +53,7 @@ describe('project settings', () => {
       root,
       [
         {
+          id: 'start-dev',
           icon: 'rocket',
           description: ' Start dev ',
           command: ' npm run dev ',
@@ -63,7 +64,7 @@ describe('project settings', () => {
     );
 
     expect(after.settings.toolbar.actions).toEqual([
-      { icon: 'rocket', description: 'Start dev', command: ' npm run dev ', terminal: 'iris' },
+      { id: 'start-dev', icon: 'rocket', description: 'Start dev', command: ' npm run dev ', terminal: 'iris' },
     ]);
     const disk = JSON.parse(await fs.readFile(join(root, '.iris', 'settings.json'), 'utf8')) as {
       prompts: { project: string };
@@ -74,9 +75,9 @@ describe('project settings', () => {
   });
 
   it('keeps distinct command digests through a disk round trip and rejects blank input', async () => {
-    const action = { icon: 'play', description: 'Run', command: 'echo hello', terminal: 'iris' } as const;
+    const action = { id: 'run', icon: 'play', description: 'Run', command: 'echo hello', terminal: 'iris' } as const;
     const commands = ['echo hello', ' echo hello', 'echo hello ', '\techo hello\r\n'];
-    const saved = await updateProjectToolbar(root, commands.map(command => ({ ...action, command })),
+    const saved = await updateProjectToolbar(root, commands.map((command, i) => ({ ...action, id: `run-${i}`, command })),
       MISSING_PROJECT_SETTINGS_REVISION);
     const actions = (await readProjectSettings(root)).settings.toolbar.actions;
     expect(actions.map(entry => entry.command)).toEqual(commands);
@@ -91,19 +92,19 @@ describe('project settings', () => {
   it('rejects a stale revision without changing disk', async () => {
     const first = await updateProjectToolbar(
       root,
-      [{ icon: 'play', description: 'First', command: 'one', terminal: 'iris' }],
+      [{ id: 'run', icon: 'play', description: 'First', command: 'one', terminal: 'iris' }],
       MISSING_PROJECT_SETTINGS_REVISION,
     );
     await updateProjectToolbar(
       root,
-      [{ icon: 'play', description: 'Second', command: 'two', terminal: 'iris' }],
+      [{ id: 'run', icon: 'play', description: 'Second', command: 'two', terminal: 'iris' }],
       first.revision,
     );
 
     await expect(
       updateProjectToolbar(
         root,
-        [{ icon: 'play', description: 'Stale', command: 'three', terminal: 'iris' }],
+        [{ id: 'run', icon: 'play', description: 'Stale', command: 'three', terminal: 'iris' }],
         first.revision,
       ),
     ).rejects.toMatchObject({ code: 'WriteConflict' } satisfies Partial<ProjectSettingsError>);
@@ -168,10 +169,10 @@ describe('project settings', () => {
         version: 1,
         toolbar: {
           actions: [
-            { icon: 'rocket', description: 'Valid', command: 'run', terminal: 'system' },
-            { icon: 'not-a-real-icon', description: 'Unknown icon', command: 'run', terminal: 'iris' },
-            { icon: 'Bad Icon', description: '', command: '', terminal: 'elsewhere' },
-            { icon: 'git-branch', description: 'Also valid', command: 'git status', terminal: 'iris' },
+            { id: 'valid', icon: 'rocket', description: 'Valid', command: 'run', terminal: 'system' },
+            { id: 'unknown-icon', icon: 'not-a-real-icon', description: 'Unknown icon', command: 'run', terminal: 'iris' },
+            { id: 'bad', icon: 'Bad Icon', description: '', command: '', terminal: 'elsewhere' },
+            { id: 'also-valid', icon: 'git-branch', description: 'Also valid', command: 'git status', terminal: 'iris' },
           ],
         },
       })}\n`,
@@ -197,20 +198,20 @@ describe('project settings', () => {
     await expect(
       updateProjectToolbar(
         root,
-        [{ icon: 'play', description: 'Run', command: 'run', terminal: 'iris' }],
+        [{ id: 'run', icon: 'play', description: 'Run', command: 'run', terminal: 'iris' }],
         snapshot.revision,
       ),
     ).rejects.toMatchObject({ code: 'InvalidSettings' } satisfies Partial<ProjectSettingsError>);
     expect(await fs.readFile(path, 'utf8')).toBe('{broken');
   });
 
-  it('keeps legacy actions unchanged and round-trips restart identity and extension fields', async () => {
-    const legacy = { icon: 'play', description: 'Start', command: 'npm run dev', terminal: 'iris' } as const;
-    const dev = { ...legacy, id: 'dev-server', onRepeat: 'restart', future: true } as const;
-    const first = await updateProjectToolbar(root, [legacy, dev], MISSING_PROJECT_SETTINGS_REVISION);
-    expect(first.settings.toolbar.actions).toEqual([legacy, dev]);
+  it('round-trips restart identity and extension fields', async () => {
+    const plain = { id: 'start', icon: 'play', description: 'Start', command: 'npm run dev', terminal: 'iris' } as const;
+    const dev = { ...plain, id: 'dev-server', onRepeat: 'restart', future: true } as const;
+    const first = await updateProjectToolbar(root, [plain, dev], MISSING_PROJECT_SETTINGS_REVISION);
+    expect(first.settings.toolbar.actions).toEqual([plain, dev]);
     const next = await updateProjectToolbar(root, [...first.settings.toolbar.actions].reverse(), first.revision);
-    expect(next.settings.toolbar.actions).toEqual([dev, legacy]);
+    expect(next.settings.toolbar.actions).toEqual([dev, plain]);
     const unchanged = await updateProjectToolbar(root, next.settings.toolbar.actions, next.revision);
     expect(unchanged.revision).toBe(next.revision);
     const external = { ...dev, terminal: 'system' } as const;
@@ -218,13 +219,14 @@ describe('project settings', () => {
     await expect(updateProjectToolbar(root, [dev, dev], next.revision)).rejects.toMatchObject({ code: 'InvalidSettings' });
   });
 
-  it('diagnoses both duplicate ids and invalid policies without losing filtered entries on save', async () => {
-    const valid = { icon: 'play', description: 'Start', command: 'npm run dev', terminal: 'iris' };
+  it('diagnoses missing or duplicate ids and invalid policies without losing filtered entries on save', async () => {
+    const base = { icon: 'play', description: 'Start', command: 'npm run dev', terminal: 'iris' };
+    const valid = { ...base, id: 'start' };
     const actions = [valid, ...[
-      { id: 'dup' }, { id: 'dup', onRepeat: 'restart' }, { onRepeat: 'restart' },
-      { id: 'Bad id' }, { id: 'x'.repeat(65) }, { onRepeat: 'other' },
+      { id: 'dup' }, { id: 'dup', onRepeat: 'restart' }, {},
+      { id: 'Bad id' }, { id: 'x'.repeat(65) }, { id: 'policy', onRepeat: 'other' },
       { id: 'external', terminal: 'system', onRepeat: 'restart' },
-    ].map(fields => ({ ...valid, ...fields }))];
+    ].map(fields => ({ ...base, ...fields }))];
     const path = join(root, '.iris', 'settings.json');
     await fs.mkdir(join(root, '.iris'));
     const text = JSON.stringify({ version: 1, toolbar: { actions } });
@@ -248,7 +250,7 @@ describe('project settings', () => {
     await expect(
       updateProjectToolbar(
         root,
-        [{ icon: 'play', description: 'Run', command: 'run', terminal: 'iris' }],
+        [{ id: 'run', icon: 'play', description: 'Run', command: 'run', terminal: 'iris' }],
         snapshot.revision,
       ),
     ).rejects.toMatchObject({ code: 'ReadFailed' } satisfies Partial<ProjectSettingsError>);

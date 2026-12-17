@@ -49,7 +49,7 @@ function projectSettings(description = 'toolbar action'): ProjectSettingsSnapsho
     prompts: { project: '' },
     agentContext: { entries: ['AGENTS.md'] },
     toolbar: {
-        actions: [{ icon: 'rocket', description, command: 'run', terminal: 'iris' }],
+        actions: [{ id: 'run', icon: 'rocket', description, command: 'run', terminal: 'iris' }],
       },
     },
     revision: 'a'.repeat(64),

@@ -31,12 +31,12 @@ import { CommandTrustStore, commandDigest } from './command-trust';
 const scope = { root: process.cwd(), generation: 1 };
 const devAction = { id: 'dev', command: 'npm run dev', description: 'Start', icon: 'play',
   terminal: 'iris', onRepeat: 'restart' } as const;
-const echoAction = { description: 'Run', command: 'echo hello', terminal: 'iris' } as const;
+const echoAction = { id: 'echo', description: 'Run', command: 'echo hello', terminal: 'iris' } as const;
 const snapshot = {
   revision: 'revision', error: null, diagnostics: [], exists: true,
   settings: { toolbar: { actions: [echoAction] } },
 } as unknown as ProjectSettingsSnapshot;
-const echo = { expectedScope: scope, actionIndex: 0, digest: commandDigest(echoAction), cols: 80, rows: 24 };
+const echo = { expectedScope: scope, actionIndex: 0, actionId: 'echo', digest: commandDigest(echoAction), cols: 80, rows: 24 };
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -191,7 +191,7 @@ describe('renderer document and terminal ownership', () => {
     const shutdown = manager.shutdown();
     expect(() => session()).toThrow('ManagerClosing');
     expect(() => manager.createCommandSession({
-      actionIndex: 0, description: 'Late', command: 'echo late',
+      actionIndex: 0, actionId: 'late', description: 'Late', command: 'echo late',
       projectRoot: scope.root, projectGeneration: 1, cols: 80, rows: 24,
     })).toThrow('ManagerClosing');
     await shutdown;
@@ -403,7 +403,7 @@ describe('renderer document and terminal ownership', () => {
     it('describes the command from disk and lets one confirmation start exactly one run', async () => {
       const confirmation = (await active.invoke(CHANNELS.PROJECT_COMMAND_PREPARE, request)).value;
       expect(confirmation).toMatchObject({ command: 'npm run build', cwd: scope.root, terminal: 'iris',
-        repeat: 'new', stops: null, canRemember: true, legacyNotice: false });
+        repeat: 'new', stops: null, canRemember: true });
       expect(await active.invoke(CHANNELS.PROJECT_COMMAND_RUN, { ...request, token: confirmation.token }))
         .toMatchObject({ ok: true });
       expect(active.trust.has(scope.root, request.digest)).toBe(false);

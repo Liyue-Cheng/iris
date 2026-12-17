@@ -4,7 +4,7 @@ const { mkdirSync, readFileSync, writeFileSync, existsSync } = require('node:fs'
 const { join } = require('node:path');
 const assert = require('node:assert/strict');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const dev = { description: '启动开发服务器', icon: 'play', command: 'npm run dev', terminal: 'iris' };
+const dev = { id: 'dev', description: '启动开发服务器', icon: 'play', command: 'npm run dev', terminal: 'iris' };
 
 exports.prepare = profile => {
   const project = join(profile, 'project');
@@ -60,7 +60,7 @@ exports.verify = async (contents, { project, settings }) => {
   const config = load();
   const started = join(project, 'started');
   const runs = () => existsSync(started) ? readFileSync(started, 'utf8').trim().split('\n').map(Number) : [];
-  const build = { description: '编译版本', icon: 'rocket', command: 'npm run build', terminal: 'iris' };
+  const build = { id: 'build', description: '编译版本', icon: 'rocket', command: 'npm run build', terminal: 'iris' };
   const stop = () => writeFileSync(join(project, 'finish'), '');
   // The test project starts without managed entry files. Accept the normal
   // projection prompt only inside this isolated test profile.

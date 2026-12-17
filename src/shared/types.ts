@@ -145,17 +145,12 @@ export interface Settings {
     htmlPreviewNetwork: boolean;
   };
   project: {
-    /** @deprecated v1.0 single-window field. v1.1 restores from openRoots;
-     *  still written (= the most recently bound root) for back-compat. */
-    lastRoot: string | null;
     /** Absolute paths of the projects open at last quit — one window restored
      *  per entry on startup (multi-window). Empty → a single empty window. */
     openRoots: string[];
     /** Most-recently-used project folders. Independent from openRoots so
      *  closing a window never erases the welcome page's history. */
     recentRoots: string[];
-    /** Machine-local trust for executable project settings. Keyed by the
-     * canonical project root; value is the approved project-settings revision. */
   };
   experimental: {
     /** Embedded Iris Agent is still under development and opt-in. */
@@ -221,9 +216,8 @@ export interface AgentConfig {
    *   The program stops reporting entirely when the terminal stays silent, so
    *   the setting also owns whether probes are answered.
    * - `activity` (default) — the output/quiet-window heuristic only.
-   * A command that cannot speak the protocol must stay on `activity`: with a
-   * report in hand the pane stops consulting the heuristic, and a silent
-   * program would leave the pane with no indicator at all.
+   * With `osc7501`, the pane falls back to output activity when there is
+   * no status record, including when an older CLI never sends a report.
    */
   statusProtocol?: 'osc7501' | 'activity';
 }
@@ -238,7 +232,7 @@ export const AGENT_PRESETS: readonly AgentConfig[] = [
   // A shared Codex daemon keeps its own environment, losing this terminal's
   // FOCUS_DOC / workspace. Keep the server local to the Iris session.
   { id: 'codex', label: 'codex', command: 'codex --no-daemon', statusProtocol: 'osc7501' },
-  { id: 'antigravity', label: 'Antigravity', command: 'agy' },
+  { id: 'antigravity', label: 'Antigravity', command: 'agy', statusProtocol: 'osc7501' },
   { id: 'deepseek-harness', label: 'DeepSeek Harness', command: 'dsh --profile tui' },
   { id: 'qwen', label: 'qwen', command: 'qwen' },
   { id: 'cursor', label: 'cursor', command: 'cursor-agent' },
@@ -294,8 +288,7 @@ export interface InjectionState {
  *  - no-entry : the file does not exist (AGENTS.md can be created).
  *  - missing  : file exists but carries no block.
  *  - ok       : stamped with this build's version and the exact built-in body.
- *  - outdated : a pristine block from an older protocol (or unstamped legacy
- *               body Iris once shipped) — upgraded automatically.
+ *  - outdated : a pristine block from an older protocol — upgraded automatically.
  *  - newer    : written by a newer Iris — never overwritten; upgrade Iris.
  *  - mismatch : same version, different pristine body (a build changed the
  *               template without bumping SOFTWARE_PROMPT_VERSION).
@@ -320,7 +313,7 @@ export interface SoftwareEntryStatus {
   /** The standard entry Iris owns (AGENTS.md); vendor entries are false. */
   isStandard: boolean;
   state: SoftwareBlockStateUi;
-  /** Protocol version stamped on disk; 0 = unstamped legacy; null = no block. */
+  /** Protocol version stamped on disk; null = unstamped or no block. */
   diskVersion: number | null;
 }
 
@@ -737,8 +730,8 @@ export type ProjectCommandTerminal = 'iris' | 'system';
 export type ProjectCommandRepeat = 'new' | 'restart';
 
 export interface ProjectToolbarAction {
-  /** Stable within this project. Legacy entries without an id can only open new terminals. */
-  id?: string;
+  /** Stable and unique within this project. */
+  id: string;
   onRepeat?: ProjectCommandRepeat;
   /** Canonical Lucide icon slug, e.g. "rocket" or "database-backup". */
   icon: string;
@@ -804,8 +797,6 @@ export interface ProjectCommandConfirmation {
   stops: string | null;
   /** False when this machine cannot store authorizations. */
   canRemember: boolean;
-  /** This project held the old whole-project trust; explain the change once. */
-  legacyNotice: boolean;
 }
 
 /** A project with remembered commands on this machine. */
@@ -1164,8 +1155,6 @@ export interface IrisAgentConfiguredModel {
   compactTrigger: number;
   /** Provider-native request parameters, passed through to pi as-is. */
   customParameters?: Record<string, unknown>;
-  /** @deprecated retained for profile migration only. */
-  reasoningLevel?: IrisAgentReasoningLevel;
   supportedReasoningLevels?: IrisAgentReasoningLevel[];
   reasoningMode?: IrisAgentReasoningMode;
   enabled: boolean;

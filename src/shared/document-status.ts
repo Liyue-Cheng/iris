@@ -96,21 +96,11 @@ const reportSemanticsByValue = new Map<string, DocumentStatusSemantics>(
   Object.entries(REPORT_STATUS_SEMANTICS).map(([status, semantics]) => [normalize(status), semantics]),
 );
 
-// Preserve the previous soft-value compatibility without promoting these
-// exceptional spellings into the canonical status menu.
-const LEGACY_RESOLVED_ISSUE_STATUSES = new Set([
-  'resolved',
-  'closed',
-  'cancelled',
-  'wontfix',
-]);
-
 /** Unknown/missing soft values stay visible and carry no transition side effects. */
 export function classifyIssueStatus(status: string | null): DocumentStatusSemantics {
   if (status === null) return ACTIVE_OPEN;
   const normalized = normalize(status);
-  return issueSemanticsByValue.get(normalized) ??
-    (LEGACY_RESOLVED_ISSUE_STATUSES.has(normalized) ? RESOLVED : ACTIVE_OPEN);
+  return issueSemanticsByValue.get(normalized) ?? ACTIVE_OPEN;
 }
 
 /** Unknown/missing report values follow the same visible-by-default fallback. */

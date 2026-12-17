@@ -346,9 +346,7 @@ export function PromptsPanel({ setError }: { setError: SetError }): JSX.Element 
                   </StatusPill>
                   {softwareEntry.diskVersion !== null && softwareEntry.state !== 'ok' && (
                     <StatusPill className="bg-muted text-muted-foreground">
-                      {softwareEntry.diskVersion === 0
-                        ? t('settings.diskVersionLegacy')
-                        : t('settings.diskVersion', { version: softwareEntry.diskVersion })}
+                      {t('settings.diskVersion', { version: softwareEntry.diskVersion })}
                     </StatusPill>
                   )}
                   {projectEntry && (

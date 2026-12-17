@@ -15,7 +15,6 @@ import {
   DOCUMENT_OPERATIONS_PROTOCOL_CHANGELOG,
   DOCUMENT_OPERATIONS_PROTOCOL_TEMPLATE,
   DOCUMENT_OPERATIONS_PROTOCOL_VERSION,
-  LEGACY_SOFTWARE_PROMPT_HASHES,
   SETTINGS_PROTOCOL_CHANGELOG,
   SETTINGS_PROTOCOL_TEMPLATE,
   SETTINGS_PROTOCOL_VERSION,
@@ -48,16 +47,5 @@ describe.each([
       expect(release.summary.zh.trim()).not.toBe('');
     }
     expect(new Set(history.map((release) => release.sha)).size).toBe(history.length);
-  });
-});
-
-describe('software prompt legacy hashes', () => {
-  it('never lists a versioned body as unversioned legacy', () => {
-    for (const release of SOFTWARE_PROMPT_CHANGELOG) {
-      expect(Object.keys(LEGACY_SOFTWARE_PROMPT_HASHES)).not.toContain(release.sha);
-    }
-    for (const sha of Object.keys(LEGACY_SOFTWARE_PROMPT_HASHES)) {
-      expect(sha).toMatch(/^[0-9a-f]{12}$/);
-    }
   });
 });

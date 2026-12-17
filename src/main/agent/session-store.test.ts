@@ -8,9 +8,7 @@ import { closeAgentSession, reopenAgentSession } from './session-domain';
 import {
   IrisAgentSessionStore,
   agentSessionStorePath,
-  agentV2Root,
   agentV3Root,
-  resetLegacyIrisAgentData,
 } from './session-store';
 const injection = {
   methods: { agent: 'current' as const, software: 'current' as const, project: 'current' as const },
@@ -61,48 +59,16 @@ function addExecution(session: ReturnType<typeof aggregate>, state: 'running' | 
 }
 
 describe('IrisAgentSessionStore', () => {
-  it('removes pre-journal Agent roots once and preserves provider profiles', async () => {
-    const userData = await createTempDataDir('iris-agent-reset-');
+  it('writes the store manifest and refuses a store from a newer application', async () => {
+    const userData = await createTempDataDir('iris-agent-manifest-');
+    const projectRoot = join(userData, 'project');
     try {
-      await mkdir(join(userData, 'iris-agent-sessions'), { recursive: true });
-      await mkdir(join(userData, 'iris-agent-output'), { recursive: true });
-      await mkdir(agentV2Root(userData), { recursive: true });
-      await mkdir(agentV3Root(userData), { recursive: true });
-      await writeFile(join(agentV3Root(userData), 'stale-session.marker'), 'old agent data');
-      await writeFile(join(userData, 'iris-agent-sessions', 'old.json'), '{}');
-      await writeFile(join(userData, 'iris-agent-provider-profiles.json'), '{"profiles":[]}');
-      await resetLegacyIrisAgentData(userData);
-      await expect(access(join(userData, 'iris-agent-sessions'))).rejects.toMatchObject({ code: 'ENOENT' });
-      await expect(access(join(userData, 'iris-agent-output'))).rejects.toMatchObject({ code: 'ENOENT' });
-      await expect(access(agentV2Root(userData))).rejects.toMatchObject({ code: 'ENOENT' });
-      await expect(access(join(agentV3Root(userData), 'stale-session.marker'))).rejects.toMatchObject({ code: 'ENOENT' });
-      expect(await readFile(join(userData, 'iris-agent-provider-profiles.json'), 'utf8')).toContain('profiles');
-      expect(JSON.parse(await readFile(join(agentV3Root(userData), 'manifest.json'), 'utf8'))).toMatchObject({
-        version: 2,
-        legacyResetCompleted: true,
-      });
-    } finally {
-      await removeTempDataDir(userData);
-    }
-  });
-
-  it('resets v3 data once when upgrading from the previous store manifest', async () => {
-    const userData = await createTempDataDir('iris-agent-reset-upgrade-');
-    try {
-      const root = agentV3Root(userData);
-      await mkdir(root, { recursive: true });
-      await writeFile(join(root, 'manifest.json'), JSON.stringify({
-        version: 1,
-        legacyResetCompleted: true,
-      }));
-      await writeFile(join(root, 'stale-session.marker'), 'old agent data');
-
-      await resetLegacyIrisAgentData(userData);
-
-      await expect(access(join(root, 'stale-session.marker'))).rejects.toMatchObject({ code: 'ENOENT' });
-      await writeFile(join(root, 'new-session.marker'), 'new agent data');
-      await resetLegacyIrisAgentData(userData);
-      expect(await readFile(join(root, 'new-session.marker'), 'utf8')).toBe('new agent data');
+      await IrisAgentSessionStore.load({ userDataPath: userData, projectRoot });
+      const manifest = join(agentV3Root(userData), 'manifest.json');
+      expect(JSON.parse(await readFile(manifest, 'utf8'))).toMatchObject({ version: 2 });
+      await writeFile(manifest, JSON.stringify({ version: 99 }));
+      await expect(IrisAgentSessionStore.load({ userDataPath: userData, projectRoot }))
+        .rejects.toThrow(/newer than this application/);
     } finally {
       await removeTempDataDir(userData);
     }
@@ -309,31 +275,6 @@ describe('IrisAgentSessionStore', () => {
     }
   });
 
-  it('moves legacy Turn artifact directories to Intent ownership on load', async () => {
-    const userData = await createTempDataDir('iris-agent-artifact-migration-');
-    const projectRoot = join(userData, 'project');
-    try {
-      let store = await IrisAgentSessionStore.load({ userDataPath: userData, projectRoot });
-      const session = aggregate(projectRoot);
-      addExecution(session);
-      await store.commit(session);
-      const sessionsDir = join(dirname(agentSessionStorePath(userData, projectRoot)), 'sessions');
-      const [sessionDir] = await readdir(sessionsDir);
-      const artifactKey = digest('intent-1').slice(0, 32);
-      const legacyDir = join(sessionsDir, sessionDir!, 'artifacts', 'turns', artifactKey);
-      await mkdir(legacyDir, { recursive: true });
-      await writeFile(join(legacyDir, 'assembled-input.txt'), 'legacy prompt');
-
-      store = await IrisAgentSessionStore.load({ userDataPath: userData, projectRoot });
-
-      expect(await readFile(store.promptSnapshotPath('session-1', 'intent-1'), 'utf8'))
-        .toBe('legacy prompt');
-      await expect(access(legacyDir)).rejects.toMatchObject({ code: 'ENOENT' });
-    } finally {
-      await removeTempDataDir(userData);
-    }
-  });
-
   it('does not inspect the filesystem during a Trace rewind', async () => {
     const userData = await createTempDataDir('iris-agent-rewind-conflict-');
     const projectRoot = join(userData, 'project');
@@ -462,11 +403,10 @@ describe('IrisAgentSessionStore', () => {
     }
   });
 
-  it('routes every v2 journal record through the isolated migration boundary', async () => {
-    const userData = await createTempDataDir('iris-agent-v2-migration-');
+  it('does not load a Session whose journal uses the retired v2 record format', async () => {
+    const userData = await createTempDataDir('iris-agent-v2-journal-');
     const projectRoot = join(userData, 'project');
     try {
-      await resetLegacyIrisAgentData(userData);
       const sessionDir = join(
         dirname(agentSessionStorePath(userData, projectRoot)),
         'sessions',
@@ -512,15 +452,8 @@ describe('IrisAgentSessionStore', () => {
       );
 
       const store = await IrisAgentSessionStore.load({ userDataPath: userData, projectRoot });
-      const migrated = store.get('legacy-session')!;
-      expect(migrated).toMatchObject({
-        revision: 2, displayName: 'After scalar update', activeIntentIds: ['A'],
-      });
-      expect(migrated).not.toHaveProperty('transcript');
-      const snapshot = JSON.parse(await readFile(join(sessionDir, 'snapshot.json'), 'utf8')) as {
-        version: number;
-      };
-      expect(snapshot.version).toBe(3);
+      expect(store.get('legacy-session')).toBeNull();
+      await expect(access(join(sessionDir, 'snapshot.json'))).rejects.toMatchObject({ code: 'ENOENT' });
     } finally {
       await removeTempDataDir(userData);
     }

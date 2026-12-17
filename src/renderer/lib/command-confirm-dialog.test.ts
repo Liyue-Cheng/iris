@@ -14,7 +14,7 @@ import {
 
 const confirmation: ProjectCommandConfirmation = {
   token: 'token-1', description: 'Start dev server', command: 'npm run dev', cwd: 'E:\projects\demo',
-  terminal: 'iris', repeat: 'restart', stops: null, canRemember: true, legacyNotice: false,
+  terminal: 'iris', repeat: 'restart', stops: null, canRemember: true,
 };
 let host: HTMLDivElement;
 let root: Root;
@@ -85,9 +85,8 @@ it('makes hidden and direction-changing characters visible', async () => {
 });
 
 it('cannot offer to remember when this device cannot store authorizations', async () => {
-  const { answer: result } = await ask({ canRemember: false, legacyNotice: true });
+  const { answer: result } = await ask({ canRemember: false });
   expect(checkbox().disabled).toBe(true);
-  expect(text()).toMatch(/confirmLegacy/);
   await act(async () => button(/confirmRunOnce/).click());
   expect(await result).toBe('once');
 });

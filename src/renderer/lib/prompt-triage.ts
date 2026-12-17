@@ -42,7 +42,7 @@ const SOFTWARE_LABEL_KEYS: Record<SoftwareBlockStateUi, string> = {
 function softwareReason(entry: SoftwareEntryStatus, current: number): string {
   if (entry.state === 'outdated') {
     return translate('settings.reasonUpgrade', {
-      from: entry.diskVersion ? `v${entry.diskVersion}` : translate('settings.promptUpgradedLegacy'),
+      from: `v${entry.diskVersion}`,
       to: `v${current}`,
     });
   }

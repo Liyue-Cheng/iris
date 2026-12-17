@@ -10,6 +10,8 @@
 
 <p align="center"><strong>An intent-centered development environment</strong></p>
 
+<p align="center"><em>The intent was always there. Now you can see it.</em></p>
+
 <p align="center">
   <a href="#quick-start">Quick start</a> · <a href="https://github.com/Liyue-Cheng/iris/releases">Downloads</a> · <a href="./.iris/">Iris development records</a> · <a href="./.iris/default/status/当前产品判断.md">Product decisions (Chinese)</a>
 </p>
@@ -30,7 +32,25 @@ Open any one of them and you can see why it started, what you found, which appro
 
 ## Intent is the unit of work
 
-Work usually begins with something you want to accomplish. It might involve several files, conversations, and failed attempts before you even understand the problem. In Iris, an **issue** carries that intent from the moment you write it down. You can leave it for a while, change its goal, or refer to it from another investigation.
+Some problems that take real ingenuity to solve with arithmetic become simple once you learn algebra. Remember the first line you’d write for a word problem?
+
+**Let *x* be the number we’re looking for.**
+
+The unknown was there all along. Once you give it a name, you can work with it before you know its value. As you read each condition, you can write down how *x* relates to the other quantities. You don’t have to work out the whole solution in advance.
+
+Software development has its own version of *x*.
+
+You open a dozen files, talk to two agents, run a few experiments, and rule out three approaches. What ties all that work together? You had something you wanted to accomplish. That’s what we call an **intent**.
+
+An IDE organizes your work around files. Tools like Claude Code organize it around sessions. You’re often the one keeping track of how they all fit together.
+
+**You can reopen yesterday’s files. You can reopen yesterday’s conversations. Why can’t you open the thing you were working on?**
+
+In Iris, you can.
+
+An **issue** gives each intent a place of its own. It can start with a single line like “Compare the two IP cores.” If you’re unsure what to measure, start a session from that issue and talk it through with an agent. Even before the results are in, you can link to the comparison from the issue for your architecture review.
+
+You can set the work aside, pick it up with a different agent, rethink your approach, or even change the goal. You’ll still find it in the same place.
 
 | | Working from files | Working from a chat | Working from an Iris issue |
 | --- | --- | --- | --- |

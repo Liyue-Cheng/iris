@@ -117,7 +117,7 @@ export function ProjectToolbarActions(): JSX.Element | null {
       className="flex min-w-7 flex-1 items-center justify-end gap-1 overflow-hidden"
     >
       {visible.map((action, index) => (
-        <Tooltip key={action.id ?? `legacy:${index}`}>
+        <Tooltip key={action.id}>
           <TooltipTrigger asChild>
             <Button
               variant="ghost"
@@ -162,7 +162,7 @@ export function ProjectToolbarActions(): JSX.Element | null {
               const index = visibleCount + overflowIndex;
               return (
                 <DropdownMenuItem
-                  key={action.id ?? `legacy:${index}`}
+                  key={action.id}
                   aria-label={action.description}
                   disabled={pendingIndex !== null || !isLucideIconName(action.icon)}
                   onClick={() => void run(index)}

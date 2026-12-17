@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { ProjectManager } from './project-manager';
 import { createTempDataDir, removeTempDataDir } from './persistence';
 import { buildSoftwareBlock, classifySoftwareBlock } from './software-prompt';
-import { SOFTWARE_PROMPT_TEMPLATE, SOFTWARE_PROMPT_VERSION } from './iris-templates';
+import { SOFTWARE_PROMPT_VERSION } from './iris-templates';
 import { readProjectSettings, readProjectSettingsVersions } from './project-settings';
 
 let dir: string;
@@ -18,7 +18,8 @@ let pm: ProjectManager;
 
 const NEWER = SOFTWARE_PROMPT_VERSION + 1;
 const newerBlock = buildSoftwareBlock({ version: NEWER, body: 'Rules from the future.' });
-const legacyBlock = `<iris-software>\n${SOFTWARE_PROMPT_TEMPLATE}\n</iris-software>\n`;
+const OLDER = SOFTWARE_PROMPT_VERSION - 1;
+const olderBlock = buildSoftwareBlock({ version: OLDER, body: 'Rules from an older Iris.' });
 
 async function readAgents(): Promise<string> {
   return fs.readFile(join(dir, 'AGENTS.md'), 'utf8');
@@ -56,22 +57,22 @@ describe('prompt version management', () => {
   });
 
   it('opening a project never writes entry files or settings, even for an upgrade', async () => {
-    await fs.writeFile(join(dir, 'AGENTS.md'), `# Intro\n\n${legacyBlock}`, 'utf8');
+    await fs.writeFile(join(dir, 'AGENTS.md'), `# Intro\n\n${olderBlock}`, 'utf8');
     const settingsBefore = await fs.readFile(join(dir, '.iris', 'settings.json'), 'utf8');
     await pm.close();
     pm = new ProjectManager({ appVersion: '9.9.9' });
     await pm.open(dir);
 
     const state = await pm.softwarePromptState();
-    expect(state.entries[0]).toMatchObject({ state: 'outdated', diskVersion: 0 });
-    expect(await readAgents()).toBe(`# Intro\n\n${legacyBlock}`);
+    expect(state.entries[0]).toMatchObject({ state: 'outdated', diskVersion: OLDER });
+    expect(await readAgents()).toBe(`# Intro\n\n${olderBlock}`);
     expect(await fs.readFile(join(dir, '.iris', 'settings.json'), 'utf8')).toBe(settingsBefore);
   });
 
-  it('opening a project without settings neither creates them nor imports legacy prompts', async () => {
+  it('opening a project without settings neither creates them nor imports entry-file prompts', async () => {
     await pm.close();
     await fs.unlink(join(dir, '.iris', 'settings.json'));
-    await fs.writeFile(join(dir, 'AGENTS.md'), `${legacyBlock}\n<iris-project>\nUse pnpm.\n</iris-project>\n`, 'utf8');
+    await fs.writeFile(join(dir, 'AGENTS.md'), `${olderBlock}\n<iris-project>\nUse pnpm.\n</iris-project>\n`, 'utf8');
     pm = new ProjectManager({ appVersion: '9.9.9' });
     await pm.open(dir);
 
@@ -81,11 +82,11 @@ describe('prompt version management', () => {
     await expect(fs.access(join(dir, '.iris', 'settings.json'))).rejects.toThrow();
   });
 
-  it('a confirmed sync upgrades a pristine legacy block and reports it', async () => {
-    await fs.writeFile(join(dir, 'AGENTS.md'), `# Intro\n\n${legacyBlock}`, 'utf8');
+  it('a confirmed sync upgrades a pristine older block and reports it', async () => {
+    await fs.writeFile(join(dir, 'AGENTS.md'), `# Intro\n\n${olderBlock}`, 'utf8');
     const synced = await pm.syncAllPromptEntries();
     expect(synced.lastSync).toEqual({
-      upgraded: [{ path: 'AGENTS.md', from: 0 }],
+      upgraded: [{ path: 'AGENTS.md', from: OLDER }],
       skippedNewer: [],
     });
     expect(await readAgents()).toBe(`# Intro\n\n${buildSoftwareBlock()}`);
@@ -125,7 +126,7 @@ describe('prompt version management', () => {
 
   it('honors a newer settings.json high-water mark even when the entry was reset', async () => {
     await writeSettingsField({ softwarePrompt: { version: NEWER, writtenBy: '99.0.0' } });
-    await fs.writeFile(join(dir, 'AGENTS.md'), legacyBlock, 'utf8');
+    await fs.writeFile(join(dir, 'AGENTS.md'), olderBlock, 'utf8');
 
     const state = await pm.softwarePromptState();
     expect(state.compatibility).toMatchObject({
@@ -134,7 +135,7 @@ describe('prompt version management', () => {
     });
     const synced = await pm.syncAllPromptEntries();
     expect(synced.lastSync?.skippedNewer).toEqual(['AGENTS.md']);
-    expect(await readAgents()).toBe(legacyBlock);
+    expect(await readAgents()).toBe(olderBlock);
     // An older build never lowers the mark.
     expect((await readProjectSettingsVersions(dir)).softwarePrompt.version).toBe(NEWER);
   });

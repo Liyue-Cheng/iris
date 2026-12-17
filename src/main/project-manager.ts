@@ -483,7 +483,7 @@ export class ProjectManager extends EventEmitter {
     expectedRevision: string,
   ): Promise<ProjectSettingsFileSnapshot> {
     if (this.projectPromptConflicts.length > 0) {
-      throw new ProjectError('WriteConflict', 'Resolve the project prompt migration conflict first');
+      throw new ProjectError('WriteConflict', mainT('error.projectPromptConflict'));
     }
     const root = this.requireRoot();
     const result = await updateProjectToolbar(root, actions, expectedRevision);

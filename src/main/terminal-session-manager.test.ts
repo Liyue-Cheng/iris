@@ -317,6 +317,7 @@ describe('session context environment', () => {
     const command = 'npm run verify';
     const session = manager.createCommandSession({
       actionIndex: 2,
+      actionId: 'verify',
       description: 'Verify project',
       command,
       projectRoot: process.cwd(),
@@ -333,7 +334,7 @@ describe('session context environment', () => {
     expect(session).toMatchObject({
       docPath: null,
       workspacePath: '.iris/default',
-      agentId: 'project-action:2',
+      agentId: 'project-action:verify',
       displayName: 'Verify project',
       projectGeneration: 3,
     });

@@ -147,17 +147,17 @@ function normalizeAction(value: unknown, index: number, duplicates: Set<string>)
     };
   }
   const { id, onRepeat } = value;
-  if (id !== undefined && (typeof id !== 'string' || !/^[a-z0-9-]{1,64}$/.test(id) || duplicates.has(id))) {
+  if (typeof id !== 'string' || !/^[a-z0-9-]{1,64}$/.test(id) || duplicates.has(id)) {
     return { action: null, diagnostic: `toolbar.actions[${index}].id must be unique and match [a-z0-9-]{1,64}` };
   }
   if (onRepeat !== undefined && onRepeat !== 'new' && onRepeat !== 'restart') {
     return { action: null, diagnostic: `toolbar.actions[${index}].onRepeat must be new or restart` };
   }
-  if (onRepeat === 'restart' && (!id || terminal !== 'iris')) {
-    return { action: null, diagnostic: `toolbar.actions[${index}].onRepeat restart requires an id and an Iris terminal` };
+  if (onRepeat === 'restart' && terminal !== 'iris') {
+    return { action: null, diagnostic: `toolbar.actions[${index}].onRepeat restart requires an Iris terminal` };
   }
   // Keep extension fields when the settings panel edits or reorders existing entries.
-  const action: ProjectToolbarAction = { ...value, icon, description, command, terminal };
+  const action: ProjectToolbarAction = { ...value, id, icon, description, command, terminal };
   if (terminal === 'system') delete action.onRepeat;
   return { action, diagnostic: null };
 }

@@ -234,7 +234,7 @@ export function ProjectPanel({ setError }: { setError: SetError }): JSX.Element 
     if (stale) return;
     void writeActions(actions.map((action, i) => {
       if (i !== index) return action;
-      const next = { ...action, id: action.id ?? crypto.randomUUID(), ...patch };
+      const next = { ...action, ...patch };
       if (next.terminal === 'system') delete next.onRepeat;
       return next;
     }));
@@ -366,7 +366,7 @@ export function ProjectPanel({ setError }: { setError: SetError }): JSX.Element 
           )}
           {actions.map((action, index) => (
             <ListRow
-              key={action.id ?? `legacy:${index}`}
+              key={action.id}
               leading={
                 <span className="flex size-8 items-center justify-center rounded-lg bg-primary/10">
                   <LucideDynamicIcon name={action.icon} className="size-4 text-primary" />
