@@ -1,3 +1,5 @@
+import { assetPanelEN, assetPanelZH } from './asset-panel';
+
 type TranslationShape<T> = {
   [K in keyof T]: T[K] extends string ? string : TranslationShape<T[K]>;
 };
@@ -7,6 +9,7 @@ const QUICK_ACCESS = 'QUICK ACCESS';
 
 export const enUS = {
   translation: {
+    assets: assetPanelEN,
     maintenance: {
       moveTitle: 'Preview move',
       peerBusy: 'Another window has unsaved changes or is unavailable. Check that window and try again.',
@@ -112,8 +115,11 @@ export const enUS = {
       quit: 'Quit',
       openProject: 'Open Project Folder',
       openProjectNewWindow: 'Open Project in New Window',
-      addArtifactFile: 'Select Associated File',
-      addArtifactFolder: 'Select Associated Folder',
+      addArtifactFile: 'Add file to artifacts',
+      addArtifactFolder: 'Add folder to artifacts',
+      repairArtifact: 'Select replacement',
+      pickFile: 'Select file',
+      pickFolder: 'Select folder',
       pingHint: 'app.ping - pipeline to IPC to main-process round trip',
     },
     locale: {
@@ -389,6 +395,8 @@ export const enUS = {
       assetFolderExists: 'A resource named “{{name}}” already exists.',
       assetOwnerChanged: 'The document changed during import. Check {{path}} and retry.',
       artifactInvalid: 'The associated path is invalid.',
+      artifactDuplicate: 'This target is already registered. Choose a different file or folder.',
+      artifactListChanged: 'The artifact list changed. Refresh and try again.',
       artifactMissing: 'The associated path does not exist: {{path}}',
       artifactNotFound: 'The associated path is not registered: {{path}}',
       projectCannotAccess: 'Cannot access {{path}}.',
@@ -1111,6 +1119,7 @@ export const enUS = {
 
 export const zhCN = {
   translation: {
+    assets: assetPanelZH,
     maintenance: {
       moveTitle: '移动与引用变更预览',
       peerBusy: '另一个窗口有未保存的修改或暂时无法响应。请先检查该窗口，然后重试。',
@@ -1216,8 +1225,11 @@ export const zhCN = {
       quit: '退出',
       openProject: '打开项目文件夹',
       openProjectNewWindow: '在新窗口打开项目',
-      addArtifactFile: '选择关联文件',
-      addArtifactFolder: '选择关联文件夹',
+      addArtifactFile: '登记产物文件',
+      addArtifactFolder: '登记产物文件夹',
+      repairArtifact: '选择新的产物路径',
+      pickFile: '选择文件',
+      pickFolder: '选择文件夹',
       pingHint: 'app.ping - 流水线到 IPC 再到主进程的往返',
     },
     locale: {
@@ -1492,6 +1504,8 @@ export const zhCN = {
       assetFolderExists: '已有名为“{{name}}”的资源。',
       assetOwnerChanged: '导入期间文档已变化。请检查 {{path}} 后重试。',
       artifactInvalid: '关联路径无效。',
+      artifactDuplicate: '该目标已登记，请选择其他文件或文件夹。',
+      artifactListChanged: '产物清单已更改，请刷新后重试。',
       artifactMissing: '关联路径不存在：{{path}}',
       artifactNotFound: '关联路径未登记：{{path}}',
       projectCannotAccess: '无法访问 {{path}}。',

@@ -1266,6 +1266,18 @@ export function registerIpcHandlers(
     return ctx.projectManager.listAssetFolder(payload);
   });
 
+  ipcMain.handle(CHANNELS.ASSET_IMAGE, (event, payload: import('@shared/types').AssetFolderRequest & ProjectScopedPayload) => {
+    const ctx = requireContext(event);
+    requireProjectScope(ctx, payload, CHANNELS.ASSET_IMAGE);
+    return ctx.projectManager.readAssetImage(payload);
+  });
+
+  ipcMain.handle(CHANNELS.ARTIFACT_EDIT, (event, payload: import('@shared/types').ArtifactEdit & ProjectScopedPayload) => {
+    const ctx = requireContext(event);
+    requireProjectScope(ctx, payload, CHANNELS.ARTIFACT_EDIT);
+    return ctx.projectManager.editArtifacts(payload);
+  });
+
   ipcMain.handle(CHANNELS.ASSET_COUNT, (event, payload: { docPath: string } & ProjectScopedPayload) => {
     const ctx = requireContext(event);
     requireProjectScope(ctx, payload, CHANNELS.ASSET_COUNT);
@@ -1273,13 +1285,14 @@ export function registerIpcHandlers(
   });
 
   ipcMain.handle(CHANNELS.ASSET_CREATE_FOLDER, async (event,
-    payload: { docPath: string; name: string; importFolder: boolean } & ProjectScopedPayload) => {
+    payload: { docPath: string; name: string; importFolder: boolean; folder?: string } & ProjectScopedPayload) => {
     const ctx = requireContext(event);
     requireProjectScope(ctx, payload, CHANNELS.ASSET_CREATE_FOLDER);
-    const source = payload.importFolder ? await pickQuickAccessPath(event, { kind: 'directory' }) : undefined;
-    if (source === null) return;
+    const source = payload.importFolder ? await pickPath(event, { kind: 'directory' }, mainT('editor.importFolder')) : undefined;
+    if (source === null) return false;
     requireProjectScope(ctx, payload, CHANNELS.ASSET_CREATE_FOLDER);
-    return ctx.projectManager.createAssetFolder(payload.docPath, payload.name, source);
+    await ctx.projectManager.createAssetFolder(payload.docPath, payload.name, source, payload.folder);
+    return true;
   });
 
   ipcMain.handle(
@@ -2228,13 +2241,14 @@ export function registerIpcHandlers(
     return result.filePaths[0] ?? null;
   });
 
-  const pickQuickAccessPath = async (
+  const pickPath = async (
     event: Electron.IpcMainInvokeEvent,
     payload: { kind: 'file' | 'directory' },
+    title: string,
   ): Promise<string | null> => {
     const parent = senderWindow(event);
     const properties: Array<'openFile' | 'openDirectory'> = payload?.kind === 'directory' ? ['openDirectory'] : ['openFile'];
-    const options = { title: mainT(payload?.kind === 'directory' ? 'app.addArtifactFolder' : 'app.addArtifactFile'), properties };
+    const options = { title, properties };
     const result = await (parent ? dialog.showOpenDialog(parent, options) : dialog.showOpenDialog(options));
     if (result.canceled || result.filePaths.length === 0) return null;
     return result.filePaths[0] ?? null;
@@ -2242,12 +2256,13 @@ export function registerIpcHandlers(
 
   ipcMain.handle(
     CHANNELS.DIALOG_PICK_ARTIFACT_PATH,
-    pickQuickAccessPath,
+    (event, payload) => pickPath(event, payload, payload?.repair ? mainT('app.repairArtifact') :
+      mainT(payload?.kind === 'directory' ? 'app.addArtifactFolder' : 'app.addArtifactFile')),
   );
 
   ipcMain.handle(
     CHANNELS.DIALOG_PICK_QUICK_ACCESS_PATH,
-    pickQuickAccessPath,
+    (event, payload) => pickPath(event, payload, mainT(payload?.kind === 'directory' ? 'app.pickFolder' : 'app.pickFile')),
   );
 
   logger.info('ipc', 'handlers registered');

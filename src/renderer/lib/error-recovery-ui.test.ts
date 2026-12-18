@@ -85,6 +85,79 @@ it('AssetPanel for document B discards the late error from document A after B su
   expect(host.textContent).not.toContain('old document A failed');
 });
 
+async function showAssetFiles() {
+  opened();
+  const docPath = '.iris/default/issue/a.md';
+  const directoryPath = '.iris/default/issue/a.assets';
+  const files = ['guide.pdf', 'Preview.cmd', 'missing.zip'].map(name => ({
+    name, path: 'dist/' + name, kind: 'file', origin: 'project', exists: name !== 'missing.zip', size: 42,
+  }));
+  mocks.invoke.mockResolvedValue({
+    docPath, directoryPath, artifacts: files,
+    assets: [{ ...files[0], path: directoryPath + '/guide.pdf', absolutePath: scope.root + '/' + directoryPath + '/guide.pdf' }],
+  });
+  const props = { docPath, open: true, onOpenChange: () => {} };
+  await act(async () => root.render(createElement(AssetPanel, props)));
+  return { props, directoryPath, button: (selector: string) => host.querySelector<HTMLButtonElement>(selector)! };
+}
+
+it('opens PDFs from either tab, keeps the request local on error and allows retry', async () => {
+  const { props, directoryPath, button } = await showAssetFiles();
+  expect(host.querySelectorAll('[data-action="open-default"]')).toHaveLength(1);
+  expect(host.querySelector('[data-error="true"] .asset-launch')).toBeNull();
+  await act(async () => button('.asset-target[data-action="open-default"]').click());
+  expect(mocks.dispatch).toHaveBeenCalledWith('shell.open-artifact-path', {
+    docPath: props.docPath, targetPath: 'dist/guide.pdf', childPath: '',
+  });
+  await act(async () => button('[data-tab="resources"]').click());
+  await act(async () => button('[data-action="layout"]').click());
+  mocks.dispatch.mockRejectedValueOnce(new Error('[shell:open-path] No association'));
+  const open = button('[data-grid="true"] .asset-target[data-action="open-default"]');
+  await act(async () => open.click());
+  expect(mocks.dispatch).toHaveBeenLastCalledWith('shell.open-project-item', { path: directoryPath + '/guide.pdf' });
+  expect(host.querySelector('.asset-footer')?.textContent).toContain('assets.openFailed');
+  expect(host.querySelector('.asset-footer')?.textContent).toContain('assets.reveal');
+  expect(open.disabled).toBe(false);
+  await act(async () => open.click());
+  expect(host.querySelector('.asset-footer')?.textContent).not.toContain('assets.openFailed');
+  expect(mocks.dispatch).toHaveBeenCalledTimes(3);
+});
+
+it('routes keyboard and mouse launches of scripts through the same explicit confirmation', async () => {
+  const { button } = await showAssetFiles();
+  const script = button('[data-primary="reveal"] .asset-target');
+  const press = (params: KeyboardEventInit) => script.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...params }));
+  await act(async () => { press({ ctrlKey: true, repeat: true }); });
+  expect(host.textContent).not.toContain('assets.confirmRun');
+  for (const shortcut of [{ ctrlKey: true }, { metaKey: true }]) {
+    await act(async () => { expect(press(shortcut)).toBe(false); });
+    expect(host.textContent).toContain('assets.confirmRun');
+    await act(async () => button('.asset-confirm button[type="button"]').click());
+  }
+  await act(async () => button('[data-action="run"]').click());
+  expect(mocks.dispatch).not.toHaveBeenCalled();
+  await act(async () => button('.asset-confirm button[type="submit"]').click());
+  expect(mocks.dispatch).toHaveBeenCalledTimes(1);
+  expect(mocks.dispatch).toHaveBeenCalledWith('shell.open-artifact-path', expect.objectContaining({ targetPath: 'dist/Preview.cmd' }));
+});
+
+it('never opens a file after a failed save or after the panel that requested the save has closed', async () => {
+  const { props, button } = await showAssetFiles();
+  const { editorStore } = await import('@renderer/stores/editor-store');
+  const pending = deferred();
+  const save = vi.spyOn(editorStore, 'flushBeforeSwitch')
+    .mockResolvedValueOnce(false).mockImplementationOnce(async () => { await pending.promise; return true; });
+  const open = button('[data-action="open-default"]');
+  await act(async () => open.click());
+  expect(save).toHaveBeenCalledWith('before-external-action');
+  expect(host.textContent).toContain('assets.saveFirst');
+  await act(async () => open.click());
+  await act(async () => root.render(createElement(AssetPanel, { ...props, open: false })));
+  await act(async () => pending.resolve(true));
+  expect(mocks.dispatch).not.toHaveBeenCalled();
+});
+
 it('the real task cancel button becomes available after a rejected request', async () => {
   opened(); mocks.invoke.mockRejectedValueOnce(new Error('cancel failed'));
   const task = { taskId: 'task-1', title: 'task', command: 'echo audit', cwd: '.', status: 'running', outputBytes: 0 };
@@ -214,8 +287,11 @@ it('closing and reopening the panel retires a pending path picker without linkin
     ? picker.promise : Promise.resolve({ directoryPath: '.iris/default/issue/a.assets', assets: [], artifacts: [] }));
   const props = { docPath: '.iris/default/issue/a.md', open: true, onOpenChange: () => {} };
   await act(async () => root.render(createElement(AssetPanel, props)));
-  const add = Array.from(host.querySelectorAll('button')).find(el => el.textContent?.includes('editor.addArtifactFile'))!;
-  await act(async () => add.click());
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-tab="artifacts"]')!.click());
+  await act(async () => host.querySelector('[data-action="add"]')!.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+  await act(async () => document.querySelector<HTMLElement>('[data-action="register-file"]')!.click());
+  expect(mocks.invoke).toHaveBeenCalledWith(CHANNELS.DIALOG_PICK_ARTIFACT_PATH, expect.objectContaining({ kind: 'file' }));
   await act(async () => root.render(createElement(AssetPanel, { ...props, open: false })));
   await act(async () => root.render(createElement(AssetPanel, props)));
   await act(async () => picker.resolve('E:/external/file.txt'));
@@ -228,7 +304,7 @@ it('a delayed file read cannot import into a document or project after its panel
   mocks.invoke.mockResolvedValue({ directoryPath: '.iris/default/issue/a.assets', assets: [], artifacts: [] });
   const props = { docPath: '.iris/default/issue/a.md', open: true, onOpenChange: () => {} };
   await act(async () => root.render(createElement(AssetPanel, props)));
-  const input = host.querySelector('input')!;
+  const input = host.querySelector('input[type="file"]')!;
   Object.defineProperty(input, 'files', { value: [{ name: 'test.png', type: 'image/png', arrayBuffer: () => bytes.promise }] });
   await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })));
   await act(async () => root.render(createElement(AssetPanel, { ...props, docPath: '.iris/default/issue/b.md' })));

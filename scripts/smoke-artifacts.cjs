@@ -17,6 +17,7 @@ exports.prepare = profile => {
   }
   put(doc, '---\ntitle: Build\nstatus: In Review\n---\n[report](../report/check.md)\n');
   put(preview + '/index.html', '<p>preview</p>');
+  put(preview + '/cover.svg', '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="8"/></svg>');
   put(report, '---\ntitle: Check\nstatus: Active\n---\nOriginal report\n');
   put('.iris/peer/report/check.md', '---\ntitle: Other\nstatus: Active\n---\nDifferent report\n');
   put('dist/release/app.txt', 'deliverable');
@@ -28,6 +29,10 @@ exports.prepare = profile => {
 };
 
 exports.verify = async (contents, { project }) => {
+  // Stop at Electron's OS boundary. Never start an external app during a smoke run.
+  const { BrowserWindow, shell } = require('electron');
+  const openedPaths = [];
+  shell.openPath = async target => { openedPaths.push(target); return ''; };
   const evaluate = (fn, ...args) => contents.executeJavaScript(`(${fn.toString()})(...${JSON.stringify(args)})`);
   const stages = [];
   const until = async (label, check) => {
@@ -44,6 +49,21 @@ exports.verify = async (contents, { project }) => {
   const visible = selector => evaluate(css => !!document.querySelector(css), selector);
   const clip = '.doc-view .lucide-paperclip';
   const panel = '[role="dialog"] ';
+  const openButton = path => panel + button(path) + ' ~ button[data-action="open-default"]';
+  const openWithDefault = async (selector, path) => {
+    const count = openedPaths.length;
+    await click(selector);
+    await until('default app receives ' + path, async () =>
+      openedPaths.length > count && !(await visible('.asset-panel button.asset-target:disabled')));
+    assert.deepEqual(openedPaths.slice(count), [join(project, path)]);
+  };
+  const itemAction = async (path, name) => {
+    await evaluate(selector => document.querySelector(selector).parentElement.querySelector('.asset-more')
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })), panel + button(path));
+    const selector = '[role=menuitem][data-action="' + name + '"]';
+    await until(name + ' is available', () => visible(selector));
+    await evaluate(css => document.querySelector(css).click(), selector);
+  };
   await evaluate(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
   await until('initial dialog closed', async () => !(await visible('[role=dialog]')));
   await until('uppercase Quick Access heading', () => evaluate(() =>
@@ -58,14 +78,50 @@ exports.verify = async (contents, { project }) => {
   await click(button(doc));
   await until('selected issue', () => visible(clip));
   await click(clip);
-  await until('managed folder', () => visible(panel + button('preview')));
-  await click(panel + button('preview'));
-  await until('managed folder expansion', () => visible(panel + button('index.html')));
+  await until('opens on registered artifacts', () => visible(panel + button('dist/release')));
+  await openWithDefault(openButton('dist/release'), 'dist/release');
+  await openWithDefault(openButton(report), report);
   await click(panel + button('dist/release'));
-  await until('project folder expansion', () => visible(panel + button('app.txt')));
-  await evaluate(() => document.querySelector('[aria-label="preview"]').parentElement.querySelector('.lucide-link-2').closest('button').click());
-  await until('promoted folder', () => visible(panel + button(preview)));
+  await until('project folder', () => visible(panel + button('app.txt')));
+  await openWithDefault(panel + button('app.txt'), 'dist/release/app.txt');
+  await click(panel + '[data-tab="resources"]');
+  await until('managed folder', () => visible(panel + button(preview)));
+  await openWithDefault(openButton(preview), preview);
+  await click(panel + button(preview));
+  await until('managed folder contents', () => visible(panel + button('index.html')));
+  await openWithDefault(panel + button('index.html'), preview + '/index.html');
+  await click(panel + '[data-action="layout"]');
+  await until('grid view', () => visible('.asset-items[data-grid="true"]'));
+  await openWithDefault(openButton('cover.svg'), preview + '/cover.svg');
+  await click(panel + button('cover.svg'));
+  await until('image preview decodes', () => evaluate(() =>
+    document.querySelector('.asset-viewer img')?.naturalWidth === 24));
+  assert.equal(openedPaths.length, 6);
+  await openWithDefault('.asset-viewer [data-action="open-default"]', preview + '/cover.svg');
+  await click('.asset-viewer > button.absolute');
+  await until('preview returns to the directory', async () => !(await visible('.asset-viewer')));
+  await click(panel + '[data-action="layout"]');
+  const before = read(index);
+  await itemAction('cover.svg', 'register');
+  await until('nested registration is visible', () => visible(panel + '.asset-tag'));
+  assert.equal(read(index), before + preview + '/cover.svg\n');
+  await itemAction('cover.svg', 'remove');
+  await until('nested registration removed', async () => read(index) === before && !(await visible('.asset-tag')));
+  assert.ok(existsSync(join(project, preview, 'cover.svg')));
+  await click('.asset-footer button');
+  await until('undo restores nested registration', () => visible(panel + '.asset-tag'));
+  assert.equal(read(index), before + preview + '/cover.svg\n');
+  await itemAction('cover.svg', 'remove');
+  await until('return to original manifest', async () => read(index) === before && !(await visible('.asset-tag')));
+  await click(panel + '.asset-breadcrumbs button');
+  await until('managed folder at top level', () => visible(panel + button(preview)));
+  await itemAction(preview, 'register');
+  await until('registration retained in resources', () => visible(panel + '.asset-tag'));
   assert.equal(read(index), '# Review\ndist/release\n' + report + '\n' + preview + '\n');
+  await click(panel + '[data-tab="artifacts"]');
+  await until('tab remembers its own folder', () => visible(panel + button('app.txt')));
+  await click(panel + '.asset-breadcrumbs button');
+  await until('registered folder in artifact list', () => visible(panel + button(preview)));
   await click(panel + button(report));
   await until('internal navigation', () => evaluate(() => document.querySelector('.doc-view')?.textContent.includes('Original report')));
   await click(button(doc));
@@ -92,7 +148,6 @@ exports.verify = async (contents, { project }) => {
   await decide(false);
   await until('cancel leaves document in place', async () => !(await visible('[role=dialog]')) && existsSync(join(project, doc)));
   assert.equal(read(pinned), '# Shortcuts\ndist/release\n' + doc + '\n');
-  const { BrowserWindow } = require('electron');
   const opened = await evaluate(root => window.api.invoke('window:open-project', { root }), project);
   assert.equal(opened.opened, true);
   const second = BrowserWindow.getAllWindows().find(win => win.webContents.id !== contents.id).webContents;

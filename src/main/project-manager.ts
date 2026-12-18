@@ -506,11 +506,19 @@ export class ProjectManager extends EventEmitter {
     return this.assetManager.listFolder(this.requireRoot(), request);
   }
 
+  readAssetImage(request: import('@shared/types').AssetFolderRequest) {
+    return this.assetManager.readImage(this.requireRoot(), request);
+  }
+
+  editArtifacts(edit: import('@shared/types').ArtifactEdit) {
+    return this.structural(() => this.assetManager.editArtifacts(this.requireRoot(), edit));
+  }
+
   countManagedAssets(docPath: string) {
     return this.assetManager.managedFileCount(this.requireRoot(), docPath);
   }
 
-  createAssetFolder(docPath: string, name: string, source?: string): Promise<void> {
+  createAssetFolder(docPath: string, name: string, source?: string, folder = ''): Promise<void> {
     const root = this.requireRoot();
     const generation = this.watcherGeneration;
     return this.assetManager.createFolder(root, docPath, name, source, commit =>
@@ -519,7 +527,7 @@ export class ProjectManager extends EventEmitter {
           throw new ProjectError('NoProject', mainT('error.projectNoProject'));
         }
         return commit();
-      }));
+        }), folder);
   }
 
   async importAsset(payload: AssetImportPayload): Promise<AssetImportResult> {

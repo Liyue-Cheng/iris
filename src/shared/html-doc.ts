@@ -280,13 +280,14 @@ function insertHeadChild(html: string, masked: string, element: string): string 
 export interface HtmlReference {
   source: string;
   kind: 'image' | 'attachment';
+  offset?: number;
 }
 
 const REFERENCE_ATTRS = new Set(['src', 'href', 'poster', 'data']);
 
 /** Relative-looking resource references (src/href/poster/data attributes),
  *  for companion-asset reference counting. Inert regions are ignored. */
-export function extractHtmlReferences(html: string): HtmlReference[] {
+export function extractHtmlReferences(html: string, positions = false): HtmlReference[] {
   const masked = maskInert(html);
   const out: HtmlReference[] = [];
   const tagRe = /<([a-z][\w-]*)\b[^>]*>/gi;
@@ -300,6 +301,7 @@ export function extractHtmlReferences(html: string): HtmlReference[] {
       if (!REFERENCE_ATTRS.has(attr) || !value) continue;
       out.push({
         source: decodeHtmlEntities(value),
+          ...(positions ? { offset: m.index + 1 + tag.length + a.index } : {}),
         kind: tag === 'img' || (tag === 'source' && attr === 'src') ? 'image' : 'attachment',
       });
     }

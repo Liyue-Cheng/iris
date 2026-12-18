@@ -1,53 +1,64 @@
-/**
- * Live asset count for the document header badge. The count is the same
- * figure the asset panel shows: internal files plus `artifacts.txt` associations.
- *
- * Kept out of the panel on purpose — the badge must be right before the panel
- * is ever opened. One `ASSET_LIST` read per document open, refreshed when the
- * watcher reports a change, with periodic/focus reconciliation for missed events.
- */
-import { useEffect, useState, useSyncExternalStore } from 'react';
+/** The header and its dialog share a single watcher, query and error state. */
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { EVENTS } from '@shared/protocol';
-import type { FsIrisChangedEvent } from '@shared/types';
+import type { AssetInventory, FsIrisChangedEvent } from '@shared/types';
 import { projectScopeState, sameProjectScope } from '@renderer/stores/project-scope-state';
-import { ASSET_REFRESH_RETRY_MS, listAssets } from '@renderer/lib/asset-actions';
+import { ASSET_REFRESH_RETRY_MS, assetErrorMessage, listAssets } from '@renderer/lib/asset-actions';
 import { assetInventoryAffected } from '@renderer/lib/asset-invalidation';
 import { subscribeProjectionReconcile } from '@renderer/lib/projection-reconcile';
 
-export function useAssetCount(docPath: string, enabled = true): number | null {
-  const [count, setCount] = useState<number | null>(null);
+export interface AssetSource {
+  inventory: AssetInventory | null;
+  error: string | null;
+  loading: boolean;
+  refresh: () => Promise<void>;
+}
+
+export function assetCounts(inventory: AssetInventory) {
+  const artifacts = inventory.artifacts.length;
+  const resources = inventory.assets.filter(entry => entry.exists !== false).length;
+  const artifactErrors = inventory.artifacts.filter(entry => entry.exists === false);
+  const resourceErrors = inventory.assets.filter(entry => entry.exists === false);
+  const errors = new Set([...artifactErrors, ...resourceErrors].map(entry => entry.absolutePath ?? entry.path)).size;
+  return { artifacts, resources, errors, artifactErrors: artifactErrors.length, resourceErrors: resourceErrors.length,
+    badge: artifacts || resources };
+}
+
+export function useAssetInventory(docPath: string, enabled = true): AssetSource {
   const scope = useSyncExternalStore(projectScopeState.subscribe, projectScopeState.get);
+  const identity = JSON.stringify([scope?.root, scope?.generation, docPath, enabled]);
+  const [data, setData] = useState<Omit<AssetSource, 'refresh'> & { identity: string } | null>(null);
+  const trigger = useRef<() => Promise<void>>(async () => {});
+  const refresh = useCallback(() => trigger.current(), []);
 
   useEffect(() => {
-    if (!enabled || !scope) {
-      setCount(null);
-      return;
-    }
+    setData(null);
+    if (!enabled || !scope) return;
     let alive = true;
     let latestRequest = 0;
-    let refreshStartedAt: number | null = null;
-    setCount(null);
+    let started: number | null = null;
 
     const refresh = async (background = false): Promise<void> => {
       if (!alive || !sameProjectScope(scope, projectScopeState.get())) return;
-      if (background && refreshStartedAt !== null && Date.now() - refreshStartedAt < ASSET_REFRESH_RETRY_MS) return;
+      if (background && started !== null && Date.now() - started < ASSET_REFRESH_RETRY_MS) return;
       const request = ++latestRequest;
-      refreshStartedAt = Date.now();
-      const isCurrent = (): boolean => alive && request === latestRequest &&
-        sameProjectScope(scope, projectScopeState.get());
+      started = Date.now();
+      const current = () => alive && request === latestRequest && sameProjectScope(scope, projectScopeState.get());
+      if (!background) setData(prev => ({
+        identity, inventory: prev?.identity === identity ? prev.inventory : null, error: null, loading: true,
+      }));
       try {
         const inventory = await listAssets(docPath);
-        if (isCurrent()) {
-          setCount(inventory.assets.length + inventory.artifacts.length);
-        }
-      } catch {
-        // A failed read leaves the badge hidden rather than showing a stale one.
-        if (isCurrent()) setCount(null);
+        if (current()) setData({ identity, inventory, error: null, loading: false });
+      } catch (error) {
+        if (current()) setData({ identity, inventory: null,
+          error: assetErrorMessage(error), loading: false });
       } finally {
-        if (isCurrent()) refreshStartedAt = null;
+        if (current()) started = null;
       }
     };
-    const off = window.api.on<FsIrisChangedEvent>(EVENTS.FS_IRIS_CHANGED, (event) => {
+    trigger.current = refresh;
+    const off = window.api.on<FsIrisChangedEvent>(EVENTS.FS_IRIS_CHANGED, event => {
       if (assetInventoryAffected(event, docPath, scope)) void refresh();
     });
     const offReconcile = subscribeProjectionReconcile(() => { void refresh(true); });
@@ -57,7 +68,8 @@ export function useAssetCount(docPath: string, enabled = true): number | null {
       off();
       offReconcile();
     };
-  }, [docPath, enabled, scope]);
+  }, [docPath, enabled, scope, identity]);
 
-  return count;
+  return data?.identity === identity ? { ...data, refresh } :
+    { inventory: null, loading: enabled && !!scope, error: null, refresh };
 }

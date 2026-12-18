@@ -4,9 +4,11 @@
  * artifacts.txt list records review targets without transferring ownership.
  */
 import { promises as fs } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
 import { basename, dirname, extname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
 import { remark } from 'remark';
 import type {
+  ArtifactEdit, ArtifactEditResult, AssetImage,
   ArtifactEntry,
   AssetFolderListing, AssetFolderRequest,
   AssetEntry,
@@ -16,11 +18,12 @@ import type {
   AssetKind,
 } from '@shared/types';
 import { docFormatOf, extractHtmlReferences, isIrisDocFileName } from '@shared/html-doc';
+import { detectImageBytes, readImageSize } from '@shared/image-signature';
 import { mainT } from './i18n';
 import { writeFileAtomic } from './atomic-write';
 import { readDocumentText } from './document-read';
 import { IRIS_DIR, companionAssetPath, parseDocPath } from '@shared/layout';
-import { ARTIFACTS_FILE, appendPath, matchesListName, removePath, parsePathList, pathKey, resolveInputPath, resolveStoredPath, storedPathFor, isInside as within } from './path-list';
+import { ARTIFACTS_FILE, appendPath, matchesListName, removePath, replacePath, parsePathList, pathKey, resolveInputPath, resolveStoredPath, storedPathFor, isInside as within } from './path-list';
 import { childSegments, listDirectory } from './quick-access-manager';
 
 interface MarkdownNode {
@@ -34,7 +37,8 @@ interface MarkdownNode {
 interface AssetReference {
   source: string;
   kind: AssetKind;
-  target: string | null;
+  target: string;
+  offset: number;
 }
 
 interface DetectedFile {
@@ -60,6 +64,8 @@ export class AssetError extends Error {
 }
 
 export class AssetManager {
+  private undo: { token: string; directory: string; before: string; after: string } | undefined;
+
   async list(projectRoot: string, docPath: string): Promise<AssetInventory> {
     const doc = await this.requireDocument(projectRoot, docPath);
     const directoryPath = companionPath(docPath);
@@ -73,25 +79,27 @@ export class AssetManager {
       throw new AssetError('ReadFailed', messageFor(mainT('error.assetRead', { path: docPath }), err));
     }
 
-    const references = collectReferences(projectRoot, docPath, raw);
+    const references = collectReferences(projectRoot, docPath, raw.replace(/\r\n?/g, '\n'));
     const referenceMap = new Map<string, AssetReference[]>();
     for (const ref of references) {
-      if (!ref.target) continue;
-      const current = referenceMap.get(normalize(ref.target)) ?? [];
+      const key = pathKey(ref.target);
+      const current = referenceMap.get(key) ?? [];
       current.push(ref);
-      referenceMap.set(normalize(ref.target), current);
+      referenceMap.set(key, current);
     }
 
     const assets: AssetEntry[] = [];
     const physicalPaths = new Set<string>();
+    let directoryExists = false;
     try {
       const entries = await fs.readdir(directoryAbs, { withFileTypes: true });
+      directoryExists = true;
       for (const entry of entries) {
         if (matchesListName(entry.name, ARTIFACTS_FILE)) continue;
         if (!entry.isFile() && !entry.isDirectory()) continue;
         const abs = join(directoryAbs, entry.name);
         const key = pathKey(abs);
-        const refs = referenceMap.get(normalize(abs)) ?? [];
+        const refs = referenceMap.get(key) ?? [];
         let stat: Awaited<ReturnType<typeof fs.stat>>;
         try {
           stat = await fs.stat(abs);
@@ -106,6 +114,8 @@ export class AssetManager {
         const detected = detectStoredFile(entry.name);
         assets.push({
           path: toProjectPath(projectRoot, abs),
+          absolutePath: abs,
+          modifiedAt: stat.mtimeMs,
           markdownUrl: refs[0]?.source ?? markdownUrlFor(docPath, toProjectPath(projectRoot, abs)),
           name: entry.name,
           kind: stat.isDirectory() ? 'directory' : detected.kind,
@@ -124,12 +134,13 @@ export class AssetManager {
       }
     }
 
-    for (const [target, refs] of referenceMap) {
-      if (physicalPaths.has(pathKey(target))) continue;
+    for (const [key, refs] of referenceMap) {
+      if (physicalPaths.has(key)) continue;
       const first = refs[0];
       if (!first) continue;
+      const target = first.target;
       const managed = isInside(directoryAbs, target);
-      if (!managed || dirname(target) !== directoryAbs || matchesListName(basename(target), ARTIFACTS_FILE)) continue;
+      if (!managed || pathKey(dirname(target)) !== pathKey(directoryAbs) || matchesListName(basename(target), ARTIFACTS_FILE)) continue;
       let stat: Awaited<ReturnType<typeof fs.stat>> | null = null;
       try {
         stat = await fs.lstat(target);
@@ -139,6 +150,7 @@ export class AssetManager {
       const detected = detectStoredFile(basename(target));
       assets.push({
         path: toProjectPath(projectRoot, target),
+        absolutePath: target,
         markdownUrl: first.source,
         name: basename(target),
         kind: first.kind === 'image' ? 'image' : detected.kind,
@@ -151,45 +163,108 @@ export class AssetManager {
 
     assets.sort((a, b) => Number(b.kind === 'directory') - Number(a.kind === 'directory') ||
       a.name.localeCompare(b.name, undefined, { numeric: true }));
-    const artifacts = await this.readArtifacts(projectRoot, docPath);
-    const promoted = new Set(artifacts.filter(a => a.origin === 'resource' && a.projectPath)
-      .map(a => pathKey(join(projectRoot, a.projectPath!))));
+    const manifest = await readManifest(directoryAbs);
     return {
       docPath,
       directoryPath,
-      assets: assets.filter(a => !promoted.has(pathKey(join(projectRoot, a.path)))),
-      artifacts,
+      directoryExists,
+      revision: manifestRevision(manifest),
+      sourceRevision: manifestRevision(raw),
+      references: references.map(({ target, offset }) => ({ absolutePath: target, offset })),
+      assets,
+      artifacts: await this.parseArtifacts(projectRoot, docPath, manifest),
     };
   }
 
-  async addArtifact(projectRoot: string, docPath: string, targetPath: string): Promise<ArtifactEntry> {
-    await this.requireDocument(projectRoot, docPath);
-    const raw = targetPath?.trim();
-    const absolute = raw && !/[\r\n\u0000]/.test(raw) && resolveInputPath(projectRoot, raw).absolutePath;
+  private async registration(root: string, doc: string, target: string): Promise<ArtifactEntry> {
+    if (typeof target !== 'string' || !target.trim() || /[\r\n\u0000]/.test(target)) throw invalidTarget();
+    const absolute = resolveInputPath(root, target.trim()).absolutePath;
     if (!absolute) throw invalidTarget();
-    const directory = resolveInside(projectRoot, companionPath(docPath));
-    await requireSafeDirectoryIfPresent(projectRoot, directory);
-    const stored = storedPathFor(projectRoot, absolute);
-    const [entry] = await this.parseArtifacts(projectRoot, docPath, stored);
+    const [entry] = await this.parseArtifacts(root, doc, storedPathFor(root, absolute));
     if (entry?.error === 'invalid') throw invalidTarget();
-    if (!entry?.exists) throw new AssetError('InvalidPayload', mainT('error.artifactMissing', { path: raw }));
-    await fs.mkdir(directory, { recursive: true });
-    const current = await readManifest(directory);
-    const existing = (await this.parseArtifacts(projectRoot, docPath, current))
-      .find(a => a.exists && pathKey(resolve(projectRoot, a.path)) === pathKey(absolute));
-    if (existing) return existing;
-    await saveManifest(directory, current, appendPath(current, stored));
+    if (!entry?.exists) throw new AssetError('InvalidPayload', mainT('error.artifactMissing', { path: target }));
     return entry;
   }
 
-  async removeArtifact(projectRoot: string, docPath: string, targetPath: string): Promise<void> {
-    await this.requireDocument(projectRoot, docPath);
-    const directory = resolveInside(projectRoot, companionPath(docPath));
-    await requireSafeDirectoryIfPresent(projectRoot, directory);
+  async addArtifact(root: string, doc: string, target: string): Promise<ArtifactEntry> {
+    await this.requireDocument(root, doc);
+    const directory = resolveInside(root, companionPath(doc));
+    await requireSafeDirectoryIfPresent(root, directory);
+    const entry = await this.registration(root, doc, target);
+    const current = await readManifest(directory);
+    const existing = (await this.parseArtifacts(root, doc, current))
+      .find(a => a.absolutePath && pathKey(a.absolutePath) === pathKey(entry.absolutePath!));
+    if (existing) return existing;
+    await fs.mkdir(directory, { recursive: true });
+    await saveManifest(directory, current, appendPath(current, entry.path));
+    return entry;
+  }
+
+  async removeArtifact(root: string, doc: string, target: string): Promise<void> {
+    await this.requireDocument(root, doc);
+    const directory = resolveInside(root, companionPath(doc));
+    await requireSafeDirectoryIfPresent(root, directory);
     const raw = await readManifest(directory);
-    const next = removePath(raw, projectRoot, targetPath);
-    if (next === raw) throw new AssetError('InvalidPayload', mainT('error.artifactNotFound', { path: targetPath }));
+    const next = removePath(raw, root, target);
+    if (next === raw) throw new AssetError('InvalidPayload', mainT('error.artifactNotFound', { path: target }));
     await saveManifest(directory, raw, next);
+  }
+
+  /** Commit one UI gesture in one write. Undo data never crosses the IPC boundary. */
+  async editArtifacts(root: string, { docPath, revision, change }: ArtifactEdit): Promise<ArtifactEditResult> {
+    const owner = await this.requireDocument(root, docPath);
+    const directory = resolveInside(root, companionPath(docPath));
+    await requireSafeDirectoryIfPresent(root, directory);
+    const before = await readManifest(directory);
+    if (manifestRevision(before) !== revision) throw listChanged();
+    let after = before;
+    let changed = 0;
+    if (change.kind === 'undo') {
+      const undo = this.undo;
+      if (!undo || undo.token !== change.token || undo.directory !== directory || before !== undo.after) {
+        throw listChanged();
+      }
+      after = undo.before;
+      changed = 1;
+    } else if (change.kind === 'remove') {
+      if (!Array.isArray(change.paths)) throw invalidTarget();
+      for (const path of new Set(change.paths)) {
+        if (typeof path !== 'string') throw invalidTarget();
+        const next = removePath(after, root, path);
+        if (next === after) throw listChanged();
+        after = next;
+        changed++;
+      }
+    } else {
+      const rows = (await parsePathList(before, root)).entries;
+      const seen = new Set(rows.flatMap(row => row.absolutePath ? [pathKey(row.absolutePath)] : []));
+      if (change.kind === 'replace') {
+        if (!rows.some(row => row.storedPath === change.path)) throw listChanged();
+        const entry = await this.registration(root, docPath, change.targetPath);
+        if (seen.has(pathKey(entry.absolutePath!))) {
+          throw new AssetError('InvalidPayload', mainT('error.artifactDuplicate'));
+        }
+        after = replacePath(before, root, change.path, entry.path);
+        changed = 1;
+      } else if (change.kind === 'register' && Array.isArray(change.paths)) {
+        for (const target of change.paths) {
+          const entry = await this.registration(root, docPath, target);
+          const key = pathKey(entry.absolutePath!);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          after = appendPath(after, entry.path);
+          changed++;
+        }
+      } else throw invalidTarget();
+    }
+    if (before === after) return { changed: 0 };
+    const current = await this.requireDocument(root, docPath);
+    if (owner.stat.dev !== current.stat.dev || owner.stat.ino !== current.stat.ino) throw listChanged();
+    await requireSafeDirectoryIfPresent(root, directory);
+    await fs.mkdir(directory, { recursive: true });
+    await saveManifest(directory, before, after);
+    this.undo = change.kind === 'undo' ? undefined : { token: randomUUID(), directory, before, after };
+    return this.undo ? { changed, undoToken: this.undo.token } : { changed };
   }
 
   async resolveArtifact(projectRoot: string, docPath: string, targetPath: string, childPath = ''): Promise<string> {
@@ -198,30 +273,80 @@ export class AssetManager {
     await requireSafeDirectoryIfPresent(projectRoot, directory);
     const target = resolveStoredPath(projectRoot, targetPath).absolutePath;
     if (!target) throw invalidTarget();
-    const stored = (await this.readArtifacts(projectRoot, docPath))
-      .find(a => a.exists && pathKey(resolve(projectRoot, a.path)) === pathKey(target));
-    if (!stored) throw new AssetError('InvalidPayload', mainT('error.artifactNotFound', { path: targetPath }));
+    // Revalidate this registration on every open, including thumbnail requests.
+    // Stat only the requested target, not every file in the manifest per image.
+    const raw = await readManifest(directory);
+    const matching = raw.split(/\r?\n/).map(line => line.trim()).find(line => {
+      if (!line || line.startsWith('#')) return false;
+      const path = resolveStoredPath(projectRoot, line).absolutePath;
+      return path && pathKey(path) === pathKey(target);
+    });
+    const [stored] = matching ? await this.parseArtifacts(projectRoot, docPath, matching) : [];
+    if (!stored?.exists) throw new AssetError('InvalidPayload', mainT('error.artifactNotFound', { path: targetPath }));
     const child = await safeChild(target, childPath);
     if (childPath && classify(projectRoot, docPath, child, null)?.origin !== stored.origin) throw invalidTarget();
     return child;
   }
 
-  private async readArtifacts(root: string, docPath: string): Promise<ArtifactEntry[]> {
-    return this.parseArtifacts(root, docPath, await readManifest(resolveInside(root, companionPath(docPath))));
-  }
-
   private async parseArtifacts(root: string, doc: string, raw: string): Promise<ArtifactEntry[]> {
-    const { entries } = await parsePathList(raw, root);
-    return Promise.all(entries.map(async row => {
+    const { entries } = await parsePathList(raw, root, true);
+    const distinct = Array.from(new Map(entries.map(row => [row.storedPath, row])).values());
+    return Promise.all(distinct.map(async row => {
       const { absolutePath: abs, storedPath: path, name, kind, exists } = row;
-      const info = abs && classify(root, doc, abs, kind);
+      const info = abs ? classify(root, doc, abs, kind) : null;
       const invalid = !info || (exists && !(await safeOrigin(root, doc, abs!, info.origin)));
       return {
         path, name, kind: invalid ? null : kind, exists: !invalid && exists,
+        ...(abs && { absolutePath: abs }),
+        ...(row.modifiedAt !== undefined && { modifiedAt: row.modifiedAt }),
         size: row.size ?? null, ...info,
-        error: invalid ? 'invalid' : row.error,
+        error: invalid ? row.error === 'unsupported-platform' ? row.error : 'invalid' : row.error,
       };
     }));
+  }
+
+  /** A preview may only read a companion file or an explicitly registered target. */
+  async readImage(root: string, request: AssetFolderRequest): Promise<AssetImage> {
+    const { docPath, targetPath, childPath } = request;
+    const target = resolveStoredPath(root, targetPath).absolutePath;
+    if (!target) throw invalidTarget();
+    let path: string;
+    if (classify(root, docPath, target, null)?.origin === 'resource') {
+      await this.requireDocument(root, docPath);
+      const directory = resolveInside(root, companionPath(docPath));
+      await requireSafeDirectoryIfPresent(root, directory);
+      const base = await safeChild(directory, relative(directory, target).split(sep).join('/'));
+      path = await safeChild(base, childPath);
+    } else {
+      path = await this.resolveArtifact(root, docPath, targetPath, childPath);
+    }
+    if (detectStoredFile(path).kind !== 'image' || !(await fs.lstat(path)).isFile()) throw invalidTarget();
+    const file = await fs.open(path, 'r');
+    try {
+      const stat = await file.stat();
+      if (!stat.isFile() || !stat.size || stat.size > 24 * 1024 * 1024) throw invalidTarget();
+      const bytes = Buffer.alloc(stat.size);
+      let offset = 0;
+      while (offset < bytes.length) {
+        const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, offset);
+        if (!bytesRead) throw invalidTarget();
+        offset += bytesRead;
+      }
+      const raster = detectImageBytes(bytes);
+      if (raster) {
+        const size = readImageSize(bytes, raster.mimeType);
+        if (size && size.width * size.height > 64_000_000) throw invalidTarget();
+        return { bytes, mimeType: raster.mimeType };
+      }
+      // SVG is only consumed by the image decoder, never inserted into the DOM.
+      if (extname(path).toLowerCase() === '.svg' && bytes.length <= 4 * 1024 * 1024 &&
+          /^\s*(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg(?:\s|>)/i.test(bytes.toString('utf8', 0, 4096))) {
+        return { bytes, mimeType: 'image/svg+xml' };
+      }
+      throw invalidTarget();
+    } finally {
+      await file.close();
+    }
   }
 
   async listFolder(root: string, request: AssetFolderRequest): Promise<AssetFolderListing> {
@@ -239,28 +364,32 @@ export class AssetManager {
     const origin = classify(root, docPath, folder, 'directory')?.origin;
     if (!origin || classify(root, docPath, parent, 'directory')?.origin !== origin) throw invalidTarget();
     const listing = await listDirectory(parent, childPath);
-    const children: ArtifactEntry[] = listing.children.map(item => {
+    const children = await Promise.all(listing.children.map(async (item): Promise<ArtifactEntry> => {
       const info = classify(root, docPath, item.absolutePath, item.kind === 'directory' ? 'directory' : 'file');
       const valid = info?.origin === origin && item.kind !== 'other';
+      const stat = valid ? await fs.lstat(item.absolutePath).catch(() => null) : null;
+      const exists = !!stat && (item.kind === 'directory' ? stat.isDirectory() : stat.isFile());
       return {
-        path: item.childPath, name: item.name, size: null, exists: valid,
-        kind: item.kind === 'other' ? null : item.kind, ...info, error: valid ? null : 'invalid',
+        path: item.childPath, absolutePath: item.absolutePath, name: item.name, exists,
+        size: stat?.isFile() ? stat.size : null, ...(stat && { modifiedAt: stat.mtimeMs }),
+        kind: item.kind === 'other' ? null : item.kind, ...info, error: !valid ? 'invalid' : exists ? null : 'unreadable',
       };
-    });
+    }));
     return { children, total: listing.total };
   }
 
   async createFolder(
     root: string, doc: string, name: string, source?: string,
     publish: (commit: () => Promise<void>) => Promise<void> = commit => commit(),
+    folder = '',
   ): Promise<void> {
-    const directory = resolveInside(root, companionPath(doc));
+    const directory = await importDestination(root, doc, folder);
     const leaf = source ? basename(source) : name.trim();
     if (!leaf || /[\\/:*?"<>|\x00-\x1f]|[. ]$/.test(leaf) || leaf.toLowerCase() === ARTIFACTS_FILE) throw invalidTarget();
     const target = join(directory, leaf);
     const checkDestination = async () => {
       const { stat } = await this.requireDocument(root, doc);
-      await requireSafeDirectoryIfPresent(root, directory);
+      await importDestination(root, doc, folder);
       const existing = await fs.lstat(target).catch(err => {
         if (!isNotFound(err)) throw err;
         return null;
@@ -332,10 +461,8 @@ export class AssetManager {
     const bytes = Buffer.from(payload.bytes);
     const detected = detectImportedFile(payload.name, payload.mimeType);
 
-    const directoryPath = companionPath(payload.docPath);
-    const directoryAbs = resolveInside(projectRoot, directoryPath);
+    const directoryAbs = await importDestination(projectRoot, payload.docPath, payload.folder);
     const directoryExisted = await pathExists(directoryAbs);
-    await requireSafeDirectoryIfPresent(projectRoot, directoryAbs);
     await fs.mkdir(directoryAbs, { recursive: true });
 
     const stem = sanitizeStem(payload.name);
@@ -444,6 +571,15 @@ async function safeChild(root: string, child: string): Promise<string> {
   return path;
 }
 
+async function importDestination(root: string, doc: string, folder = ''): Promise<string> {
+  const directory = resolveInside(root, companionPath(doc));
+  await requireSafeDirectoryIfPresent(root, directory);
+  if (folder === '') return directory;
+  const target = await safeChild(directory, folder);
+  if (!(await fs.lstat(target)).isDirectory()) throw invalidTarget();
+  return target;
+}
+
 async function readManifest(directory: string): Promise<string> {
   const file = join(directory, ARTIFACTS_FILE);
   try {
@@ -455,19 +591,27 @@ async function readManifest(directory: string): Promise<string> {
   }
 }
 
+function manifestRevision(raw: string): string {
+  return createHash('sha256').update(raw).digest('hex');
+}
+
+function listChanged(): AssetError {
+  return new AssetError('WriteFailed', mainT('error.artifactListChanged'));
+}
+
 async function saveManifest(directory: string, before: string, after: string): Promise<void> {
   await writeFileAtomic(join(directory, ARTIFACTS_FILE), after, {
     validateBeforeReplace: async () => {
-      if (await readManifest(directory) !== before) throw new Error('Artifact list changed. Refresh and retry.');
+      if (await readManifest(directory) !== before) throw listChanged();
     },
   });
 }
 
 function collectReferences(projectRoot: string, docPath: string, markdown: string): AssetReference[] {
   if (docFormatOf(docPath) === 'html') {
-    return extractHtmlReferences(markdown).flatMap(({ source, kind }) => {
+    return extractHtmlReferences(markdown, true).flatMap(({ source, kind, offset = 0 }) => {
       const target = resolveMarkdownTarget(projectRoot, docPath, source);
-      return target ? [{ source, kind, target }] : [];
+      return target ? [{ source, kind, target, offset }] : [];
     });
   }
   let tree: MarkdownNode;
@@ -500,7 +644,7 @@ function collectReferences(projectRoot: string, docPath: string, markdown: strin
     }
     if (!source) return;
     const target = resolveMarkdownTarget(projectRoot, docPath, source);
-    if (target) references.push({ source, kind, target });
+    if (target) references.push({ source, kind, target, offset: node.position?.start?.offset ?? 0 });
   });
   return references;
 }

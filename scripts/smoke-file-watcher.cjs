@@ -60,18 +60,25 @@ exports.verify = async (contents, { project }) => {
   await until(() => countIs(2), 'second asset updates badge');
   put('dist/release/preview.html', '<p>preview</p>');
   put(assetsPath + '/artifacts.txt', '# Deliverables\ndist/release\n');
-  await until(() => countIs(3), 'external association updates badge');
+  await until(() => countIs(1), 'badge prioritizes the new artifact');
+  await until(() => evaluate(() => document.querySelector('[data-tab="resources"][aria-selected="true"]') &&
+    document.querySelector('[data-tab="artifacts"] .asset-count')?.textContent === '1'), 'external edit keeps active tab');
+  await evaluate(() => document.querySelector('[data-tab="artifacts"]').click());
   await until(() => evaluate(() => Boolean(document.querySelector('[role="dialog"] [aria-label="dist/release"]'))), 'external association updates panel');
   await evaluate(() => document.querySelector('[role="dialog"] [aria-label="dist/release"]').click());
   await until(() => evaluate(() => document.querySelector('[role="dialog"]')?.textContent.includes('preview.html')), 'artifact folder expands');
-  await until(() => countIs(3), 'expanding leaves the top-level count unchanged');
+  await until(() => countIs(1), 'expanding leaves the top-level count unchanged');
+  put('dist/release/extra.txt', 'new child without a manifest edit');
+  await until(() => evaluate(() => document.querySelector('[role="dialog"]')?.textContent.includes('extra.txt')),
+    'reconciliation refreshes the open folder without a manifest change');
   // This directory is created above, strictly below the isolated fixture project.
   rmSync(join(project, assetsPath), { recursive: true, force: true });
   await until(() => countIs(0), 'asset directory removal clears badge');
   await until(() => evaluate(() => {
     const panel = document.querySelector('[role="dialog"]');
-    return panel && !panel.querySelector('[aria-label="first.txt"], [aria-label="second.txt"], [aria-label="dist/release"]');
+    return panel && !panel.querySelector('.asset-breadcrumbs, .asset-row');
   }), 'asset directory removal clears panel');
+  await evaluate(() => document.querySelector('[data-tab="resources"]').click());
 
   // Drop only the filesystem push channel; reads and every other IPC stay real.
   // A visible, non-activating smoke window exercises the ordinary periodic path.

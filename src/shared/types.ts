@@ -557,6 +557,7 @@ export interface PathListEntry {
   /** Trimmed path from artifacts.txt or quick-access.txt. */
   storedPath: string;
   size?: number;
+  modifiedAt?: number;
   /** Resolved OS path; null when this platform cannot interpret the line. */
   absolutePath: string | null;
   name: string;
@@ -1653,8 +1654,11 @@ export interface IrisAgentAttachmentData {
 export type AssetKind = 'image' | 'attachment' | 'directory';
 
 export interface ArtifactEntry {
-  /** The path as stored in the document's artifacts.txt. */
+  /** Manifest spelling at the root, path relative to the registered folder below it. */
   path: string;
+  /** Canonical absolute target for comparing aliases and copying paths. */
+  absolutePath?: string;
+  modifiedAt?: number;
   name: string;
   kind: PathListKind | null;
   origin?: 'resource' | 'document' | 'project' | 'outside';
@@ -1668,6 +1672,8 @@ export interface ArtifactEntry {
 export interface AssetEntry {
   /** Project-relative path inside the document companion directory. */
   path: string;
+  absolutePath: string;
+  modifiedAt?: number;
   /** Markdown URL for the internal companion file. */
   markdownUrl: string;
   name: string;
@@ -1694,12 +1700,41 @@ export interface AssetInventory {
   docPath: string;
   /** Project-relative companion directory, whether or not it exists yet. */
   directoryPath: string;
+  directoryExists: boolean;
+  /** Hash of the exact list contents, including comments and duplicate spellings. */
+  revision: string;
+  /** Positions in the LF-normalized source, including the frontmatter. */
+  references: Array<{ absolutePath: string; offset: number }>;
+  sourceRevision: string;
   assets: AssetEntry[];
   artifacts: ArtifactEntry[];
 }
 
+export type ArtifactChange =
+  | { kind: 'register' | 'remove'; paths: string[] }
+  | { kind: 'replace'; path: string; targetPath: string }
+  | { kind: 'undo'; token: string };
+
+export interface ArtifactEdit {
+  docPath: string;
+  revision: string;
+  change: ArtifactChange;
+}
+
+export interface ArtifactEditResult {
+  changed: number;
+  undoToken?: string;
+}
+
+export interface AssetImage {
+  bytes: Uint8Array;
+  mimeType: string;
+}
+
 export interface AssetImportPayload {
   docPath: string;
+  /** Existing subdirectory relative to the document's own companion directory. */
+  folder?: string;
   name: string;
   mimeType: string;
   bytes: Uint8Array;

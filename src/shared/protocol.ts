@@ -147,10 +147,12 @@ export const CHANNELS = {
    *  import/trash are human editing gestures routed through the CPU. */
   ASSET_LIST: 'asset:list',
   ASSET_FOLDER: 'asset:folder',
+  ASSET_IMAGE: 'asset:image',
   ASSET_CREATE_FOLDER: 'asset:create-folder',
   ASSET_COUNT: 'asset:count',
   ASSET_IMPORT: 'asset:import',
   ARTIFACT_ADD: 'artifact:add',
+  ARTIFACT_EDIT: 'artifact:edit',
   ARTIFACT_REMOVE: 'artifact:remove',
   ARTIFACT_OPEN: 'artifact:open',
   ARTIFACT_REVEAL: 'artifact:reveal',

@@ -16,14 +16,15 @@ const docPath = '.iris/default/issue/测试 文档.md';
 const directory = '.iris/default/issue/测试 文档.assets';
 const scope = { root: 'E:/audit', generation: 7 };
 
-let useAssetCount: typeof import('./use-asset-count').useAssetCount;
+let source: typeof import('./use-asset-count');
 let root: Root;
 let host: HTMLDivElement;
 let listener: ((event: FsIrisChangedEvent) => void) | null;
 let renders: Array<number | null>;
 
 function Probe({ path, enabled }: { path: string; enabled?: boolean }): null {
-  renders.push(useAssetCount(path, enabled));
+  const { inventory } = source.useAssetInventory(path, enabled);
+  renders.push(inventory ? source.assetCounts(inventory).badge : null);
   return null;
 }
 
@@ -54,7 +55,7 @@ async function mount(props: { path: string; enabled?: boolean }): Promise<void> 
 }
 
 beforeAll(async () => {
-  ({ useAssetCount } = await import('./use-asset-count'));
+  source = await import('./use-asset-count');
 });
 
 beforeEach(() => {
@@ -89,13 +90,13 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-describe('useAssetCount', () => {
-  it('counts internal files plus artifacts.txt associations', async () => {
+describe('useAssetInventory', () => {
+  it('prioritizes registered targets over resource counts, even when the two overlap', async () => {
     mocks.invoke.mockResolvedValue(inventory(2, 1));
     await mount({ path: docPath });
 
     expect(mocks.invoke).toHaveBeenCalledWith(CHANNELS.ASSET_LIST, expect.objectContaining({ docPath }));
-    expect(renders.at(-1)).toBe(3);
+    expect(renders.at(-1)).toBe(1);
   });
 
   it('refreshes when the document or its companion directory changes', async () => {
@@ -107,7 +108,7 @@ describe('useAssetCount', () => {
       listener?.(changed(`${directory}/新图.png`));
     });
     expect(mocks.invoke).toHaveBeenCalledTimes(2);
-    expect(renders.at(-1)).toBe(4);
+    expect(renders.at(-1)).toBe(2);
   });
 
   it('ignores changes elsewhere in the project', async () => {
@@ -143,7 +144,7 @@ describe('useAssetCount', () => {
     mocks.invoke.mockResolvedValueOnce(inventory(0, 0)).mockResolvedValueOnce(inventory(1, 2));
     await mount({ path: docPath });
     await act(async () => listener?.(event));
-    expect(renders.at(-1)).toBe(3);
+    expect(renders.at(-1)).toBe(2);
   });
 
   it('does not let a slow initial inventory overwrite a newer watcher result', async () => {
@@ -151,9 +152,9 @@ describe('useAssetCount', () => {
     mocks.invoke.mockReturnValueOnce(initial.promise).mockResolvedValueOnce(inventory(3, 1));
     await mount({ path: docPath });
     await act(async () => listener?.(changed(`${directory}/artifacts.txt`)));
-    expect(renders.at(-1)).toBe(4);
+    expect(renders.at(-1)).toBe(1);
     await act(async () => initial.resolve(inventory(0, 0)));
-    expect(renders.at(-1)).toBe(4);
+    expect(renders.at(-1)).toBe(1);
   });
 
   it('does not let an old read failure hide a newer count', async () => {
@@ -172,9 +173,9 @@ describe('useAssetCount', () => {
     const next = { root: 'E:/another', generation: 8 };
     await act(async () => projectScopeState.set(next));
     expect(mocks.invoke).toHaveBeenLastCalledWith(CHANNELS.ASSET_LIST, { docPath, expectedScope: next });
-    expect(renders.at(-1)).toBe(3);
+    expect(renders.at(-1)).toBe(1);
     await act(async () => initial.resolve(inventory(0, 0)));
-    expect(renders.at(-1)).toBe(3);
+    expect(renders.at(-1)).toBe(1);
   });
 
   it('ignores events from a previous project generation or different root', async () => {
@@ -191,7 +192,7 @@ describe('useAssetCount', () => {
     mocks.invoke.mockResolvedValueOnce(inventory(0, 0)).mockResolvedValueOnce(inventory(2, 1));
     await mount({ path: docPath });
     await act(async () => reconcileProjections());
-    expect(renders.at(-1)).toBe(3);
+    expect(renders.at(-1)).toBe(1);
     await mount({ path: docPath, enabled: false });
     await act(async () => reconcileProjections());
     expect(mocks.invoke).toHaveBeenCalledTimes(2);
