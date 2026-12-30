@@ -52,7 +52,7 @@ exports.verify = async (contents, { project }) => {
   const openButton = path => panel + button(path) + ' ~ button[data-action="open-default"]';
   const openWithDefault = async (selector, path) => {
     const count = openedPaths.length;
-    await click(selector);
+    await (typeof selector === 'function' ? selector() : click(selector));
     await until('default app receives ' + path, async () =>
       openedPaths.length > count && !(await visible('.asset-panel button.asset-target:disabled')));
     assert.deepEqual(openedPaths.slice(count), [join(project, path)]);
@@ -80,7 +80,8 @@ exports.verify = async (contents, { project }) => {
   await click(clip);
   await until('opens on registered artifacts', () => visible(panel + button('dist/release')));
   await openWithDefault(openButton('dist/release'), 'dist/release');
-  await openWithDefault(openButton(report), report);
+  assert.equal(await visible(openButton(report)), false, 'Iris documents keep the default app in the menu');
+  await openWithDefault(() => itemAction(report, 'open-default'), report);
   await click(panel + button('dist/release'));
   await until('project folder', () => visible(panel + button('app.txt')));
   await openWithDefault(panel + button('app.txt'), 'dist/release/app.txt');

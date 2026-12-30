@@ -104,8 +104,10 @@ function Panel({ docPath, documentTitle, source, trigger, onOpenChange }: AssetP
   const artifacts = tab === 'artifacts';
   const allOwned = !!owned && count === owned;
   const showOrigin = artifacts && !folder && (!allOwned || rows.some(row => row.parent !== ''));
-  const footer = !artifacts ? t('assets.owned') : !owned ? t('assets.pointers') :
-    t(allOwned ? 'assets.ownedOnly' : 'assets.ownedSome', { count: owned });
+  // Ownership notes matter while choosing what to change, or when one list mixes
+  // owned copies with pointers. Otherwise the space goes back to the list.
+  const footer = selection !== null ? (artifacts ? t('assets.pointers') : t('assets.owned')) :
+    artifacts && owned && !allOwned ? t('assets.ownedSome', { count: owned }) : null;
   const issue = error || sub?.error;
   const openSearch = () => {
     setSearching(true);
@@ -204,7 +206,8 @@ function Panel({ docPath, documentTitle, source, trigger, onOpenChange }: AssetP
           {t('assets.limited', { shown: sub.listing.children.length, total: sub.listing.total })}
         </div>}
       </div>
-      <footer className="asset-footer" aria-live="polite">
+      <footer className="asset-footer" aria-live="polite"
+        data-empty={!busy && !(notice && !prompt) && !browser.lostFolder && !footer}>
         {busy ? <><Loader2 className="animate-spin" />{t('assets.working')}</> :
           notice && !prompt ? <>
             {notice.error ? <CircleAlert className="asset-warning" /> : <Check />}
@@ -222,7 +225,7 @@ function Panel({ docPath, documentTitle, source, trigger, onOpenChange }: AssetP
           </> : browser.lostFolder ? <>
             <Info /><span>{t('assets.removedFolder')}</span>
             <button type="button" onClick={() => browser.setLostFolder(false)} aria-label={t('assets.dismiss')}><X /></button>
-          </> : <><Info /><span>{footer}</span></>}
+          </> : footer && <><Info /><span>{footer}</span></>}
       </footer>
       {prompt && <AssetPrompt actions={actions} />}
       {preview && <ImagePreview images={images} id={preview} busy={busy}

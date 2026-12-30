@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ArtifactEntry, AssetInventory } from '@shared/types';
-import { assetRows, formatBytes, matchesSearch, primaryAction, resourceEntries } from '@renderer/components/doc/assets/model';
+import { assetRows, formatBytes, matchesSearch, primaryAction, resourceEntries, systemAction } from '@renderer/components/doc/assets/model';
 
 const docPath = '.iris/default/issue/build.md';
 const directoryPath = '.iris/default/issue/build.assets';
@@ -69,6 +69,16 @@ describe('asset view model', () => {
   it('does not offer missing files to the operating system', () => {
     const files = [{ ...image, exists: false }, { ...image, exists: false, absolutePath: 'E:\\missing.txt' }];
     expect(assetRows(inventory, files, null, []).map(primaryAction)).toEqual(['jump', 'unavailable']);
+  });
+
+  it('keeps one system action per item and leaves Iris documents to the menu', () => {
+    const exe = { ...image, name: 'setup.exe', path: 'dist/setup.exe', origin: 'project' as const };
+    const entries = [entry, image, { ...image, name: 'a.pdf', path: 'a.pdf' }, exe,
+      { ...image, name: 'Readme.md', origin: 'document' as const }, { ...exe, exists: false, error: 'missing' as const }];
+    const rows = assetRows({ ...inventory, artifacts: entries }, entries, null, []);
+    expect(rows.map(systemAction)).toEqual(['openFolder', 'open', 'open', 'run', null, 'repair']);
+    const unregistered = assetRows({ ...inventory, artifacts: [] }, [{ ...image, exists: false }], null, []);
+    expect(unregistered.map(systemAction)).toEqual([null]);
   });
 
   it('formats bytes without implying a size for folders', () => {

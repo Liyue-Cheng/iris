@@ -88,6 +88,17 @@ export function matchesSearch(row: AssetRow, search: string): boolean {
     value?.toLowerCase().replaceAll('\\', '/').includes(needle));
 }
 
+/** The single right-hand slot: hand the item to the operating system, or fix
+ *  its registration. Iris documents keep this in the menu, since reading them
+ *  in Iris is the common case. */
+export type SystemAction = 'open' | 'openFolder' | 'run' | 'repair';
+export function systemAction(row: AssetRow): SystemAction | null {
+  if (!row.entry.exists) return row.registration ? 'repair' : null;
+  if (row.entry.origin === 'document') return null;
+  if (row.entry.kind === 'directory') return 'openFolder';
+  return row.executable ? 'run' : 'open';
+}
+
 export function primaryAction(row: AssetRow) {
   if (!row.entry.exists) return row.registration ? 'repair' : row.references.length ? 'jump' : 'unavailable';
   if (row.entry.kind === 'directory') return 'enter';

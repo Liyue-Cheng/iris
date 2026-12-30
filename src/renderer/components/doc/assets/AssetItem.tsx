@@ -1,7 +1,7 @@
 import { useId, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  CircleAlert, Copy, Ellipsis, File, FileArchive, FileCode2, FileText,
+  BookOpen, ChevronRight, CircleAlert, Copy, Ellipsis, Eye, ExternalLink, File, FileArchive, FileCode2, FileText,
   Folder, FolderSearch, Link2, Package, PackageMinus, PackagePlus, ScanText,
   Square, SquareCheck, SquareCheckBig, Wrench,
 } from 'lucide-react';
@@ -13,7 +13,7 @@ import {
 import { AssetImage } from './ImagePreview';
 import { AssetHint } from './AssetHint';
 import { AssetOpenButton } from './AssetOpenButton';
-import { type AssetRow, formatBytes, primaryAction } from './model';
+import { type AssetRow, formatBytes, primaryAction, systemAction } from './model';
 
 export type RowAction = ReturnType<typeof primaryAction> | 'copyPath' | 'copyLink' | 'register' | 'remove' | 'select';
 export type ActOnRow = (row: AssetRow, action: RowAction, offset?: number) => void;
@@ -30,6 +30,13 @@ function Icon({ row }: { row: AssetRow }) {
   return <span className={`asset-icon asset-${tone}`}><Icon /></span>;
 }
 
+/** Shown beside the name on hover or focus, so clicking the name is predictable
+ *  without a separate column of text actions. */
+const cues = {
+  preview: Eye, enter: ChevronRight, view: BookOpen, reveal: FolderSearch,
+  open: ExternalLink, repair: Wrench, jump: ScanText, unavailable: null,
+} as const;
+
 function MoreMenu({ row, act, busy }: { row: AssetRow; act: ActOnRow; busy: boolean }) {
   const { t } = useTranslation();
   const { entry, references, registration } = row;
@@ -39,6 +46,10 @@ function MoreMenu({ row, act, busy }: { row: AssetRow; act: ActOnRow; busy: bool
       <Ellipsis />
     </DropdownMenuTrigger>
     <DropdownMenuContent className="asset-menu" align="end" collisionPadding={10}>
+      {entry.exists && entry.origin === 'document' && <DropdownMenuItem data-action="open-default"
+        onSelect={() => act(row, 'open')}>
+        <ExternalLink />{t('common.openDefault')}
+      </DropdownMenuItem>}
       {entry.exists && <DropdownMenuItem onSelect={() => act(row, 'reveal')}>
         <FolderSearch />{t('assets.reveal')}
       </DropdownMenuItem>}
@@ -88,8 +99,9 @@ export function AssetItem({ row, showRegistration, showOrigin, selected, busy, a
   const { entry, references, registration } = row;
   const nameId = useId();
   const action = primaryAction(row);
-  const opensDirectly = action === 'open';
-  const label = opensDirectly ? t('common.openDefault') : t(`assets.${action}`);
+  const system = systemAction(row);
+  const label = action === 'open' ? t('common.openDefault') : t(`assets.${action}`);
+  const Cue = cues[action];
   const parent = row.document ? [
     row.document.workspace ?? t('assets.defaultWorkspace'), t(`assets.types.${row.document.type}`), row.document.section,
   ].filter(Boolean).join(' / ') : row.parent;
@@ -109,10 +121,9 @@ export function AssetItem({ row, showRegistration, showOrigin, selected, busy, a
   const normal = selected === null;
   const canOpen = normal && entry.exists;
   return <div className="asset-row" role="listitem" data-selected={selected} data-error={!entry.exists}
-    data-primary={action}>
+    data-primary={action} data-system={system ?? undefined}>
     <AssetHint text={details}>
       <button type="button" className="asset-target" aria-label={entry.path} aria-labelledby={nameId}
-        data-action={canOpen && opensDirectly ? 'open-default' : undefined}
         aria-keyshortcuts={canOpen ? 'Control+Enter Meta+Enter' : undefined}
         onKeyDown={event => {
           if (!canOpen || event.key !== 'Enter' || !(event.ctrlKey || event.metaKey)) return;
@@ -126,7 +137,10 @@ export function AssetItem({ row, showRegistration, showOrigin, selected, busy, a
         {!normal && <span className="asset-checkbox">{selected ? <SquareCheck /> : <Square />}</span>}
         <Icon row={row} />
         <span className="asset-text">
-          <span className="asset-name" id={nameId} dir="auto">{row.title}</span>
+          <span className="asset-title">
+            <span className="asset-name" id={nameId} dir="auto">{row.title}</span>
+            {normal && Cue && <Cue className="asset-cue" aria-hidden />}
+          </span>
           {meta && <span className="asset-meta">{meta}</span>}
         </span>
         <span className="asset-stats">
@@ -135,11 +149,11 @@ export function AssetItem({ row, showRegistration, showOrigin, selected, busy, a
           </span>}
           {entry.exists && entry.size !== null && <span className="asset-size">{formatBytes(entry.size)}</span>}
         </span>
-        {normal && (opensDirectly ? <AssetOpenButton row={row} busy={busy} /> :
-          <span className="asset-action">{label}</span>)}
       </button>
     </AssetHint>
-    {canOpen && !opensDirectly && <AssetOpenButton row={row} busy={busy} onOpen={() => act(row, 'open')} />}
+    {normal && (system ? <AssetOpenButton row={row} kind={system} busy={busy}
+      onClick={() => act(row, system === 'repair' ? 'repair' : 'open')} /> :
+      <span className="asset-launch asset-launch-empty" aria-hidden />)}
     {normal && <MoreMenu row={row} act={act} busy={busy} />}
   </div>;
 }

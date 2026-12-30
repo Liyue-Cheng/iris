@@ -38,7 +38,11 @@ async function thumbnail(source: Blob): Promise<Blob> {
   }
 }
 
-export function AssetImage({ row, full = false }: { row: AssetRow; full?: boolean }): JSX.Element {
+export function AssetImage({ row, full = false, onSize }: {
+  row: AssetRow;
+  full?: boolean;
+  onSize?: (width: number, height: number) => void;
+}): JSX.Element {
   const { t } = useTranslation();
   const host = useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = useState(full);
@@ -88,7 +92,8 @@ export function AssetImage({ row, full = false }: { row: AssetRow; full?: boolea
   }, [docPath, targetPath, childPath, row.entry.modifiedAt, row.entry.size, visible, full]);
 
   return <span className={full ? 'asset-full-image' : 'asset-icon asset-image'} ref={host}>
-    {url && !failed ? <img src={url} alt={full ? row.title : ''} draggable={false} onError={() => setFailed(true)} />
+    {url && !failed ? <img src={url} alt={full ? row.title : ''} draggable={false} onError={() => setFailed(true)}
+      onLoad={event => onSize?.(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)} />
       : full ? <span role="status">{failed ? t('assets.imageFailed') : t('assets.loading')}</span> : <ImageIcon />}
   </span>;
 }
@@ -104,6 +109,7 @@ export function ImagePreview({ images, id, onChange, onOpen, onReveal, busy, err
 }): JSX.Element | null {
   const { t } = useTranslation();
   const [zoomed, setZoomed] = useState(false);
+  const [size, setSize] = useState<{ id: string; width: number; height: number } | null>(null);
   const index = images.findIndex(row => row.id === id);
   const row = images[index];
   if (!row) return null;
@@ -128,11 +134,12 @@ export function ImagePreview({ images, id, onChange, onOpen, onReveal, busy, err
       <DialogTitle className="truncate text-sm">{row.title}</DialogTitle>
       <button type="button" className="asset-canvas" data-zoomed={zoomed}
         aria-label={zoomed ? t('assets.fit') : t('assets.actual')} onClick={() => setZoomed(!zoomed)}>
-        <AssetImage row={row} full key={id} />
+        <AssetImage row={row} full key={id} onSize={(width, height) => setSize({ id, width, height })} />
       </button>
       {error && <div className="asset-viewer-error" role="alert">{error}</div>}
       <div className="asset-viewer-tools">
-        <span>{formatBytes(row.entry.size)}</span>
+        <span>{[formatBytes(row.entry.size), size?.id === id && t('assets.dimensions', size)]
+          .filter(Boolean).join('  ·  ')}</span>
         <button type="button" disabled={images.length === 1} onClick={() => move(-1)} aria-label={t('assets.previous')}><ChevronLeft /></button>
         <span aria-live="polite">{index + 1} / {images.length}</span>
         <button type="button" disabled={images.length === 1} onClick={() => move(1)} aria-label={t('assets.next')}><ChevronRight /></button>
@@ -141,7 +148,7 @@ export function ImagePreview({ images, id, onChange, onOpen, onReveal, busy, err
             {zoomed ? <ZoomOut /> : <ZoomIn />}
           </button>
           <button type="button" onClick={() => onReveal(row)} aria-label={t('assets.reveal')}><FolderSearch /></button>
-          <AssetOpenButton row={row} busy={busy} onOpen={() => onOpen(row)} />
+          <AssetOpenButton row={row} kind="open" full busy={busy} onClick={() => onOpen(row)} />
         </div>
       </div>
     </DialogContent>

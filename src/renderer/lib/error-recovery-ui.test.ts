@@ -104,15 +104,15 @@ async function showAssetFiles() {
 it('opens PDFs from either tab, keeps the request local on error and allows retry', async () => {
   const { props, directoryPath, button } = await showAssetFiles();
   expect(host.querySelectorAll('[data-action="open-default"]')).toHaveLength(1);
-  expect(host.querySelector('[data-error="true"] .asset-launch')).toBeNull();
-  await act(async () => button('.asset-target[data-action="open-default"]').click());
+  expect(host.querySelector('[data-error="true"] .asset-launch')?.getAttribute('data-action')).toBe('repair');
+  await act(async () => button('[data-system="open"] .asset-target').click());
   expect(mocks.dispatch).toHaveBeenCalledWith('shell.open-artifact-path', {
     docPath: props.docPath, targetPath: 'dist/guide.pdf', childPath: '',
   });
   await act(async () => button('[data-tab="resources"]').click());
   await act(async () => button('[data-action="layout"]').click());
   mocks.dispatch.mockRejectedValueOnce(new Error('[shell:open-path] No association'));
-  const open = button('[data-grid="true"] .asset-target[data-action="open-default"]');
+  const open = button('[data-grid="true"] [data-system="open"] .asset-target');
   await act(async () => open.click());
   expect(mocks.dispatch).toHaveBeenLastCalledWith('shell.open-project-item', { path: directoryPath + '/guide.pdf' });
   expect(host.querySelector('.asset-footer')?.textContent).toContain('assets.openFailed');

@@ -177,11 +177,8 @@
   scrollbar-gutter: stable;
   scroll-padding: 6px;
 }
-.asset-items {
-  --launch-width: 120px;
-  --action-width: 76px;
-}
-.asset-items:lang(en) { --launch-width: 164px; --action-width: 94px; }
+.asset-items { --launch-width: 104px; }
+.asset-items:lang(en) { --launch-width: 116px; }
 .asset-row {
   display: flex;
   align-items: center;
@@ -232,7 +229,21 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.asset-title {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 6px;
+}
 .asset-name { font-weight: 550; }
+.asset-cue {
+  color: var(--asset-link);
+  opacity: 0;
+  transition: opacity 120ms;
+}
+.asset-panel .asset-cue { width: 14px; height: 14px; }
+.asset-target:is(:hover, :focus-visible) .asset-cue { opacity: 1; }
+.asset-target:hover .asset-name { color: var(--asset-link); }
 .asset-meta, .asset-stats, .asset-footer, .asset-limited {
   font-size: 12px;
   color: var(--asset-secondary);
@@ -242,6 +253,7 @@
   display: flex;
   flex: none;
   align-items: center;
+  margin-right: 10px;
   gap: 10px;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -257,40 +269,40 @@
 }
 .asset-tag:not(.asset-danger) { color: var(--asset-link); }
 .asset-tag svg { width: 13px; height: 13px; }
-.asset-action {
-  flex: none;
-  min-width: var(--action-width);
-  text-align: center;
-  font-weight: 500;
-  color: var(--asset-secondary);
-  white-space: nowrap;
-}
-.asset-items[data-grid="false"] .asset-target > .asset-launch { margin-left: calc(var(--action-width) + 8px); }
 .asset-row .asset-launch, .asset-viewer-tools .asset-launch {
   display: inline-flex;
   flex: none;
-  justify-content: center;
   align-items: center;
   gap: 6px;
   width: var(--launch-width, auto);
   height: 28px;
-  padding: 0 8px;
+  padding: 0 9px;
   border-radius: 6px;
-  color: var(--asset-link);
-  background: color-mix(in srgb, var(--primary) 8%, transparent);
+  color: var(--asset-secondary);
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
 }
 .asset-launch svg { width: 14px; height: 14px; }
 .asset-launch-short { display: none; }
-.asset-launch[data-action="run"] { color: var(--asset-secondary); background: transparent; }
-.asset-row .asset-launch:hover, .asset-target:hover .asset-launch, .asset-viewer-tools .asset-launch:hover {
+/* Always visible but quiet; the row being pointed at or focused gets the emphasis. */
+.asset-row:where(:hover, :focus-within, [data-selected="true"]) .asset-launch:not(.asset-launch-empty) {
+  color: var(--asset-link);
+  background: color-mix(in srgb, var(--primary) 9%, transparent);
+}
+.asset-row .asset-launch[data-kind="repair"] { color: var(--asset-danger); }
+.asset-row:where(:hover, :focus-within) .asset-launch[data-kind="repair"] {
+  color: var(--asset-danger);
+  background: color-mix(in srgb, var(--rp-love) 12%, transparent);
+}
+.asset-viewer-tools .asset-launch {
+  color: var(--asset-link);
+  background: color-mix(in srgb, var(--primary) 9%, transparent);
+}
+.asset-row .asset-launch:hover:not(:disabled), .asset-viewer-tools .asset-launch:hover:not(:disabled) {
   background: color-mix(in srgb, var(--primary) 18%, transparent);
   color: var(--foreground);
 }
-.asset-row[data-error="true"] .asset-action { color: var(--asset-danger); min-width: var(--launch-width); }
-.asset-target:hover .asset-action { text-decoration: underline; text-underline-offset: 3px; }
 .asset-items[data-detail="true"] .asset-target { min-height: 55px; }
 .asset-items[data-detail="true"] .asset-icon { width: 34px; height: 34px; }
 .asset-items:is([data-detail="true"], [data-grid="true"]) .asset-text {
@@ -321,6 +333,7 @@
   background: color-mix(in srgb, var(--background) 45%, var(--card));
   gap: 8px;
 }
+.asset-footer[data-empty="true"] { min-height: 0; padding: 0; border-top: 0; }
 .asset-footer > span { margin-right: auto; overflow-wrap: anywhere; max-height: 72px; overflow-y: auto; }
 .asset-footer button { flex-shrink: 0; }
 .asset-footer svg { width: 15px; height: 15px; }
@@ -333,7 +346,7 @@
   gap: 12px;
 }
 .asset-items[data-grid="true"] .asset-row {
-  --launch-width: 66px;
+  --launch-width: 68px;
   container: asset-card / inline-size;
   border: 1px solid var(--asset-line);
   border-radius: 9px;
@@ -354,12 +367,12 @@
 }
 .asset-items[data-grid="true"] .asset-icon svg { width: 28px; height: 28px; }
 .asset-items[data-grid="true"] .asset-text { grid-column: 1 / -1; align-self: start; }
-.asset-items[data-grid="true"] .asset-action { margin-right: 30px; min-width: 0; font-size: 12px; }
-.asset-items[data-grid="true"] .asset-row:not([data-error="true"]) .asset-action { margin-right: calc(var(--launch-width) + 36px); }
-.asset-items[data-grid="true"] button.asset-launch { position: absolute; bottom: 8px; right: 36px; }
-.asset-items[data-grid="true"] span.asset-launch { margin-right: 27px; }
+.asset-items[data-grid="true"] .asset-row[data-system] .asset-stats { margin-right: calc(var(--launch-width) + 30px); }
+.asset-items[data-grid="true"] .asset-launch { position: absolute; bottom: 8px; right: 36px; }
+.asset-items[data-grid="true"] .asset-launch-empty { display: none; }
 .asset-items[data-grid="true"] .asset-launch-full { display: none; }
 .asset-items[data-grid="true"] .asset-launch-short { display: inline; }
+.asset-items[data-grid="true"] .asset-cue { display: none; }
 .asset-items[data-grid="true"] .asset-more { position: absolute; bottom: 7px; right: 5px; }
 .asset-items[data-grid="true"] .asset-checkbox {
   position: absolute;
@@ -369,7 +382,8 @@
   padding: 3px;
   border-radius: 4px;
 }
-.asset-items[data-grid="true"] .asset-stats { gap: 4px; }
+.asset-items[data-grid="true"] .asset-stats { gap: 4px; margin-right: 30px; }
+.asset-items[data-grid="true"]:lang(en) .asset-row { --launch-width: 78px; }
 .asset-items[data-grid="true"] .asset-stats:has(.asset-tag) .asset-size { display: none; }
 .asset-items[data-grid="true"] .asset-size { text-align: left; min-width: 0; }
 
@@ -426,20 +440,9 @@
   .asset-viewer-tools .asset-launch-full { display: none; }
   .asset-viewer-tools .asset-launch-short { display: inline; }
 }
-/* Preserve the launch control and registration state on crowded cards.
-   The thumbnail and filename still trigger the in-app action. */
-@container asset-card (max-width: 280px) {
-  .asset-row:not([data-error="true"]):has(.asset-tag) .asset-action { display: none; }
-}
-@container asset-card (228px < width <= 280px) {
-  .asset-row:lang(en):is([data-primary="view"], [data-primary="reveal"]) .asset-size { display: none; }
-}
-@container asset-card (max-width: 228px) {
-  .asset-row:not([data-error="true"]) .asset-action { display: none; }
-}
 @container (max-width: 690px) {
-  .asset-items[data-grid="false"] { --launch-width: 66px; }
-  .asset-items[data-grid="false"] .asset-target > .asset-launch { margin-left: 0; }
+  .asset-items[data-grid="false"] { --launch-width: 68px; }
+  .asset-items[data-grid="false"]:lang(en) { --launch-width: 78px; }
   .asset-row .asset-launch-full { display: none; }
   .asset-row .asset-launch-short { display: inline; }
 }
@@ -452,7 +455,6 @@
   .asset-tabs button > svg, .asset-stats:has(.asset-tag) .asset-size { display: none; }
   .asset-text { flex-direction: column; align-items: stretch; gap: 1px; }
   .asset-meta { max-width: 100%; }
-  .asset-action { min-width: 64px; font-size: 12px; }
 }
 @container (max-width: 470px) {
   .asset-tools { padding: 0 8px; }
@@ -462,8 +464,9 @@
   .asset-heading:has(.asset-filter) .asset-filter { margin-left: auto; }
   .asset-primary span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .asset-items[data-grid="false"] .asset-size { display: none; }
-  .asset-items[data-grid="false"] .asset-row:not([data-error="true"]) .asset-action { display: none; }
-  .asset-action { min-width: 44px; }
+  .asset-items[data-grid="false"] { --launch-width: 34px; }
+  .asset-items[data-grid="false"] .asset-launch { padding: 0 10px; }
+  .asset-items[data-grid="false"] .asset-launch :is(.asset-launch-full, .asset-launch-short) { display: none; }
   .asset-tag svg { display: none; }
   .asset-breadcrumbs { padding-inline: 8px; gap: 2px; }
 }
