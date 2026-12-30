@@ -29,9 +29,9 @@ Iris 是一个以意图为中心的开发环境。每一件要做成的事都有
 
 Iris 不提供模型，也不取代 Claude Code、Codex 这些 Agent CLI。它们在 Iris 里运行，参与推进一件件具体的事；事情本身，以及围绕它积累下来的背景、判断和进展，留在项目里。
 
-> 当前源码版本：`0.1.20`。正式安装包仅面向 Windows x64。macOS 暂停发布，尚未完成真机测试；可下载版本以 [GitHub Releases](https://github.com/Liyue-Cheng/iris/releases) 为准。
+> 当前源码版本：`0.1.22`。正式安装包仅面向 Windows x64。macOS 暂停发布，尚未完成真机测试；可下载版本以 [GitHub Releases](https://github.com/Liyue-Cheng/iris/releases) 为准。
 
-![Iris 主界面：左栏是按栏目组织的意图，中间是一份 issue，右侧是正在推进它的终端](docs/images/readme-overview.png)
+![Iris 完整窗口，左栏选中「认识 Iris」，中间显示议题，右侧是 Codex 对项目的介绍](docs/images/readme-overview.png)
 
 ## 打开 Iris 时看到的是什么
 
@@ -86,7 +86,9 @@ AI 工具改变了由谁来推进意图；Iris 改变的是意图的记录与推
 
 **会话是薄的。** 一次会话内部可以很复杂，有大量上下文和工具调用，但它不承担长期的身份和连续性。值得保留的结论回到意图的记录里；会话可以结束，可以丢弃，可以换一个 Agent 重新开始，这件事仍然在原来的位置。一个意图下可以同时挂着多个会话，不同意图的会话各有归属，上下文不会混在一起；所有会话都关掉以后，事情本身也不会消失。
 
-![从一份 issue 启动 Agent：左边是文档，右边是推进它的终端](docs/images/readme-focused-session.gif)
+![从「认识 Iris」启动 Codex，提问「谈谈你对这个项目的理解」，查看回答](docs/images/readme-focused-session.gif)
+
+*从「认识 Iris」启动 Codex 后，Iris 会通过会话启动钩子传入当前议题。演示议题中附有 README 和源码节选。动图实录了 Codex 的交互界面，略去了等待时间。*
 
 ## 意图在时间中展开
 
@@ -131,6 +133,8 @@ status: Todo
 Agent 可以分担大量推进工作，但判断一件事有没有真正做成，仍然是人的事。终端安静了，AI 说完成了，测试跑绿了，都只是执行过程的一部分，不等于意图已经被满足。
 
 Iris 让审查有固定的位置：回到对应的 issue，对照原始目标、约束、当前方案和验证证据，判断这件事究竟走到了哪里。需要人确认、验证或决定的事项，写进活跃 issue 的复选框，未勾选项就会汇总到当前工作区的 **Todo** 面板；在面板里勾选，会写回源文档的对应行。
+
+![快速访问展开 src 目录，待办面板按议题汇总未勾选的任务](docs/images/readme-todo.png)
 
 左栏的会话状态点显示每个终端是在输出、已经安静（可能在等你回复），还是已经退出。你可以离开一件事去处理另一件，在需要注意的时候再回来。
 
@@ -249,6 +253,8 @@ issue 的状态有 `Todo`、`In Progress`、`In Review`、`Blocked`、`On Hold`�
 
 **资源与产物**。文档拥有同名 `.assets/` 目录中的文件和子目录。导入文件夹会复制整棵目录树。`<name>.assets/artifacts.txt` 记录本次待查看或验收的文件和目录，可登记自己的预览资源、其他 Iris 文档和 `.iris/` 以外的输出。登记不改变归属。删除文档时资源随文档移入回收站，其他目标保留。要独立保留的成果请输出在 `.iris/` 外。
 
+![「认识 Iris」的资源与产物面板列出项目导览、中英文 README 和源码目录](docs/images/readme-assets.png)
+
 **快速访问**。每个工作区的 `quick-access.txt` 可固定常用文件与目录。两份清单均一行一个路径，支持空行和整行 `#` 注释。项目内相对项目根目录填写，如 `dist/app.zip`。项目外使用绝对路径。Markdown 与 HTML 正文仍以文档目录为基准，如 `.iris/default/issue/build.md` 中的同一文件写为 `../../../dist/app.zip`。
 
 旧项目升级时，先按工作区目录解析 `external.txt`，按所属文档目录解析 `links.txt`。再按新规则把常用入口写入 `quick-access.txt`，把待验收成果写入 `artifacts.txt`，临时参考资料留在正文。遇到缺失或用途不明的条目，先保留原清单并逐项核对。Iris 只读取新清单，不会自动猜测旧路径基准。
@@ -265,7 +271,14 @@ issue 的状态有 `Todo`、`In Progress`、`In Review`、`Blocked`、`On Hold`�
 - **中间：记录。** 单文档视图把 frontmatter 和正文分开，正文使用所见即所得的 Markdown 编辑器，支持 GFM、LaTeX、代码高亮、Mermaid、图片上传，也可以切到源码模式。不同类型有各自的集合视图：issue 可以筛选、分组、排序，Todo 汇总待办，report 按时间线排列。
 - **右侧：推进。** 连接本地真实 PTY 的终端，不是聊天记录。一个文档或工作区可以有多个会话；支持搜索、剪贴板、拖入文件和文档，重新挂载时从快照恢复终端画面。
 
-![issue 集合视图：按状态筛选、分组和排序](docs/images/readme-issue-panel.png)
+![按状态分组浏览活跃议题，右侧查看选中议题的正文](docs/images/readme-issue-panel.png)
+
+<details>
+<summary>查看 Markdown 编辑器中的格式工具栏、表格和任务清单</summary>
+
+![在可视化编辑器中选中标题，浮动工具栏显示文字格式和链接操作](docs/images/readme-editor.png)
+
+</details>
 
 ### 会话与上下文
 
@@ -279,7 +292,15 @@ FOCUS_DOC=.iris/default/issue/2026-08-08-fix-auth.md
 
 默认的启动器包括 Claude Code、Codex、Antigravity（`agy`）、DeepSeek Harness 和普通终端，都可以编辑。经你确认后，Iris 可以为 Claude Code、Codex、Antigravity CLI、Qwen Code 和 Cursor CLI 配置 SessionStart hook，在会话开始时注入当前文档快照或工作区路径；超过 32 KiB 的文档只提供读取指引。不支持 hook 的 CLI 仍可以读取环境变量和项目说明。
 
+![同一议题关联 Codex 和普通终端，右上角菜单可切换会话](docs/images/readme-sessions.png)
+
 文档被外部删除时，仍在运行的终端会移到所属工作区下，并标出警告。终端会话能跨界面切换和渲染进程重载继续存在。替换该窗口的项目、关闭窗口或退出应用都会结束相应的 PTY 进程。
+
+### 快捷命令
+
+把预览服务加到左栏快捷命令，选择 Iris 终端和「停止上一次并重新运行」。再次点击同一个按钮时，确认框会列出将要停止的命令。下图中两次都选择「仅运行一次」，第二次启动后可看到新的端口。
+
+![点击左栏快捷命令启动本地预览服务，再次点击并确认重启](docs/images/readme-restart.gif)
 
 ### 文件变化即界面变化
 
