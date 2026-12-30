@@ -4,7 +4,7 @@ const { mkdirSync, readFileSync, writeFileSync, existsSync } = require('node:fs'
 const { join } = require('node:path');
 const assert = require('node:assert/strict');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const dev = { id: 'dev', description: '启动开发服务器', icon: 'play', command: 'npm run dev', terminal: 'iris' };
+const dev = { description: '启动开发服务器', icon: 'play', command: 'npm run dev', terminal: 'iris' };
 
 exports.prepare = profile => {
   const project = join(profile, 'project');
@@ -60,7 +60,7 @@ exports.verify = async (contents, { project, settings }) => {
   const config = load();
   const started = join(project, 'started');
   const runs = () => existsSync(started) ? readFileSync(started, 'utf8').trim().split('\n').map(Number) : [];
-  const build = { id: 'build', description: '编译版本', icon: 'rocket', command: 'npm run build', terminal: 'iris' };
+  const build = { description: '编译版本', icon: 'rocket', command: 'npm run build', terminal: 'iris' };
   const stop = () => writeFileSync(join(project, 'finish'), '');
   // The test project starts without managed entry files. Accept the normal
   // projection prompt only inside this isolated test profile.
@@ -69,9 +69,14 @@ exports.verify = async (contents, { project, settings }) => {
   await until(() => existsSync(entry) && readFileSync(entry, 'utf8').includes('toolbar.actions'), 'protocol projection');
   await sleep(400);
   Object.assign(config, load());
+  const initialId = config.toolbar.actions[0].id;
+  assert.match(initialId, /^[a-z0-9-]{1,64}$/);
   config.toolbar.actions.push(build);
   writeFileSync(settings, JSON.stringify(config));
   await until(() => evaluate(() => !!document.querySelector('[aria-label="编译版本"]')), 'external edit');
+  const buildId = load().toolbar.actions[1].id;
+  assert.match(buildId, /^[a-z0-9-]{1,64}$/);
+  assert.notEqual(buildId, initialId);
   assert.deepEqual(runs(), []);
   await evaluate(() => document.querySelector('.lucide-cog').closest('button').click());
   await click('左栏快捷命令', 'Toolbar commands');
@@ -84,8 +89,8 @@ exports.verify = async (contents, { project, settings }) => {
   await click('停止上一次并重新运行', 'Stop and restart');
   await until(() => load().toolbar.actions[0].onRepeat === 'restart', 'save restart');
   const { id } = load().toolbar.actions[0];
-  assert.ok(id);
-  assert.deepEqual(load().toolbar.actions[1], build);
+  assert.equal(id, initialId);
+  assert.deepEqual(load().toolbar.actions[1], { ...build, id: buildId });
   await sleep(600);
   assert.ok(await evaluate(() => [...document.querySelectorAll('[role="radiogroup"]')]
     .every(el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right < innerWidth)));

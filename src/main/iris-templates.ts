@@ -16,7 +16,7 @@ export const PROJECT_BLOCK_TAG = 'iris-project';
 
 /** The standalone file has its own release history. Only the short prose
  * pointer in SOFTWARE_PROMPT_TEMPLATE is included in agent entry files. */
-export const SETTINGS_PROTOCOL_VERSION = 2;
+export const SETTINGS_PROTOCOL_VERSION = 3;
 export const SETTINGS_PROTOCOL_TEMPLATE = `# Iris project settings
 
 This guide applies to the project root's \`.iris/settings.json\`. The file is standard JSON shared by the project's workspaces. Resolve all paths here from the project root.
@@ -35,7 +35,6 @@ This guide applies to the project root's \`.iris/settings.json\`. The file is st
 
 \`\`\`json
 {
-  "id": "dev-server",
   "icon": "play",
   "description": "Start dev server",
   "command": "npm run dev",
@@ -44,13 +43,22 @@ This guide applies to the project root's \`.iris/settings.json\`. The file is st
 }
 \`\`\`
 
-- Every entry needs an \`id\` that is unique within this project. Use 1–64 lowercase ASCII letters, digits or hyphens.
+- Omit \`id\` on new entries. Preserve existing IDs when editing or reordering. Iris assigns IDs to new entries and replaces missing, invalid or duplicated IDs. Valid IDs are unique within a project and use 1–64 lowercase ASCII letters, digits or hyphens.
 - \`icon\` is an available Lucide name such as \`play\` or \`rocket\`. Use a nonempty \`description\` in the user's language (up to 160 characters) and a nonempty \`command\` (up to 4096 characters).
 - Default to \`terminal\` set to \`iris\` and \`onRepeat\` set to \`new\`. Use \`restart\` for requested restarts or clearly single-instance foreground services. Restart replaces only the previous managed run of this button. For \`system\`, omit \`onRepeat\`.
 
 4. Recheck the latest file before saving. Merge concurrent edits carefully or report a conflict. Verify the saved JSON, the intended changes and the preservation of all unrelated data. Tell the user what changed and what remains unverified.`;
 
 export const SETTINGS_PROTOCOL_CHANGELOG: readonly ProtocolRelease[] = [
+  {
+    version: 3,
+    minApp: '0.1.22',
+    sha: 'c018f5512682',
+    summary: {
+      en: 'Iris assigns and repairs toolbar command IDs automatically.',
+      zh: 'Iris 自动生成和修复快捷命令 ID。',
+    },
+  },
   {
     version: 2,
     minApp: '0.1.21',
