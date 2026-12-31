@@ -1,4 +1,4 @@
-<!-- iris-settings-protocol version="2" sha="497290481063" -->
+<!-- iris-settings-protocol version="3" sha="c018f5512682" -->
 
 # Iris project settings
 
@@ -18,7 +18,6 @@ This guide applies to the project root's `.iris/settings.json`. The file is stan
 
 ```json
 {
-  "id": "dev-server",
   "icon": "play",
   "description": "Start dev server",
   "command": "npm run dev",
@@ -27,7 +26,7 @@ This guide applies to the project root's `.iris/settings.json`. The file is stan
 }
 ```
 
-- Every entry needs an `id` that is unique within this project. Use 1–64 lowercase ASCII letters, digits or hyphens.
+- Omit `id` on new entries. Preserve existing IDs when editing or reordering. Iris assigns IDs to new entries and replaces missing, invalid or duplicated IDs. Valid IDs are unique within a project and use 1–64 lowercase ASCII letters, digits or hyphens.
 - `icon` is an available Lucide name such as `play` or `rocket`. Use a nonempty `description` in the user's language (up to 160 characters) and a nonempty `command` (up to 4096 characters).
 - Default to `terminal` set to `iris` and `onRepeat` set to `new`. Use `restart` for requested restarts or clearly single-instance foreground services. Restart replaces only the previous managed run of this button. For `system`, omit `onRepeat`.
 

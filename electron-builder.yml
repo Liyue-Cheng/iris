@@ -17,11 +17,9 @@ publish:
 electronUpdaterCompatibility: '>=6.8.11'
 copyright: Copyright (c) 2026 程璃月
 
+# Local Macs may opt into a Spotlight-excluded build root. CI keeps dist/release.
+extends: file:./scripts/build-output.mjs
 directories:
-  # dist/ 在 .gitignore 内。输出按版本号分目录；重打同一版本前由
-  # scripts/clean-release.mjs 先带重试地清掉该目录，避免复用目录里被占用的
-  # win-unpacked\Iris.exe 让 electron-builder 无限重试而「卡住」。
-  output: dist/release/${version}
   buildResources: build
 
 files:

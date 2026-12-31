@@ -49,6 +49,7 @@
     "test": "vitest run",
     "test:terminal": "node scripts/terminal-compat/run.mjs",
     "smoke:terminal": "node scripts/terminal-compat/run.mjs --suite electron",
+    "release:mac": "node scripts/release-macos.mjs",
     "verify": "node scripts/verify.mjs",
     "test:watch": "vitest",
     "dist": "npm run build && npm run metadata:check && npm run licenses:check && node scripts/clean-release.mjs && electron-builder --publish never"

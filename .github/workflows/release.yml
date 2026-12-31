@@ -6,8 +6,17 @@ on:
         description: Existing version tag (vX.Y.Z) on main
         required: true
         type: string
+      platforms:
+        description: Release targets
+        type: choice
+        options: [windows, windows-macos]
+        default: windows
+      record:
+        description: Leave empty for preparation. For dual publish enter reviewRun:attempt
+        type: string
+        default: ''
       publish:
-        description: Publish after all checks (false keeps Actions artifacts only)
+        description: Publish after checks (dual requires an approved review record)
         default: false
         type: boolean
 permissions:
@@ -20,6 +29,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     outputs:
+      stage: ${{ steps.source.outputs.stage }}
       sha: ${{ steps.source.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
@@ -28,16 +38,38 @@ jobs:
       - name: Lock release source
         id: source
         env:
+          PLATFORMS: ${{ inputs.platforms }}
+          RECORD: ${{ inputs.record }}
+          PUBLISH: ${{ inputs.publish }}
           TAG: ${{ inputs.tag }}
         run: |
+          test "$GITHUB_REF" = refs/heads/main
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           sha="$(git rev-parse --verify "refs/tags/$TAG^{commit}")"
           git merge-base --is-ancestor "$sha" origin/main
           git checkout --detach "$sha"
           test "$TAG" = "v$(node -p 'require("./package.json").version')"
+          node -e 'const p=require("./package-lock.json"); if ([p.version,p.packages[""].version].some(v=>"v"+v!==process.env.TAG)) process.exit(1)'
+          if [[ "$PLATFORMS" == windows ]]; then
+            test -z "$RECORD"
+            stage=windows
+          else
+            test "$PLATFORMS" = windows-macos
+            test "$sha" = "$GITHUB_SHA"
+            if [[ "$PUBLISH" == true ]]; then
+              [[ "$RECORD" =~ ^[1-9][0-9]*:[1-9][0-9]*$ ]]
+              stage=publish
+            elif [[ -n "$RECORD" ]]; then
+              stage=review
+            else
+              stage=prepare
+            fi
+          fi
+          echo "stage=$stage" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "Release $TAG: $sha" >> "$GITHUB_STEP_SUMMARY"
   verify:
+    if: needs.resolve.outputs.stage == 'windows' || needs.resolve.outputs.stage == 'prepare'
     needs: resolve
     uses: ./.github/workflows/ci.yml
     with:
@@ -53,7 +85,7 @@ jobs:
     with:
       ref: ${{ needs.resolve.outputs.sha }}
   publish:
-    if: inputs.publish
+    if: inputs.publish && inputs.platforms == 'windows'
     needs: [resolve, collect]
     runs-on: ubuntu-22.04
     timeout-minutes: 10
@@ -66,7 +98,7 @@ jobs:
           ref: ${{ needs.resolve.outputs.sha }}
       - uses: actions/download-artifact@v4
         with:
-          name: verified-release
+          name: verified-release-${{ github.run_attempt }}
           path: release-assets
       - name: Create and publish a complete draft
         env:
@@ -74,6 +106,7 @@ jobs:
           TAG: ${{ inputs.tag }}
           EXPECTED_SHA: ${{ needs.resolve.outputs.sha }}
         run: |
+          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
           test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$EXPECTED_SHA"
           # Preserve prepared notes on an empty draft; never replace published assets.
           if gh release view "$TAG" >/dev/null 2>&1; then
@@ -84,3 +117,56 @@ jobs:
             gh release create "$TAG" release-assets/* --verify-tag --draft --title "Iris $TAG" --generate-notes
           fi
           gh release edit "$TAG" --draft=false --latest
+  prepare:
+    needs: [resolve, collect]
+    if: needs.resolve.outputs.stage == 'prepare'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node scripts/release-promote.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGE: prepare
+          TAG: ${{ inputs.tag }}
+          WINDOWS: ${{ needs.collect.outputs.windows }}
+          FILES: ${{ needs.collect.outputs.files }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prepare-${{ github.run_attempt }}
+          path: receipt.json
+          retention-days: 14
+          if-no-files-found: error
+  draft:
+    needs: resolve
+    if: needs.resolve.outputs.stage == 'review' || needs.resolve.outputs.stage == 'publish'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node scripts/release-promote.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          STAGE: ${{ needs.resolve.outputs.stage }}
+          RECORD: ${{ inputs.record }}
+      - uses: actions/upload-artifact@v4
+        if: needs.resolve.outputs.stage == 'review'
+        with:
+          name: review-${{ github.run_attempt }}
+          path: receipt.json
+          retention-days: 14
+          if-no-files-found: error

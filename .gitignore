@@ -21,6 +21,11 @@ logs/
 npm-debug.log*
 
 # Environment / secrets
+*.p8
+*.p12
+*.pfx
+*.keychain-db
+*.certSigningRequest
 .env
 .env.local
 .env.*.local
