@@ -50,10 +50,14 @@ jobs:
       - run: npm run licenses:check
       - name: Build an ad-hoc signed test DMG
         env:
+          # electron-builder skips even ad-hoc signing on PRs by default.
+          # Keep this step credential-free and explicitly use identity "-".
+          CSC_FOR_PULL_REQUEST: 'true'
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: >-
           ./node_modules/.bin/electron-builder --mac dmg --arm64 --publish never
-          -c.mac.identity=- -c.mac.hardenedRuntime=false
+          -c.mac.identity=- -c.mac.hardenedRuntime=false -c.mac.notarize=false
+          -c.forceCodeSigning=true
       - name: Verify the DMG and launch its packaged Iris.app
         id: smoke
         shell: bash
