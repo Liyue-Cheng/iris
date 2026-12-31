@@ -85,9 +85,9 @@ describe('resource trees and project-root manifests', () => {
     },
   );
 
-  it('deduplicates promoted resources and counts the entire owned tree only for deletion', async () => {
+  it('keeps registered items in resources and counts the entire owned tree only for deletion', async () => {
     const initial = await asset.list(root, issue);
-    expect(initial.assets).toHaveLength(0);
+    expect(initial.assets.map(row => row.name)).toEqual(['preview']);
     expect(initial.artifacts.map(a => a.origin)).toEqual(['resource', 'document', 'project']);
     expect(await asset.managedFileCount(root, issue)).toBe(3);
     const local = { docPath: issue, targetPath: assets + '/preview', childPath: '' };
@@ -116,9 +116,98 @@ describe('resource trees and project-root manifests', () => {
     await expect(asset.createFolder(root, issue, '../other')).rejects.toThrow();
     await expect(asset.createFolder(root, issue, 'artifacts.txt')).rejects.toThrow();
     await asset.import(root, { docPath: issue, name: 'artifacts.txt', mimeType: 'text/plain', bytes: new Uint8Array([97]) });
-    expect((await asset.list(root, issue)).assets.map(a => a.name)).toEqual(['dist', 'empty', 'artifacts-2.txt']);
+    expect((await asset.list(root, issue)).assets.map(a => a.name)).toEqual(['dist', 'empty', 'preview', 'artifacts-2.txt']);
     await fs.writeFile(join(root, 'dist/version/app.exe'), 'updated');
     expect(await read(assets + '/dist/version/app.exe')).toBe('executable fixture');
+  });
+
+  it('tracks the same nested target in the source, registration, and folder listing', async () => {
+    const path = assets + '/preview/index.html';
+    const raw = '# Demo\r\n\r\n[one](./build.assets/preview/index.html)\r\n[two][id]\r\n\r\n[id]: ./build.assets/preview/index.html?q=x';
+    await put(issue, raw);
+    await asset.addArtifact(root, issue, path);
+    const snapshot = await asset.list(root, issue);
+    const normalized = raw.replaceAll('\r\n', '\n');
+    expect(snapshot.references).toEqual(['[one]', '[two]'].map(label =>
+      ({ absolutePath: join(root, path), offset: normalized.indexOf(label) })));
+    const nested = await asset.listFolder(root, { docPath: issue, targetPath: assets + '/preview', childPath: '' });
+    expect(nested.children.find(row => row.name === 'index.html')).toMatchObject({
+      absolutePath: snapshot.artifacts.at(-1)?.absolutePath, size: (await read(path)).length,
+    });
+    await asset.editArtifacts(root, { docPath: issue, revision: snapshot.revision,
+      change: { kind: 'remove', paths: [assets + '/preview'] } });
+    expect((await asset.list(root, issue)).artifacts.at(-1)?.path).toBe(path);
+    expect((await asset.list(root, issue)).assets[0]?.name).toBe('preview');
+  });
+
+  it('imports into the current resource directory without allowing a parent escape', async () => {
+    const file = { docPath: issue, name: 'demo.txt', bytes: Buffer.from('hello'), mimeType: 'text/plain' };
+    await asset.createFolder(root, issue, 'new', undefined, undefined, 'preview');
+    const imported = await asset.import(root, { ...file, folder: 'preview/new' });
+    expect(imported.markdownUrl).toBe('./build.assets/preview/new/demo.txt');
+    expect(await read(assets + '/preview/new/demo.txt')).toBe('hello');
+    for (const folder of ['../', 'preview/../', '/dist', 'preview/index.html', 'removed']) {
+      await expect(asset.import(root, { ...file, folder })).rejects.toThrow();
+      await expect(asset.createFolder(root, issue, 'bad', undefined, undefined, folder)).rejects.toThrow();
+    }
+  });
+
+  it('distinguishes foreign-platform, missing and invalid targets and counts each row once', async () => {
+    const foreign = process.platform === 'win32' ? '/Users/test/out.zip' : 'Z:\\Review\\out.zip';
+    await put(manifest, [foreign, 'missing.zip', '../bad.zip', foreign, './missing.zip', '../bad.zip'].join('\n'));
+    const inventory = await asset.list(root, issue);
+    expect(inventory.artifacts.map(row => row.error)).toEqual(['unsupported-platform', 'missing', 'invalid']);
+    await asset.editArtifacts(root, { docPath: issue, revision: inventory.revision,
+      change: { kind: 'remove', paths: [foreign, '../bad.zip'] } });
+    expect(await read(manifest)).toBe('missing.zip\n./missing.zip\n');
+  });
+
+  it('repairs in place, preserves comments, BOM and line endings, and undoes without guessing', async () => {
+    const before = '\uFEFF# First\r\nold.zip\r\n\n# keep\n./old.zip\n' + report;
+    await put(manifest, before);
+    const edit = await asset.editArtifacts(root, { docPath: issue, revision: (await asset.list(root, issue)).revision,
+      change: { kind: 'replace', path: 'old.zip', targetPath: join(root, 'dist/version/app.exe') } });
+    expect(await read(manifest)).toBe('\uFEFF# First\r\ndist/version/app.exe\r\n\n# keep\n' + report);
+    const undo = { kind: 'undo' as const, token: edit.undoToken! };
+    await asset.editArtifacts(root, { docPath: issue, revision: (await asset.list(root, issue)).revision, change: undo });
+    expect(await read(manifest)).toBe(before);
+    await expect(asset.editArtifacts(root, { docPath: issue, revision: (await asset.list(root, issue)).revision,
+      change: undo })).rejects.toThrow();
+  });
+
+  it('rejects conflicting repairs, invalid batches and stale undo without partial writes', async () => {
+    const before = await read(manifest);
+    const snapshot = { docPath: issue, revision: (await asset.list(root, issue)).revision };
+    await expect(asset.editArtifacts(root, { ...snapshot,
+      change: { kind: 'replace', path: report, targetPath: './dist/version' } })).rejects.toThrow();
+    await expect(asset.editArtifacts(root, { ...snapshot, change: { kind: 'register',
+      paths: ['dist/version/app.exe', issue] } })).rejects.toThrow();
+    expect(await read(manifest)).toBe(before);
+    const batch = await asset.editArtifacts(root, { ...snapshot, change: { kind: 'register',
+      paths: ['dist/version/app.exe', './dist/version/app.exe', assets + '/preview/index.html'] } });
+    expect(batch.changed).toBe(2);
+    const latest = await read(manifest) + '# external\n';
+    await put(manifest, latest);
+    await expect(asset.editArtifacts(root, { ...snapshot, change: { kind: 'remove', paths: [report] } })).rejects.toThrow();
+    await expect(asset.editArtifacts(root, { docPath: issue, revision: (await asset.list(root, issue)).revision,
+      change: { kind: 'undo', token: batch.undoToken! } })).rejects.toThrow();
+    expect(await read(manifest)).toBe(latest);
+  });
+
+  it('limits previews to image files in owned or registered trees and rechecks registration', async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"></svg>';
+    await put(assets + '/preview/icon.svg', svg);
+    await put('dist/version/icon.svg', svg);
+    await put('dist/unregistered.svg', svg);
+    const preview = (targetPath: string, childPath = '') => asset.readImage(root, { docPath: issue, targetPath, childPath });
+    expect((await preview(assets + '/preview', 'icon.svg')).mimeType).toBe('image/svg+xml');
+    expect((await preview('dist/version', 'icon.svg')).mimeType).toBe('image/svg+xml');
+    await expect(preview(assets + '/preview/a.png')).rejects.toThrow();
+    await expect(preview('dist/version', 'app.exe')).rejects.toThrow();
+    await expect(preview('dist/unregistered.svg')).rejects.toThrow();
+    await expect(preview('dist/version', '../unregistered.svg')).rejects.toThrow();
+    await asset.removeArtifact(root, issue, 'dist/version');
+    await expect(preview('dist/version', 'icon.svg')).rejects.toThrow();
   });
 
   it('refuses self, metadata, foreign private resources, unregistered folders and child escapes', async () => {

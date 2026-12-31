@@ -1,10 +1,10 @@
 /**
  * @file scripts/clean-release.mjs
- * @purpose 打包前清掉本版本的输出目录 dist/release/<version>，让 electron-builder
+ * @purpose 打包前清掉本版本的输出目录，让 electron-builder
  *   从干净状态开始，从根上消除「重打同一版本卡住」的问题。
  *
  * 为什么需要它：
- *   electron-builder 的 directories.output 是 dist/release/${version}。重打同一个
+ *   electron-builder 的 directories.output 按版本划分。重打同一个
  *   版本时这个目录被复用，而上一次打出来的 win-unpacked\Iris.exe（以及签名过的
  *   node-pty 原生二进制）经常仍被占用——旧的 Iris 还开着、杀软在扫、句柄没释放。
  *   electron-builder 删不掉就无限重试，表现为「卡住」。以前只能靠升版本号换一个全新
@@ -15,13 +15,14 @@
  *   2. 真删不掉时（确实有进程占着），快速给出可读报错并退出非 0——把「无限卡死」
  *      变成「几秒内明确告诉你去关掉正在运行的 Iris」。
  */
+import { buildOutput } from './build-output.mjs';
 import { rmSync, existsSync, readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
-const target = resolve(root, 'dist', 'release', pkg.version);
+const target = buildOutput(root, pkg.version);
 
 if (!existsSync(target)) {
   console.log(`[clean-release] 无需清理：${target} 不存在`);

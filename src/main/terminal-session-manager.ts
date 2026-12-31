@@ -165,7 +165,7 @@ export interface CreateSessionInput {
 export interface CreateCommandSessionInput
   extends Omit<CreateSessionInput, 'agentId' | 'docPath' | 'workspacePath'> {
   actionIndex: number;
-  actionId?: string;
+  actionId: string;
   description: string;
   command: string;
 }
@@ -240,7 +240,7 @@ export class TerminalSessionManager extends EventEmitter {
     replacement?: { id: string; previous?: string },
   ): TerminalSessionInfo {
     const launcher: AgentConfig = {
-      id: `project-action:${input.actionId ?? input.actionIndex}`,
+      id: `project-action:${input.actionId}`,
       label: input.description,
       command: input.command,
     };
@@ -276,7 +276,7 @@ export class TerminalSessionManager extends EventEmitter {
   /** Keep the old mirror until a new PTY actually exists. Never use ordinary
    * close completion as proof of exit: that path may dispose after timeout. */
   async restartCommandSession(
-    input: CreateCommandSessionInput & { actionId: string },
+    input: CreateCommandSessionInput,
     expected: string | null,
     verify: () => Promise<void>,
   ): Promise<TerminalSessionInfo> {

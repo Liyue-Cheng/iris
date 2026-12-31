@@ -53,7 +53,7 @@ export interface AgentCommandPtyOptions {
   colors?: () => TerminalProtocolColors;
   onColorsChanged?: TerminalColorsChanged;
   displayThresholdMs?: number;
-  /** Hard foreground deadline in milliseconds. Omit only for legacy callers. */
+  /** Hard foreground deadline in milliseconds. Omit for background tasks, which have none. */
   timeoutMs?: number;
   /**
    * Enable mirror backpressure. Omit when nothing consumes the mirror (a

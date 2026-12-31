@@ -31,7 +31,7 @@ export const CHANNELS = {
   NOTIFICATION_TEST: 'notification:test',
   SETTINGS_GET: 'settings:get',
   SETTINGS_UPDATE: 'settings:update',
-  /** Verb (instruction-backed): open a project, start watching, persist lastRoot. */
+  /** Verb (instruction-backed): open a project, start watching, record the recent project. */
   PROJECT_OPEN: 'project:open',
   /** Read-side projection for the welcome page's MRU list. */
   PROJECT_RECENT_LIST: 'project:recent-list',
@@ -147,10 +147,12 @@ export const CHANNELS = {
    *  import/trash are human editing gestures routed through the CPU. */
   ASSET_LIST: 'asset:list',
   ASSET_FOLDER: 'asset:folder',
+  ASSET_IMAGE: 'asset:image',
   ASSET_CREATE_FOLDER: 'asset:create-folder',
   ASSET_COUNT: 'asset:count',
   ASSET_IMPORT: 'asset:import',
   ARTIFACT_ADD: 'artifact:add',
+  ARTIFACT_EDIT: 'artifact:edit',
   ARTIFACT_REMOVE: 'artifact:remove',
   ARTIFACT_OPEN: 'artifact:open',
   ARTIFACT_REVEAL: 'artifact:reveal',

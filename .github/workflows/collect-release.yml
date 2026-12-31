@@ -1,6 +1,11 @@
 name: Validate release artifacts
 on:
   workflow_call:
+    outputs:
+      windows:
+        value: ${{ jobs.collect.outputs.windows }}
+      files:
+        value: ${{ jobs.collect.outputs.files }}
     inputs:
       ref:
         required: true
@@ -11,6 +16,9 @@ jobs:
   collect:
     runs-on: ubuntu-22.04
     timeout-minutes: 15
+    outputs:
+      windows: ${{ steps.bundle.outputs.artifact-id }}
+      files: ${{ steps.verify.outputs.files }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -22,15 +30,17 @@ jobs:
       - run: npm ci
       - uses: actions/download-artifact@v4
         with:
-          name: iris-windows-release
+          name: iris-windows-release-${{ github.run_attempt }}
           path: .cache/release
       - name: Verify complete release set
+        id: verify
         env:
           RELEASE_SHA: ${{ inputs.ref }}
         run: node scripts/release-artifacts.mjs verify .cache/release
       - uses: actions/upload-artifact@v4
+        id: bundle
         with:
-          name: verified-release
+          name: verified-release-${{ github.run_attempt }}
           path: .cache/release/
           include-hidden-files: true
           if-no-files-found: error

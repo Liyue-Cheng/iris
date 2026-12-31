@@ -38,7 +38,7 @@ jobs:
       - run: node scripts/release-artifacts.mjs record windows
       - uses: actions/upload-artifact@v4
         with:
-          name: iris-windows-release
+          name: iris-windows-release-${{ github.run_attempt }}
           path: |
             dist/release/${{ steps.version.outputs.version }}/*-setup.exe
             dist/release/${{ steps.version.outputs.version }}/*-setup.exe.blockmap

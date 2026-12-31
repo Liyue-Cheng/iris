@@ -478,7 +478,7 @@ export const editorStore = {
     const root = projectScopeState.get()?.root;
     if (docFormatOf(session.path) === 'html') {
       if (session.htmlPreview) {
-        if (root) setSourcePreference(root, session.path, true);
+          if (root && reason === 'user') setSourcePreference(root, session.path, true);
         patch({ htmlPreview: false });
         return;
       }

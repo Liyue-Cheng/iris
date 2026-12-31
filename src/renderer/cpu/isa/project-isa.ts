@@ -1,7 +1,7 @@
 /**
  * @file project-isa.ts
  * @purpose `project.*` instructions. Opening a project is a verb (it starts
- *   watchers, persists lastRoot) → instruction. Scanning/reading are
+ *   watchers, records the recent project) → instruction. Scanning/reading are
  *   projection queries and deliberately NOT instructions (CQRS boundary).
  */
 import type { InstructionDefinition } from 'front-cpu';
@@ -21,7 +21,7 @@ import { projectSettingsStore } from '@renderer/stores/project-settings-store';
 export const projectISA: Record<string, InstructionDefinition> = {
   'project.open': {
     meta: {
-      description: 'Open a project folder, start watching .iris/, persist lastRoot',
+      description: 'Open a project folder, start watching .iris/, record recent project',
       category: 'system',
       // One project at a time: opens serialize on the singleton resource.
       resourceIdentifier: () => [projectScopeWrite(), 'settings:projects'],
@@ -119,10 +119,10 @@ export const projectISA: Record<string, InstructionDefinition> = {
     meta: {
       description: 'Run a remembered or just-confirmed project toolbar action in Iris or a system terminal',
       category: 'system',
-      resourceIdentifier: (payload: { actionIndex: number; actionId?: string }) => [
+      resourceIdentifier: (payload: { actionId: string }) => [
         projectScopeRead(),
         'project:settings',
-        `project-command:${payload.actionId ?? payload.actionIndex}`,
+        `project-command:${payload.actionId}`,
       ],
       schedulingStrategy: 'read-write',
       priority: 5,

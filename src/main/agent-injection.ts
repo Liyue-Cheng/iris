@@ -334,7 +334,7 @@ export async function ensureFocusScriptCurrent(
   return { path, action: state === 'missing' ? 'created' : 'updated' };
 }
 
-/** Explicit recovery endpoint retained for IPC/backward compatibility. */
+/** Explicit recovery endpoint: rewrite the focus script on request. */
 export async function installFocusScript(): Promise<{ path: string }> {
   const path = focusScriptPath();
   await writeFocusScript(path);
@@ -351,7 +351,7 @@ export interface EntrySyncResult {
   action: Exclude<UpsertAction, 'removed'>;
   /** What happened to the software block specifically. */
   software: SoftwareUpsertAction;
-  /** Software protocol version on disk before the write (0 legacy, null none). */
+  /** Software protocol version on disk before the write (null when unstamped or absent). */
   previousSoftwareVersion: number | null;
 }
 

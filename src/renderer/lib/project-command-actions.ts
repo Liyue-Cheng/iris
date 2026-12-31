@@ -27,7 +27,7 @@ export async function runProjectToolbarAction(
   if (!(await editorStore.flushBeforeSwitch('before-external-action'))) return;
   if (!projectStore.isActionCurrent(scope)) return;
 
-  const previous = action.onRepeat === 'restart' && action.id
+  const previous = action.onRepeat === 'restart'
     ? sessionStore.get().sessions.find(s => s.projectRoot === scope.root &&
       s.projectGeneration === scope.generation && s.toolbarCommand?.id === action.id)
     : undefined;
@@ -36,7 +36,7 @@ export async function runProjectToolbarAction(
   const identity = {
     expectedScope: scope,
     actionIndex,
-    ...(action.id && { actionId: action.id }),
+    actionId: action.id,
     ...(action.onRepeat === 'restart' ? { previousSessionId: previous?.id ?? null } : {}),
     digest: trust.digest,
   };

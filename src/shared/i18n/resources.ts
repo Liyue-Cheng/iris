@@ -1,3 +1,5 @@
+import { assetPanelEN, assetPanelZH } from './asset-panel';
+
 type TranslationShape<T> = {
   [K in keyof T]: T[K] extends string ? string : TranslationShape<T[K]>;
 };
@@ -7,6 +9,7 @@ const QUICK_ACCESS = 'QUICK ACCESS';
 
 export const enUS = {
   translation: {
+    assets: assetPanelEN,
     maintenance: {
       moveTitle: 'Preview move',
       peerBusy: 'Another window has unsaved changes or is unavailable. Check that window and try again.',
@@ -112,8 +115,11 @@ export const enUS = {
       quit: 'Quit',
       openProject: 'Open Project Folder',
       openProjectNewWindow: 'Open Project in New Window',
-      addArtifactFile: 'Select Associated File',
-      addArtifactFolder: 'Select Associated Folder',
+      addArtifactFile: 'Add file to artifacts',
+      addArtifactFolder: 'Add folder to artifacts',
+      repairArtifact: 'Select replacement',
+      pickFile: 'Select file',
+      pickFolder: 'Select folder',
       pingHint: 'app.ping - pipeline to IPC to main-process round trip',
     },
     locale: {
@@ -389,6 +395,8 @@ export const enUS = {
       assetFolderExists: 'A resource named “{{name}}” already exists.',
       assetOwnerChanged: 'The document changed during import. Check {{path}} and retry.',
       artifactInvalid: 'The associated path is invalid.',
+      artifactDuplicate: 'This target is already registered. Choose a different file or folder.',
+      artifactListChanged: 'The artifact list changed. Refresh and try again.',
       artifactMissing: 'The associated path does not exist: {{path}}',
       artifactNotFound: 'The associated path is not registered: {{path}}',
       projectCannotAccess: 'Cannot access {{path}}.',
@@ -424,6 +432,7 @@ export const enUS = {
       projectVendorEntryMissing: 'Vendor entry {{path}} does not exist; Iris does not create it.',
       projectPromptPayload: 'The project prompt must be a string.',
       projectNoProject: 'No project is open.',
+      projectPromptConflict: 'The project prompt differs between entry files. Choose a version under Settings → Protocols first.',
       projectOutsideRoot: '{{path}} escapes the project root.',
     },
     collection: {
@@ -901,7 +910,6 @@ export const enUS = {
       syncConfirm: 'Write changes',
       pendingSettingsInit: '.iris/settings.json: create project prompt settings',
       reasonUpgrade: 'upgrade protocol {{from}} → {{to}}',
-      promptUpgradedLegacy: 'unversioned',
       projectReason: {
         missing: 'add project instructions block',
         drifted: 'restore project instructions from settings',
@@ -916,7 +924,6 @@ export const enUS = {
       compatUpdateHint: 'Update Iris to the latest version.',
       promptVersion: 'Built-in protocol v{{version}}',
       diskVersion: 'v{{version}} on disk',
-      diskVersionLegacy: 'unversioned on disk',
       promptChangelog: 'Protocol changelog',
       changelogHeading: 'v{{version}} · Iris ≥ {{minApp}}',
       forceOverwrite: 'Overwrite with this version...',
@@ -936,7 +943,7 @@ export const enUS = {
       factoryBody: 'No entry file has been injected. The factory text that would be written is shown below.',
       projectLayer: 'Project layer - optional prompt',
       projectHint: 'Saved in .iris/settings.json and synced to the entry files above.',
-      projectConflict: 'Legacy entry files contain conflicting prompt bodies. Choose one version and save it to create project settings.',
+      projectConflict: 'The project prompt differs between these entry files. Choose one version and save it to create project settings.',
       useVersion: 'Use This Version',
       restoreFromProject: 'Restore from Project Settings',
       importToProject: 'Import into Project Settings',
@@ -1085,7 +1092,6 @@ export const enUS = {
       commandPlaceholder: 'Command to run at the project root',
       moreActions: 'More project commands',
       confirmTitle: 'Run “{{description}}”?',
-      confirmLegacy: 'Authorization is now per command. Approving this one no longer lets other project commands run.',
       confirmCwd: 'Working directory',
       confirmStops: 'Stops first',
       confirmRemember: 'Remember this command for this project on this device',
@@ -1113,6 +1119,7 @@ export const enUS = {
 
 export const zhCN = {
   translation: {
+    assets: assetPanelZH,
     maintenance: {
       moveTitle: '移动与引用变更预览',
       peerBusy: '另一个窗口有未保存的修改或暂时无法响应。请先检查该窗口，然后重试。',
@@ -1218,8 +1225,11 @@ export const zhCN = {
       quit: '退出',
       openProject: '打开项目文件夹',
       openProjectNewWindow: '在新窗口打开项目',
-      addArtifactFile: '选择关联文件',
-      addArtifactFolder: '选择关联文件夹',
+      addArtifactFile: '登记产物文件',
+      addArtifactFolder: '登记产物文件夹',
+      repairArtifact: '选择新的产物路径',
+      pickFile: '选择文件',
+      pickFolder: '选择文件夹',
       pingHint: 'app.ping - 流水线到 IPC 再到主进程的往返',
     },
     locale: {
@@ -1494,6 +1504,8 @@ export const zhCN = {
       assetFolderExists: '已有名为“{{name}}”的资源。',
       assetOwnerChanged: '导入期间文档已变化。请检查 {{path}} 后重试。',
       artifactInvalid: '关联路径无效。',
+      artifactDuplicate: '该目标已登记，请选择其他文件或文件夹。',
+      artifactListChanged: '产物清单已更改，请刷新后重试。',
       artifactMissing: '关联路径不存在：{{path}}',
       artifactNotFound: '关联路径未登记：{{path}}',
       projectCannotAccess: '无法访问 {{path}}。',
@@ -1529,6 +1541,7 @@ export const zhCN = {
       projectVendorEntryMissing: 'vendor 入口 {{path}} 不存在；Iris 不会创建该文件。',
       projectPromptPayload: '项目提示词必须是字符串。',
       projectNoProject: '没有打开项目。',
+      projectPromptConflict: '入口文件中的项目提示词不一致。请先在「设置 → 协议管理」中选择一个版本。',
       projectOutsideRoot: '{{path}} 超出项目根。',
     },
     collection: {
@@ -2006,7 +2019,6 @@ export const zhCN = {
       syncConfirm: '写入修改',
       pendingSettingsInit: '.iris/settings.json：创建项目提示词设置',
       reasonUpgrade: '升级协议 {{from}} → {{to}}',
-      promptUpgradedLegacy: '无版本',
       projectReason: {
         missing: '写入项目指令块',
         drifted: '按项目设置恢复项目指令',
@@ -2021,7 +2033,6 @@ export const zhCN = {
       compatUpdateHint: '请将 Iris 更新到最新版本。',
       promptVersion: '内置协议 v{{version}}',
       diskVersion: '磁盘 v{{version}}',
-      diskVersionLegacy: '磁盘：无版本',
       promptChangelog: '协议变更记录',
       changelogHeading: 'v{{version}} · Iris ≥ {{minApp}}',
       forceOverwrite: '用当前版本覆盖...',
@@ -2041,7 +2052,7 @@ export const zhCN = {
       factoryBody: '尚未注入任何入口文件，以下是将写入的出厂正文。',
       projectLayer: '项目层 - 可选提示词',
       projectHint: '保存在 .iris/settings.json，保存后同步到上方各入口文件。',
-      projectConflict: '旧入口文件包含不同提示词正文。选择一个版本并保存，以创建项目设置。',
+      projectConflict: '这些入口文件中的项目提示词不一致。选择一个版本并保存，以创建项目设置。',
       useVersion: '采用此版本',
       restoreFromProject: '从项目设置恢复',
       importToProject: '导入项目设置',
@@ -2190,7 +2201,6 @@ export const zhCN = {
       commandPlaceholder: '在项目根目录执行的命令',
       moreActions: '更多项目命令',
       confirmTitle: '运行「{{description}}」？',
-      confirmLegacy: '授权已改为逐条确认。同意这一条后，其他快捷命令不再一并放行。',
       confirmCwd: '工作目录',
       confirmStops: '将先停止',
       confirmRemember: '在此设备上记住本项目的这条命令',

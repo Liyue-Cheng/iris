@@ -2,7 +2,7 @@
 // Exercise the production entry, preload bridge and rendered UI in a hidden
 // window with isolated settings. Optionally pass an unpacked app's app.asar.
 import { spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve, dirname, join, relative, isAbsolute, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,7 +14,8 @@ const appRoot = resolve(process.argv[2] ?? projectRoot);
 if (!existsSync(appRoot.endsWith('.asar') ? appRoot : join(appRoot, 'out/main/index.js'))) {
   throw new Error('Production application missing — run npm run build first.');
 }
-const tempRoot = resolve(tmpdir());
+// Match canonical project paths, including /var -> /private/var on macOS.
+const tempRoot = realpathSync(tmpdir());
 const profile = mkdtempSync(join(tempRoot, 'iris-smoke-'));
 // Optional third argument: a document or a named production UI probe.
 // Copy it and its internal assets into an isolated project; never open the source
@@ -199,7 +200,9 @@ for (const key of ['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'IRIS_DEVTOO
 }
 try {
   const graphicsArgs = systemGpu ? [] : ['--disable-gpu'];
-  const child = spawn(require('electron'), [launcher, ...graphicsArgs, '--no-sandbox'], {
+  const args = [launcher, ...graphicsArgs];
+  if (process.platform !== 'darwin') args.push('--no-sandbox');
+  const child = spawn(require('electron'), args, {
     cwd: projectRoot, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
   });
   let passed = false;

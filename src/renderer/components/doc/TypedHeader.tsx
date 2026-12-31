@@ -17,7 +17,7 @@
  * 键是硬的，值是软的. The stored value is the displayed value; the badge
  * styles come from the configurable status → style table.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Check,
@@ -42,7 +42,7 @@ import { setDocStatus } from '@renderer/lib/issue-actions';
 import { StatusBadge } from '@renderer/components/ui/status-badge';
 import { Button } from '@renderer/components/ui/button';
 import { CountBadge } from '@renderer/components/ui/count-badge';
-import { useAssetCount } from '@renderer/lib/use-asset-count';
+import { assetCounts, useAssetInventory } from '@renderer/lib/use-asset-count';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -188,7 +188,14 @@ export function TypedHeader({
   const paneStyle = usePaneStyle();
   const drag = dragRegionClass(paneStyle);
   const [assetsOpen, setAssetsOpen] = useState(false);
-  const assetCount = useAssetCount(session.path, interactive);
+  const assetButton = useRef<HTMLButtonElement>(null);
+  const assetSource = useAssetInventory(session.path, interactive);
+  const counts = assetSource.inventory ? assetCounts(assetSource.inventory) : null;
+  const assetLabel = counts ? [
+    t('editor.assets'), t('assets.artifactCount', { count: counts.artifacts }),
+    t('assets.resourceCount', { count: counts.resources }),
+    ...(counts.errors ? [t('assets.errorCount', { count: counts.errors })] : []),
+  ].join(' · ') : t('editor.assets');
   const type = typeOfPath(session.path);
   const title = editorStore.getFrontmatterField('title', session) ?? '';
   const status = editorStore.getFrontmatterField('status', session) ?? '';
@@ -230,16 +237,19 @@ export function TypedHeader({
                 -ml-1.5 cancels the input's px-1.5 so the title glyph is flush at the
                 column's left edge (= body text), while the hover bg keeps its inset. */}
             <TooltipTrigger asChild>
-              {/* The title hugs its own text (field-sizing) and stops at 60% of
-                  the row, so the rest of the header stays draggable — a
-                  full-width input would swallow nearly the whole drag region. */}
-              <span className="app-region-no-drag -ml-1.5 flex min-w-0 max-w-[60%] shrink">
+              {/* The title hugs its own text (field-sizing), so a short title
+                  is only as wide as its glyphs (+ a small min so an empty
+                  field stays clickable). A long title grows until it meets
+                  the controls and is truncated right before them; the spacer
+                  below keeps a minimum gap (wider in the columns style, where
+                  that gap is the window's drag region). */}
+              <span className="app-region-no-drag -ml-1.5 flex min-w-0 shrink">
                 <FieldInput
                   value={title}
                   placeholder={stripDocExtension(session.path.split('/').pop() ?? '')}
                   disabled={!fmEditable}
                   onCommit={(v) => void editorStore.setFrontmatterField('title', v)}
-                  className="w-auto min-w-[4rem] max-w-full px-1.5 text-lg font-semibold [field-sizing:content]"
+                  className="w-auto min-w-[2rem] max-w-full text-ellipsis px-1.5 text-lg font-semibold [field-sizing:content]"
                 />
               </span>
             </TooltipTrigger>
@@ -247,7 +257,7 @@ export function TypedHeader({
           </Tooltip>
 
           {/* Empty space between the title and the controls drags the window. */}
-          <div aria-hidden="true" className="h-full min-w-2 flex-1" />
+          <div aria-hidden="true" className={cn('h-full flex-1', drag ? 'min-w-16' : 'min-w-2')} />
 
           <span className="app-region-no-drag flex shrink-0">
             <StatusEditor type={type} path={session.path} value={status} disabled={!fmEditable} interactive={interactive} />
@@ -318,20 +328,26 @@ export function TypedHeader({
                 variant="ghost"
                 size="icon"
                 className="app-region-no-drag relative h-6 w-6 shrink-0"
+                aria-label={assetLabel}
+                ref={assetButton}
+                aria-haspopup="dialog"
+                aria-expanded={assetsOpen}
                 onClick={() => {
                   void editorStore
                     .save('before-external-action')
-                    .finally(() => setAssetsOpen(true));
+                    .finally(() => {
+                      if (editorStore.get()?.generation !== session.generation) return;
+                      setAssetsOpen(true);
+                      return assetSource.refresh();
+                    });
                 }}
               >
                 <Paperclip className="!size-3.5" />
-                <CountBadge count={assetCount} />
+                <CountBadge count={counts?.badge} className={counts?.errors ? 'text-destructive' : ''} />
               </Button>
             </TooltipTrigger>
             <TooltipContent>
-              {assetCount === null
-                ? t('editor.assets')
-                : `${t('editor.assets')} · ${t('editor.assetCount', { count: assetCount })}`}
+              {assetLabel}
             </TooltipContent>
           </Tooltip>
 
@@ -361,7 +377,8 @@ export function TypedHeader({
         </div>
 
       </div>
-      {interactive && <AssetPanel docPath={session.path} open={assetsOpen} onOpenChange={setAssetsOpen} />}
+      {interactive && <AssetPanel docPath={session.path} documentTitle={title} source={assetSource}
+        trigger={assetButton} open={assetsOpen} onOpenChange={setAssetsOpen} />}
     </div>
   );
 }

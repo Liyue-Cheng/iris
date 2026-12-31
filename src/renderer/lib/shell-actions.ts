@@ -2,10 +2,15 @@ import { pipeline } from '@renderer/cpu';
 import { translate } from '@renderer/i18n';
 import { runProjectAction, runUserAction } from './action-runtime';
 
+/** For dialogs that keep the error and recovery actions next to the item. */
+export async function requestOpenProjectItem(path: string): Promise<void> {
+  await pipeline.dispatch('shell.open-project-item', { path });
+}
+
 export async function openProjectItem(path: string): Promise<void> {
   await runProjectAction(
     { title: translate('errors.shellOpenFailed'), dedupeKey: `shell:open:${path}` },
-    () => pipeline.dispatch('shell.open-project-item', { path }),
+    () => requestOpenProjectItem(path),
   );
 }
 

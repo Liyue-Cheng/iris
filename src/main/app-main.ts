@@ -600,7 +600,7 @@ function createWindow(initialRoot: string | null): BrowserWindow | null {
 
 app.whenReady().then(async () => {
   const source = await settingsManager.initialize();
-  await commandTrust.load(settingsManager.legacyCommandTrustRoots());
+  await commandTrust.load();
   await initializeMainI18n(settingsManager.get().locale, app.getLocale());
   settingsManager.on('settingsChanged', ({ settings }) => {
     void initializeMainI18n(settings.locale, app.getLocale());
@@ -690,7 +690,7 @@ app.whenReady().then(async () => {
   );
 
   // Welcome is the default startup. When explicitly enabled, restore the
-  // windows open at last quit (falling back to v1.0's deprecated lastRoot).
+  // windows open at last quit.
   const roots = projectRootsForStartup(settingsManager.get());
   if (roots.length === 0) createWindow(null);
   else for (const root of roots) createWindow(root);

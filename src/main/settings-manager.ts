@@ -41,11 +41,6 @@ export { appDataDir, irisHomeDir, settingsFilePath } from './platform/paths';
 
 export const MAX_RECENT_ROOTS = 10;
 
-/** The UI font default before themes owned fonts (issue 2026-12-02-对主题效果的
- *  进一步处理). A stored value equal to it was never chosen by the user, so it
- *  is migrated to '' (follow the theme) on load. */
-const LEGACY_DEFAULT_UI_FONT = "'LXGW WenKai', system-ui, sans-serif";
-
 export const DEFAULT_SETTINGS: Settings = {
   version: 1,
   locale: 'system',
@@ -98,7 +93,6 @@ export const DEFAULT_SETTINGS: Settings = {
     htmlPreviewNetwork: false,
   },
   project: {
-    lastRoot: null,
     openRoots: [],
     recentRoots: [],
   },
@@ -146,7 +140,6 @@ export class SettingsError extends Error {
 
 export class SettingsManager extends EventEmitter {
   private settings: Settings = DEFAULT_SETTINGS;
-  private legacyTrustRoots: string[] = [];
 
   constructor(private readonly store: JsonStore<Settings>) {
     super();
@@ -157,63 +150,10 @@ export class SettingsManager extends EventEmitter {
   async initialize(): Promise<'main' | 'bak' | 'default'> {
     const result = await this.store.load(DEFAULT_SETTINGS);
     const loaded = deepMerge(DEFAULT_SETTINGS, result.value as DeepPartial<Settings>);
-    const hadLegacyAgentFields =
-      Array.isArray(loaded.agents) &&
-      loaded.agents.some(
-        (agent) =>
-          agent &&
-          typeof agent === 'object' &&
-          ('injection' in agent || 'onExit' in agent),
-      );
-    // Whole-project command trust moved to the per-command authorization
-    // store. The old records are dropped, never converted; their roots are
-    // handed over once so the next confirmation can explain the change.
-    const legacyTrust = dropLegacyCommandTrust(loaded);
-    this.legacyTrustRoots = legacyTrust ?? [];
     const merged = normalizeAgentSettings(loaded);
-    // Only migrate the untouched built-in Gemini launcher on load. Keep its
-    // stable id for session references, and leave user-edited launchers alone.
-    let migratedGemini = false;
-    if (Array.isArray(merged.agents)) {
-      merged.agents = merged.agents.map((agent) => {
-        if (agent?.id !== 'gemini' || agent.label !== 'gemini' || agent.command !== 'gemini') {
-          return agent;
-        }
-        migratedGemini = true;
-        return { ...agent, label: 'Antigravity', command: 'agy' };
-      });
-    }
-    // The shared Codex server does not inherit each terminal's Iris context.
-    // Upgrade only the untouched preset; custom commands remain user-owned.
-    let migratedCodex = false;
-    if (Array.isArray(merged.agents)) {
-      merged.agents = merged.agents.map((agent) => {
-        if (agent?.id !== 'codex' || agent.label !== 'codex' || agent.command !== 'codex') {
-          return agent;
-        }
-        migratedCodex = true;
-        return { ...agent, command: 'codex --no-daemon' };
-      });
-    }
-    // Files written before the status protocol existed have no choice stored.
-    // Default the two CLIs known to speak OSC 7501 to it; everything else
-    // keeps the output heuristic (the safe default for an unknown command).
-    let migratedStatusProtocol = false;
-    if (Array.isArray(merged.agents)) {
-      merged.agents = merged.agents.map((agent) => {
-        if (!agent || typeof agent !== 'object' || agent.statusProtocol !== undefined) return agent;
-        migratedStatusProtocol = true;
-        return {
-          ...agent,
-          statusProtocol: agent.id === 'claude' || agent.id === 'codex' ? 'osc7501' : 'activity',
-        };
-      });
-    }
-    // Removed or unrecognized themes always fall back to the current default.
+    // Unrecognized themes fall back to the current default.
     const unknownTheme = !VALID_THEMES.includes(merged.appearance.theme);
     if (unknownTheme) merged.appearance.theme = DEFAULT_THEME;
-    const legacyUiFont = merged.appearance.uiFontFamily.trim() === LEGACY_DEFAULT_UI_FONT;
-    if (legacyUiFont) merged.appearance.uiFontFamily = '';
     if (merged.version !== 1) {
       throw new SettingsError(
         'IncompatibleVersion',
@@ -223,12 +163,7 @@ export class SettingsManager extends EventEmitter {
     }
     validateSettings(merged);
     this.settings = merged;
-    if (
-      (hadLegacyAgentFields || legacyTrust !== null || migratedGemini || migratedCodex || migratedStatusProtocol || unknownTheme || legacyUiFont) &&
-      result.source === 'main'
-    ) {
-      this.store.set(structuredClone(merged));
-    }
+    if (unknownTheme && result.source === 'main') this.store.set(structuredClone(merged));
     return result.source;
   }
 
@@ -249,8 +184,6 @@ export class SettingsManager extends EventEmitter {
       );
     }
     const next = normalizeAgentSettings(deepMerge(this.settings, partial));
-    // The generic settings channel must not be able to bring trust back.
-    dropLegacyCommandTrust(next);
     if (!VALID_THEMES.includes(next.appearance.theme)) next.appearance.theme = DEFAULT_THEME;
     validateSettings(next);
 
@@ -276,11 +209,6 @@ export class SettingsManager extends EventEmitter {
     });
   }
 
-  /** Project roots that held whole-project command trust in a file written by an older Iris. */
-  legacyCommandTrustRoots(): string[] {
-    return [...this.legacyTrustRoots];
-  }
-
   /** Wait for pending writes (call before quit). */
   async flush(): Promise<void> {
     await this.store.flush();
@@ -290,17 +218,6 @@ export class SettingsManager extends EventEmitter {
 // ──────────────────────────────────────────────────────────────────
 // Utilities (exported for unit tests)
 // ──────────────────────────────────────────────────────────────────
-
-/** Remove the retired `project.commandTrust` map in place; returns its roots, or null if absent. */
-export function dropLegacyCommandTrust(settings: Settings): string[] | null {
-  const project = settings.project as Settings['project'] & { commandTrust?: unknown };
-  if (!project || typeof project !== 'object' || !('commandTrust' in project)) return null;
-  const legacy = project.commandTrust;
-  delete project.commandTrust;
-  return legacy && typeof legacy === 'object' && !Array.isArray(legacy)
-    ? Object.keys(legacy).filter(root => isAbsolute(root))
-    : [];
-}
 
 /** Deep-merge objects; arrays are replaced wholesale; undefined never overwrites. */
 export function deepMerge<T>(target: T, partial: DeepPartial<T> | undefined): T {
@@ -333,7 +250,7 @@ export function deepMerge<T>(target: T, partial: DeepPartial<T> | undefined): T 
 }
 
 /**
- * Strip legacy/inert launcher properties while preserving the stable fields
+ * Keep only the known launcher properties while preserving the stable fields
  * and array order. Invalid values are left structurally invalid so the normal
  * settings validator can report them instead of silently repairing data.
  */
@@ -386,8 +303,7 @@ export function removeRecentRoot(current: readonly string[], root: string): stri
 /** Startup projection: welcome page by default, optional multi-window restore. */
 export function projectRootsForStartup(settings: Settings): string[] {
   if (!settings.behavior.restoreProjectsOnStartup) return [];
-  if (settings.project.openRoots.length > 0) return [...settings.project.openRoots];
-  return settings.project.lastRoot ? [settings.project.lastRoot] : [];
+  return [...settings.project.openRoots];
 }
 
 /** Field-level diff as dotted paths ("appearance.theme"). */
@@ -609,9 +525,6 @@ export function validateSettings(s: Settings): void {
       'appearance.terminalFontFamily must be a non-empty string',
     );
   }
-  if (s.project.lastRoot !== null && typeof s.project.lastRoot !== 'string') {
-    throw new SettingsError('InvalidSettings', 'project.lastRoot must be a string or null');
-  }
   if (!Array.isArray(s.project.openRoots) || s.project.openRoots.some((r) => typeof r !== 'string')) {
     throw new SettingsError('InvalidSettings', 'project.openRoots must be a string[]');
   }
@@ -623,12 +536,6 @@ export function validateSettings(s: Settings): void {
     throw new SettingsError(
       'InvalidSettings',
       `project.recentRoots must be an absolute string[] with at most ${MAX_RECENT_ROOTS} entries`,
-    );
-  }
-  if ('commandTrust' in s.project) {
-    throw new SettingsError(
-      'InvalidSettings',
-      'project.commandTrust is no longer stored in settings; command authorizations are per command',
     );
   }
   if (typeof s.experimental.irisAgent !== 'boolean') {

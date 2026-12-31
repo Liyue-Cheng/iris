@@ -17,7 +17,8 @@
         "icon": "rocket",
         "description": "编译版本",
         "command": "npm run build",
-        "terminal": "iris"
+        "terminal": "iris",
+        "id": "build"
       }
     ]
   },

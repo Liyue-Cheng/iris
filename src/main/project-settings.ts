@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { LUCIDE_ICON_NAMES } from '@shared/lucide-icon-names';
@@ -8,6 +8,7 @@ import type {
   ProjectToolbarAction,
 } from '@shared/types';
 import { FOREIGN_AGENT_ENTRIES } from './iris-templates';
+import { withStructureLock } from './structure-lock';
 import { writeFileAtomic } from './atomic-write';
 import { LAYOUT_VERSION, PROJECT_SETTINGS_PATH } from '@shared/layout';
 
@@ -105,7 +106,7 @@ function duplicateIds(actions: readonly unknown[]): Set<string> {
   return duplicates;
 }
 
-function normalizeAction(value: unknown, index: number, duplicates: Set<string>): {
+function normalizeAction(value: unknown, index: number, duplicates: Set<string>, newId: () => string): {
   action: ProjectToolbarAction | null;
   diagnostic: string | null;
 } {
@@ -146,23 +147,24 @@ function normalizeAction(value: unknown, index: number, duplicates: Set<string>)
       diagnostic: `toolbar.actions[${index}].terminal must be iris or system`,
     };
   }
-  const { id, onRepeat } = value;
-  if (id !== undefined && (typeof id !== 'string' || !/^[a-z0-9-]{1,64}$/.test(id) || duplicates.has(id))) {
-    return { action: null, diagnostic: `toolbar.actions[${index}].id must be unique and match [a-z0-9-]{1,64}` };
-  }
+  const { onRepeat } = value;
   if (onRepeat !== undefined && onRepeat !== 'new' && onRepeat !== 'restart') {
     return { action: null, diagnostic: `toolbar.actions[${index}].onRepeat must be new or restart` };
   }
-  if (onRepeat === 'restart' && (!id || terminal !== 'iris')) {
-    return { action: null, diagnostic: `toolbar.actions[${index}].onRepeat restart requires an id and an Iris terminal` };
+  if (onRepeat === 'restart' && terminal !== 'iris') {
+    return { action: null, diagnostic: `toolbar.actions[${index}].onRepeat restart requires an Iris terminal` };
   }
+  // No duplicate can safely inherit a running command's restart identity.
+  const id = typeof value.id === 'string' && /^[a-z0-9-]{1,64}$/.test(value.id) && !duplicates.has(value.id)
+    ? value.id : newId();
   // Keep extension fields when the settings panel edits or reorders existing entries.
-  const action: ProjectToolbarAction = { ...value, icon, description, command, terminal };
+  const action: ProjectToolbarAction = { ...value, id, icon, description, command, terminal };
   if (terminal === 'system') delete action.onRepeat;
   return { action, diagnostic: null };
 }
 
-function parseSettings(text: string): {
+function parseSettings(text: string, newId: (index: number) => string = () => randomUUID()): {
+  repaired?: boolean;
   settings: ProjectSettings;
   diagnostics: string[];
   error: string | null;
@@ -277,14 +279,21 @@ function parseSettings(text: string): {
   }
   const diagnostics: string[] = [];
   const actions: ProjectToolbarAction[] = [];
+  let repaired = false;
   const duplicates = duplicateIds(rawActions ?? []);
   for (const [index, value] of (rawActions ?? []).entries()) {
     if (index >= MAX_PROJECT_TOOLBAR_ACTIONS) {
       diagnostics.push(`toolbar.actions is limited to ${MAX_PROJECT_TOOLBAR_ACTIONS} entries`);
       break;
     }
-    const normalized = normalizeAction(value, index, duplicates);
-    if (normalized.action) actions.push(normalized.action);
+    const normalized = normalizeAction(value, index, duplicates, () => newId(index));
+    if (normalized.action && isRecord(value)) {
+      actions.push(normalized.action);
+      if (value.id !== normalized.action.id) {
+        value.id = normalized.action.id;
+        repaired = true;
+      }
+    }
     if (normalized.diagnostic) diagnostics.push(normalized.diagnostic);
   }
   return {
@@ -297,6 +306,7 @@ function parseSettings(text: string): {
     diagnostics,
     error: null,
     raw: parsed,
+    repaired,
   };
 }
 
@@ -304,7 +314,12 @@ export type ProjectSettingsFileSnapshot = Omit<ProjectSettingsSnapshot, 'command
   entryListExplicit: boolean;
 };
 
-export async function readProjectSettings(root: string): Promise<ProjectSettingsFileSnapshot> {
+export function readProjectSettings(root: string): Promise<ProjectSettingsFileSnapshot> {
+  // Separate file key: callers may already hold the project tree lock.
+  return withStructureLock(settingsPath(root), () => readSettingsLocked(root));
+}
+
+async function readSettingsLocked(root: string, retry = true): Promise<ProjectSettingsFileSnapshot> {
   const file = await readFile(root);
   if (file.error) {
     return {
@@ -326,7 +341,29 @@ export async function readProjectSettings(root: string): Promise<ProjectSettings
       entryListExplicit: false,
     };
   }
-  const parsed = parseSettings(file.text);
+  let parsed = parseSettings(file.text);
+  if (parsed.repaired && parsed.raw) {
+    const target = settingsPath(root);
+    const text = JSON.stringify(parsed.raw, null, 2) + '\n';
+    try {
+      const stat = await fs.lstat(target);
+      if (!stat.isFile() || !(stat.mode & 0o222) ||
+          Buffer.byteLength(text) > MAX_PROJECT_SETTINGS_BYTES ||
+          (typeof parsed.raw.layoutVersion === 'number' && parsed.raw.layoutVersion > LAYOUT_VERSION)) {
+        throw new Error('Cannot safely update project settings');
+      }
+      await replaceSettings(root, text, file.revision);
+      file.revision = revisionFor(text);
+    } catch (err) {
+      if (err instanceof ProjectSettingsError && err.code === 'WriteConflict') {
+        if (retry) return readSettingsLocked(root, false);
+        throw err;
+      }
+      // Repeated IPC checks must see the same temporary IDs on read-only projects.
+      parsed = parseSettings(file.text, index => 'temp-' + revisionFor(file.revision + '-' + index).slice(0, 32));
+      parsed.diagnostics.push('Toolbar IDs are temporary. Iris could not save them to .iris/settings.json.');
+    }
+  }
   return {
     settings: parsed.settings,
     revision: file.revision,
@@ -353,7 +390,7 @@ export async function updateProjectToolbar(
   }
   const duplicates = duplicateIds(actions);
   const normalizedActions = actions.map((action, index) => {
-    const normalized = normalizeAction(action, index, duplicates);
+    const normalized = normalizeAction(action, index, duplicates, randomUUID);
     if (!normalized.action) {
       throw new ProjectSettingsError('InvalidSettings', normalized.diagnostic ?? 'Invalid action');
     }
@@ -466,6 +503,17 @@ async function updateProjectSettings(
   expectedRevision: string,
   mutate: (raw: Record<string, unknown>, diagnostics: string[]) => Record<string, unknown>,
 ): Promise<ProjectSettingsFileSnapshot> {
+  return withStructureLock(settingsPath(root), async () => {
+    await writeSettingsLocked(root, expectedRevision, mutate);
+    return readSettingsLocked(root);
+  });
+}
+
+async function writeSettingsLocked(
+  root: string,
+  expectedRevision: string,
+  mutate: (raw: Record<string, unknown>, diagnostics: string[]) => Record<string, unknown>,
+): Promise<void> {
   const file = await readFile(root);
   if (file.error) throw new ProjectSettingsError('ReadFailed', file.error);
   if (file.revision !== expectedRevision) {
@@ -487,16 +535,26 @@ async function updateProjectSettings(
   if (Buffer.byteLength(text, 'utf8') > MAX_PROJECT_SETTINGS_BYTES) {
     throw new ProjectSettingsError('InvalidSettings', 'Project settings exceeds the size limit');
   }
-  const target = settingsPath(root);
+  await replaceSettings(root, text, expectedRevision);
+}
+
+async function replaceSettings(root: string, text: string, expectedRevision: string): Promise<void> {
   try {
-    await writeFileAtomic(target, text);
+    await writeFileAtomic(settingsPath(root), text, {
+      validateBeforeReplace: async () => {
+        const latest = await readFile(root);
+        if (latest.error || latest.revision !== expectedRevision) {
+          throw new ProjectSettingsError('WriteConflict', 'Project settings changed on disk; reload and retry');
+        }
+      },
+    });
   } catch (err) {
+    if (err instanceof ProjectSettingsError) throw err;
     throw new ProjectSettingsError(
       'WriteFailed',
       err instanceof Error ? err.message : String(err),
     );
   }
-  return readProjectSettings(root);
 }
 
 // ──────────────────────────────────────────────────────────────────

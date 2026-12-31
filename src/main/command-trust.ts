@@ -43,8 +43,6 @@ interface StoreFile {
   version: number;
   /** root → digest → confirmation time. */
   projects: Record<string, Record<string, { rule: number; confirmedAt: string }>>;
-  /** Roots that held a whole-project trust before per-command authorization. */
-  legacyRoots: string[];
 }
 
 function isDigest(value: unknown): value is string {
@@ -59,7 +57,7 @@ function parse(text: string): StoreFile | 'newer' | null {
   if (typeof file.version !== 'number') return null;
   if (file.version > STORE_VERSION) return 'newer';
   if (file.version !== STORE_VERSION || !file.projects || typeof file.projects !== 'object' ||
-      Array.isArray(file.projects) || !Array.isArray(file.legacyRoots)) return null;
+      Array.isArray(file.projects)) return null;
   const projects: StoreFile['projects'] = {};
   for (const [root, entries] of Object.entries(file.projects)) {
     if (!isAbsolute(root) || !entries || typeof entries !== 'object' || Array.isArray(entries)) return null;
@@ -71,12 +69,11 @@ function parse(text: string): StoreFile | 'newer' | null {
     }
     if (Object.keys(kept).length > 0) projects[root] = kept;
   }
-  if (file.legacyRoots.some(root => typeof root !== 'string')) return null;
-  return { version: STORE_VERSION, projects, legacyRoots: [...new Set(file.legacyRoots)] };
+  return { version: STORE_VERSION, projects };
 }
 
 export class CommandTrustStore {
-  private data: StoreFile = { version: STORE_VERSION, projects: {}, legacyRoots: [] };
+  private data: StoreFile = { version: STORE_VERSION, projects: {} };
   /** An unreadable or newer store must never be replaced with empty defaults. */
   private writable = true;
   private tail: Promise<void> = Promise.resolve();
@@ -87,12 +84,8 @@ export class CommandTrustStore {
   /** `path` null keeps authorizations in memory only (tests). */
   constructor(private readonly path: string | null) {}
 
-  /**
-   * Load the store. `legacyRoots` are the projects that held the old
-   * whole-project trust; they are not converted into per-command records and
-   * only earn a one-time explanation on their next confirmation.
-   */
-  async load(legacyRoots: readonly string[] = []): Promise<void> {
+  /** Load the store. */
+  async load(): Promise<void> {
     if (this.path) {
       let text: string | null = null;
       try {
@@ -116,11 +109,6 @@ export class CommandTrustStore {
         }
       }
     }
-    const added = legacyRoots.filter(root => !this.data.legacyRoots.includes(root) && !this.data.projects[root]);
-    if (added.length > 0 && this.writable) {
-      this.data.legacyRoots.push(...added);
-      await this.persist().catch(err => logger.warn('CommandTrust', 'could not record migrated projects', err));
-    }
   }
 
   /** Whether "remember" can be offered at all. */
@@ -135,18 +123,6 @@ export class CommandTrustStore {
   /** Changes on every revocation for this project; a request that started earlier must not save. */
   revision(root: string): number {
     return this.revocations.get(root) ?? 0;
-  }
-
-  /** Whether this project still owes the "trust is now per command" explanation. */
-  isLegacy(root: string): boolean {
-    return this.data.legacyRoots.includes(root);
-  }
-
-  /** The explanation was shown and acted on; do not repeat it. */
-  async acknowledgeLegacy(root: string): Promise<void> {
-    if (!this.isLegacy(root)) return;
-    this.data.legacyRoots = this.data.legacyRoots.filter(entry => entry !== root);
-    await this.persist().catch(err => logger.warn('CommandTrust', 'could not clear the migration note', err));
   }
 
   /**
@@ -201,7 +177,6 @@ export class CommandTrustStore {
         if (Object.keys(entries).length === 0) delete this.data.projects[root];
       }
     }
-    if (digest === undefined) this.data.legacyRoots = this.data.legacyRoots.filter(entry => entry !== root);
     this.notify(root);
     if (this.writable) await this.persist();
   }

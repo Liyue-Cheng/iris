@@ -297,7 +297,7 @@ export function registerIpcHandlers(
     root: string;
     generation: number;
     digest: string;
-    actionId: string | undefined;
+    actionId: string;
     previous: string | null | undefined;
     trustRevision: number;
     expires: number;
@@ -708,7 +708,6 @@ export function registerIpcHandlers(
         repeat: effectiveRepeat(action),
         stops: liveCommandSession(ctx, scope.root, action)?.toolbarCommand?.command ?? null,
         canRemember: commandTrust.available,
-        legacyNotice: commandTrust.isLegacy(scope.root),
       };
     },
   );
@@ -778,9 +777,7 @@ export function registerIpcHandlers(
       };
       /** Runs only after the terminal exists: a refused or failed launch remembers nothing. */
       const started = async <T extends ProjectCommandRunResult>(result: T): Promise<T> => {
-        if (!confirmed) return result;
-        void commandTrust.acknowledgeLegacy(scope.root);
-        if (payload.remember !== true) return result;
+        if (!confirmed || payload.remember !== true) return result;
         try {
           if (await commandTrust.remember(scope.root, digest, trustRevision)) return result;
         } catch (err) {
@@ -794,7 +791,7 @@ export function registerIpcHandlers(
       if (action.terminal === 'iris') {
         const input = {
           actionIndex: located.index,
-          ...(action.id && { actionId: action.id }),
+          actionId: action.id,
           description: action.description,
           command: action.command,
           projectRoot: scope.root,
@@ -806,7 +803,7 @@ export function registerIpcHandlers(
         if (action.onRepeat !== 'restart') return started({ kind: 'iris', session: manager.createCommandSession(input) });
         const id = action.id;
         const previous = payload.previousSessionId;
-        if (!id || previous === undefined) throw new Error(mainT('projectSettings.runChanged'));
+        if (previous === undefined) throw new Error(mainT('projectSettings.runChanged'));
         const key = JSON.stringify([scope.root, id]);
         const pending = restarts.get(key);
         if ((pending && pending.ctx !== ctx) ||
@@ -820,7 +817,7 @@ export function registerIpcHandlers(
           }
           return { kind: 'iris', session: await pending.run };
         }
-        const run = manager.restartCommandSession({ ...input, actionId: id }, previous, verify);
+        const run = manager.restartCommandSession(input, previous, verify);
         restarts.set(key, { ctx, epoch: ctx.rendererEpoch, generation: scope.generation, digest, previous, run });
         try {
           return await started({ kind: 'iris', session: await run });
@@ -1269,6 +1266,18 @@ export function registerIpcHandlers(
     return ctx.projectManager.listAssetFolder(payload);
   });
 
+  ipcMain.handle(CHANNELS.ASSET_IMAGE, (event, payload: import('@shared/types').AssetFolderRequest & ProjectScopedPayload) => {
+    const ctx = requireContext(event);
+    requireProjectScope(ctx, payload, CHANNELS.ASSET_IMAGE);
+    return ctx.projectManager.readAssetImage(payload);
+  });
+
+  ipcMain.handle(CHANNELS.ARTIFACT_EDIT, (event, payload: import('@shared/types').ArtifactEdit & ProjectScopedPayload) => {
+    const ctx = requireContext(event);
+    requireProjectScope(ctx, payload, CHANNELS.ARTIFACT_EDIT);
+    return ctx.projectManager.editArtifacts(payload);
+  });
+
   ipcMain.handle(CHANNELS.ASSET_COUNT, (event, payload: { docPath: string } & ProjectScopedPayload) => {
     const ctx = requireContext(event);
     requireProjectScope(ctx, payload, CHANNELS.ASSET_COUNT);
@@ -1276,13 +1285,14 @@ export function registerIpcHandlers(
   });
 
   ipcMain.handle(CHANNELS.ASSET_CREATE_FOLDER, async (event,
-    payload: { docPath: string; name: string; importFolder: boolean } & ProjectScopedPayload) => {
+    payload: { docPath: string; name: string; importFolder: boolean; folder?: string } & ProjectScopedPayload) => {
     const ctx = requireContext(event);
     requireProjectScope(ctx, payload, CHANNELS.ASSET_CREATE_FOLDER);
-    const source = payload.importFolder ? await pickQuickAccessPath(event, { kind: 'directory' }) : undefined;
-    if (source === null) return;
+    const source = payload.importFolder ? await pickPath(event, { kind: 'directory' }, mainT('editor.importFolder')) : undefined;
+    if (source === null) return false;
     requireProjectScope(ctx, payload, CHANNELS.ASSET_CREATE_FOLDER);
-    return ctx.projectManager.createAssetFolder(payload.docPath, payload.name, source);
+    await ctx.projectManager.createAssetFolder(payload.docPath, payload.name, source, payload.folder);
+    return true;
   });
 
   ipcMain.handle(
@@ -2231,13 +2241,14 @@ export function registerIpcHandlers(
     return result.filePaths[0] ?? null;
   });
 
-  const pickQuickAccessPath = async (
+  const pickPath = async (
     event: Electron.IpcMainInvokeEvent,
     payload: { kind: 'file' | 'directory' },
+    title: string,
   ): Promise<string | null> => {
     const parent = senderWindow(event);
     const properties: Array<'openFile' | 'openDirectory'> = payload?.kind === 'directory' ? ['openDirectory'] : ['openFile'];
-    const options = { title: mainT(payload?.kind === 'directory' ? 'app.addArtifactFolder' : 'app.addArtifactFile'), properties };
+    const options = { title, properties };
     const result = await (parent ? dialog.showOpenDialog(parent, options) : dialog.showOpenDialog(options));
     if (result.canceled || result.filePaths.length === 0) return null;
     return result.filePaths[0] ?? null;
@@ -2245,12 +2256,13 @@ export function registerIpcHandlers(
 
   ipcMain.handle(
     CHANNELS.DIALOG_PICK_ARTIFACT_PATH,
-    pickQuickAccessPath,
+    (event, payload) => pickPath(event, payload, payload?.repair ? mainT('app.repairArtifact') :
+      mainT(payload?.kind === 'directory' ? 'app.addArtifactFolder' : 'app.addArtifactFile')),
   );
 
   ipcMain.handle(
     CHANNELS.DIALOG_PICK_QUICK_ACCESS_PATH,
-    pickQuickAccessPath,
+    (event, payload) => pickPath(event, payload, mainT(payload?.kind === 'directory' ? 'app.pickFolder' : 'app.pickFile')),
   );
 
   logger.info('ipc', 'handlers registered');

@@ -1,5 +1,6 @@
 // Launch the actual packaged executable and inspect its renderer over CDP.
 // No launcher, patched app entry, or development Electron is used.
+import { buildOutput } from './build-output.mjs';
 import { spawn } from 'node:child_process';
 import { readFileSync, mkdirSync, mkdtempSync, writeFileSync, appendFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
 const expectedVersion = process.argv[3] ?? version;
-const base = resolve(`dist/release/${version}`);
+const base = buildOutput(process.cwd(), version);
 const executable = process.argv[2] ? resolve(process.argv[2]) : process.platform === 'win32'
   ? join(base, 'win-unpacked', 'Iris.exe')
   : join(base, process.arch === 'arm64' ? 'mac-arm64' : 'mac', 'Iris.app/Contents/MacOS/Iris');

@@ -39,13 +39,22 @@ export function appendPath(raw: string, stored: string): string {
 // One visible row can stand for multiple spellings of the same target.
 // Keep the BOM and each unrelated line verbatim, even with mixed endings.
 export function removePath(raw: string, root: string, stored: string): string {
+  return replacePath(raw, root, stored, null);
+}
+
+/** Replace a visible row in place, coalescing aliases and keeping its line ending. */
+export function replacePath(raw: string, root: string, stored: string, replacement: string | null): string {
   const target = resolveStoredPath(root, stored).absolutePath;
   const bom = raw.startsWith('\uFEFF') ? '\uFEFF' : '';
-  return bom + raw.slice(bom.length).split(/(?<=\n)/).filter(line => {
+  let replaced = false;
+  return bom + raw.slice(bom.length).split(/(?<=\n)/).map(line => {
     const value = line.trim();
-    if (!value || value.startsWith('#')) return true;
+    if (!value || value.startsWith('#')) return line;
     const resolved = resolveStoredPath(root, value).absolutePath;
-    return resolved && target ? pathKey(resolved) !== pathKey(target) : value !== stored;
+    if (resolved && target ? pathKey(resolved) !== pathKey(target) : value !== stored) return line;
+    if (replaced || replacement === null) return '';
+    replaced = true;
+    return line.replace(value, () => replacement);
   }).join('');
 }
 
@@ -66,6 +75,7 @@ function isNotFound(error: unknown): boolean {
 export async function parsePathList(
   raw: string,
   projectRoot: string,
+  withTimestamps = false,
 ): Promise<Pick<WorkspaceQuickAccess, 'entries' | 'diagnostics'>> {
   const entries: PathListEntry[] = [];
   const diagnostics: WorkspaceQuickAccess['diagnostics'] = [];
@@ -92,6 +102,7 @@ export async function parsePathList(
       error = isNotFound(cause) ? 'missing' : 'unreadable';
     }
     const entry = makeEntry(storedPath, resolved.absolutePath, line, stat, error);
+    if (withTimestamps && stat) entry.modifiedAt = Number(stat.mtimeMs);
     entries.push(entry);
     if (entry.error) diagnostics.push({ line, message: entry.error });
   }
@@ -113,7 +124,8 @@ export function resolveInputPath(
   storedPath: string,
 ): { absolutePath: string | null; error: PathListEntry['error'] } {
   if (/\u0000/.test(storedPath)) return { absolutePath: null, error: 'invalid' };
-  if (process.platform !== 'win32' && /^[a-zA-Z]:[\\/]/.test(storedPath)) {
+  if ((process.platform !== 'win32' && /^(?:[a-zA-Z]:[\\/]|\\\\)/.test(storedPath)) ||
+      (process.platform === 'win32' && /^\/(?!\/)/.test(storedPath))) {
     return { absolutePath: null, error: 'unsupported-platform' };
   }
   try {

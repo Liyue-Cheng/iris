@@ -81,7 +81,7 @@ function snapshot(description: string): ProjectSettingsSnapshot {
     prompts: { project: '' },
     agentContext: { entries: ['AGENTS.md'] },
     toolbar: {
-        actions: [{ icon: 'rocket', description, command: 'run', terminal: 'iris' }],
+        actions: [{ id: 'run', icon: 'rocket', description, command: 'run', terminal: 'iris' }],
       },
     },
     revision: description.padEnd(64, 'a'),
@@ -213,6 +213,7 @@ describe('project toolbar settings lifecycle', () => {
     projectScopeState.set(scope);
     const loaded = snapshot('Run project');
     loaded.settings.toolbar.actions.push({
+      id: 'tools',
       icon: 'settings',
       description: 'Open tools',
       command: 'tools',

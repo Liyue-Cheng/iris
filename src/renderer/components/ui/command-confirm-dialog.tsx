@@ -67,9 +67,6 @@ function Body({ request }: { request: Request }): JSX.Element {
             {translate('projectSettings.confirmTitle', { description: visibleText(confirmation.description) })}
           </DialogTitle>
         </DialogHeader>
-        {confirmation.legacyNotice && (
-          <p className="text-sm text-muted-foreground">{translate('projectSettings.confirmLegacy')}</p>
-        )}
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
           <Row label={translate('projectSettings.command')}>
             <pre

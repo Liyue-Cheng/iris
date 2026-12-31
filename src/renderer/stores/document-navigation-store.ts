@@ -3,6 +3,7 @@ export interface DocumentNavigationTarget {
   path: string;
   generation: number;
   fragment: string;
+  sourceOffset?: number;
 }
 let sequence = 0;
 let target: DocumentNavigationTarget | null = null;
@@ -21,6 +22,12 @@ export const documentNavigationStore = {
 
   get(): DocumentNavigationTarget | null {
     return target;
+  },
+
+  jumpToSource(path: string, generation: number, sourceOffset: number): void {
+    pending = null;
+    target = { id: ++sequence, path, generation, fragment: '', sourceOffset };
+    emit();
   },
 
   /** Reserve the destination before an asynchronous save/read can mount its editor. */

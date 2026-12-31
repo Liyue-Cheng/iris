@@ -145,17 +145,12 @@ export interface Settings {
     htmlPreviewNetwork: boolean;
   };
   project: {
-    /** @deprecated v1.0 single-window field. v1.1 restores from openRoots;
-     *  still written (= the most recently bound root) for back-compat. */
-    lastRoot: string | null;
     /** Absolute paths of the projects open at last quit — one window restored
      *  per entry on startup (multi-window). Empty → a single empty window. */
     openRoots: string[];
     /** Most-recently-used project folders. Independent from openRoots so
      *  closing a window never erases the welcome page's history. */
     recentRoots: string[];
-    /** Machine-local trust for executable project settings. Keyed by the
-     * canonical project root; value is the approved project-settings revision. */
   };
   experimental: {
     /** Embedded Iris Agent is still under development and opt-in. */
@@ -221,9 +216,8 @@ export interface AgentConfig {
    *   The program stops reporting entirely when the terminal stays silent, so
    *   the setting also owns whether probes are answered.
    * - `activity` (default) — the output/quiet-window heuristic only.
-   * A command that cannot speak the protocol must stay on `activity`: with a
-   * report in hand the pane stops consulting the heuristic, and a silent
-   * program would leave the pane with no indicator at all.
+   * With `osc7501`, the pane falls back to output activity when there is
+   * no status record, including when an older CLI never sends a report.
    */
   statusProtocol?: 'osc7501' | 'activity';
 }
@@ -238,7 +232,7 @@ export const AGENT_PRESETS: readonly AgentConfig[] = [
   // A shared Codex daemon keeps its own environment, losing this terminal's
   // FOCUS_DOC / workspace. Keep the server local to the Iris session.
   { id: 'codex', label: 'codex', command: 'codex --no-daemon', statusProtocol: 'osc7501' },
-  { id: 'antigravity', label: 'Antigravity', command: 'agy' },
+  { id: 'antigravity', label: 'Antigravity', command: 'agy', statusProtocol: 'osc7501' },
   { id: 'deepseek-harness', label: 'DeepSeek Harness', command: 'dsh --profile tui' },
   { id: 'qwen', label: 'qwen', command: 'qwen' },
   { id: 'cursor', label: 'cursor', command: 'cursor-agent' },
@@ -294,8 +288,7 @@ export interface InjectionState {
  *  - no-entry : the file does not exist (AGENTS.md can be created).
  *  - missing  : file exists but carries no block.
  *  - ok       : stamped with this build's version and the exact built-in body.
- *  - outdated : a pristine block from an older protocol (or unstamped legacy
- *               body Iris once shipped) — upgraded automatically.
+ *  - outdated : a pristine block from an older protocol — upgraded automatically.
  *  - newer    : written by a newer Iris — never overwritten; upgrade Iris.
  *  - mismatch : same version, different pristine body (a build changed the
  *               template without bumping SOFTWARE_PROMPT_VERSION).
@@ -320,7 +313,7 @@ export interface SoftwareEntryStatus {
   /** The standard entry Iris owns (AGENTS.md); vendor entries are false. */
   isStandard: boolean;
   state: SoftwareBlockStateUi;
-  /** Protocol version stamped on disk; 0 = unstamped legacy; null = no block. */
+  /** Protocol version stamped on disk; null = unstamped or no block. */
   diskVersion: number | null;
 }
 
@@ -564,6 +557,7 @@ export interface PathListEntry {
   /** Trimmed path from artifacts.txt or quick-access.txt. */
   storedPath: string;
   size?: number;
+  modifiedAt?: number;
   /** Resolved OS path; null when this platform cannot interpret the line. */
   absolutePath: string | null;
   name: string;
@@ -737,8 +731,8 @@ export type ProjectCommandTerminal = 'iris' | 'system';
 export type ProjectCommandRepeat = 'new' | 'restart';
 
 export interface ProjectToolbarAction {
-  /** Stable within this project. Legacy entries without an id can only open new terminals. */
-  id?: string;
+  /** Stable and unique within this project. */
+  id: string;
   onRepeat?: ProjectCommandRepeat;
   /** Canonical Lucide icon slug, e.g. "rocket" or "database-backup". */
   icon: string;
@@ -804,8 +798,6 @@ export interface ProjectCommandConfirmation {
   stops: string | null;
   /** False when this machine cannot store authorizations. */
   canRemember: boolean;
-  /** This project held the old whole-project trust; explain the change once. */
-  legacyNotice: boolean;
 }
 
 /** A project with remembered commands on this machine. */
@@ -1164,8 +1156,6 @@ export interface IrisAgentConfiguredModel {
   compactTrigger: number;
   /** Provider-native request parameters, passed through to pi as-is. */
   customParameters?: Record<string, unknown>;
-  /** @deprecated retained for profile migration only. */
-  reasoningLevel?: IrisAgentReasoningLevel;
   supportedReasoningLevels?: IrisAgentReasoningLevel[];
   reasoningMode?: IrisAgentReasoningMode;
   enabled: boolean;
@@ -1664,8 +1654,11 @@ export interface IrisAgentAttachmentData {
 export type AssetKind = 'image' | 'attachment' | 'directory';
 
 export interface ArtifactEntry {
-  /** The path as stored in the document's artifacts.txt. */
+  /** Manifest spelling at the root, path relative to the registered folder below it. */
   path: string;
+  /** Canonical absolute target for comparing aliases and copying paths. */
+  absolutePath?: string;
+  modifiedAt?: number;
   name: string;
   kind: PathListKind | null;
   origin?: 'resource' | 'document' | 'project' | 'outside';
@@ -1679,6 +1672,8 @@ export interface ArtifactEntry {
 export interface AssetEntry {
   /** Project-relative path inside the document companion directory. */
   path: string;
+  absolutePath: string;
+  modifiedAt?: number;
   /** Markdown URL for the internal companion file. */
   markdownUrl: string;
   name: string;
@@ -1705,12 +1700,41 @@ export interface AssetInventory {
   docPath: string;
   /** Project-relative companion directory, whether or not it exists yet. */
   directoryPath: string;
+  directoryExists: boolean;
+  /** Hash of the exact list contents, including comments and duplicate spellings. */
+  revision: string;
+  /** Positions in the LF-normalized source, including the frontmatter. */
+  references: Array<{ absolutePath: string; offset: number }>;
+  sourceRevision: string;
   assets: AssetEntry[];
   artifacts: ArtifactEntry[];
 }
 
+export type ArtifactChange =
+  | { kind: 'register' | 'remove'; paths: string[] }
+  | { kind: 'replace'; path: string; targetPath: string }
+  | { kind: 'undo'; token: string };
+
+export interface ArtifactEdit {
+  docPath: string;
+  revision: string;
+  change: ArtifactChange;
+}
+
+export interface ArtifactEditResult {
+  changed: number;
+  undoToken?: string;
+}
+
+export interface AssetImage {
+  bytes: Uint8Array;
+  mimeType: string;
+}
+
 export interface AssetImportPayload {
   docPath: string;
+  /** Existing subdirectory relative to the document's own companion directory. */
+  folder?: string;
   name: string;
   mimeType: string;
   bytes: Uint8Array;

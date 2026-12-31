@@ -101,3 +101,30 @@ it.runIf(process.platform === 'win32')('restores the same native shell after a d
     expect(write('a')).toMatchObject({ accepted: false, reason: 'pty-exited' });
   } finally { await manager.shutdown(); }
 }, 28000);
+
+it.runIf(process.platform === 'darwin')('round-trips UTF-8 through a resized macOS login PTY and restores detached output', async () => {
+  const manager = new TerminalSessionManager({ get: () => ({
+    agents: [{ id: 'shell', label: 'Shell', command: '' }],
+    advanced: { activeIdleThresholdSeconds: 2 }, appearance: { theme: 'rose-pine' },
+  }) } as unknown as SettingsManager, {
+    spawnEnv: () => ({ HOME: process.env.HOME, SHELL: '/bin/zsh', PATH: '/usr/bin:/bin', LANG: 'en_US.UTF-8',
+      ZDOTDIR: '/var/empty', HISTFILE: '/dev/null' }),
+  });
+  try {
+    const session = manager.createSession({
+      docPath: null, agentId: 'shell', projectRoot: process.cwd(), projectGeneration: 1, cols: 80, rows: 24,
+    });
+    const send = (command: string) => manager.sendInput(session.id, Buffer.from(command + '\r').toString('base64'));
+    manager.attachOutput(session.id, 'first');
+    expect(manager.resize(session.id, 96, 32).accepted).toBe(true);
+    manager.detachOutput('first');
+    expect(send("printf '中文%s ' '终端'; stty size").accepted).toBe(true);
+    manager.attachOutput(session.id, 'second');
+    await vi.waitFor(async () => {
+      const replay = await manager.prepareReplay(session.id, 96, 32);
+      expect(Buffer.from(replay.data, 'base64').toString()).toContain('中文终端 32 96');
+    }, { timeout: 8000 });
+    expect(send('exit 17').accepted).toBe(true);
+    await vi.waitFor(() => expect(manager.get(session.id)).toMatchObject({ state: 'exited', exitCode: 17 }), { timeout: 5000 });
+  } finally { await manager.shutdown(); }
+}, 20000);

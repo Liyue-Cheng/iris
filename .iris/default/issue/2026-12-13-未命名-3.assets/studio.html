@@ -1,0 +1,449 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="garden">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Iris · 蕉窗书房 · 手绘 SVG</title>
+<style>
+[data-theme="paper"]{--bg:#fafaf8;--fg:#2a2925;--secondary:#6a6a66;--primary:#b75639;--face:#ffffff;--error:#c0392b;--ring:#b75639;--soft:#f0f0ed;--hair:#ddddda;--edge:#cacac7;color-scheme:light}
+[data-theme="rose-pine"]{--bg:#12111b;--fg:#e0def4;--secondary:#a09eb1;--primary:#c4a7e7;--face:#101017;--error:#eb6f92;--ring:#c4a7e7;--soft:#1c1b26;--hair:#2f2e39;--edge:#41404d;color-scheme:dark}
+[data-theme="saas-light"]{--bg:#f7f7f8;--fg:#18181b;--secondary:#5d5d60;--primary:#2563eb;--face:#ffffff;--error:#d12424;--ring:#2563eb;--soft:#ececed;--hair:#d8d8d9;--edge:#c4c4c5;color-scheme:light}
+[data-theme="saas-dark"]{--bg:#000000;--fg:#ededed;--secondary:#a4a4a4;--primary:#60a5fa;--face:#101017;--error:#f87171;--ring:#60a5fa;--soft:#0c0c0c;--hair:#212121;--edge:#373737;color-scheme:dark}
+[data-theme="drenched-blossoms"]{--bg:#faf2f1;--fg:#3a3142;--secondary:#6e6570;--primary:#a63b58;--face:#ffffff;--error:#a8361f;--ring:#a63b58;--soft:#f0e8e8;--hair:#dfd7d9;--edge:#cec6c9;color-scheme:light}
+[data-theme="rose-pine-dawn"]{--bg:#f2e9e1;--fg:#575279;--secondary:#645f71;--primary:#7f6b95;--face:#ffffff;--error:#925063;--ring:#7f6b95;--soft:#eae1dc;--hair:#dcd4d2;--edge:#cec6c9;color-scheme:light}
+[data-theme="rose-pine-moon"]{--bg:#191724;--fg:#e0def4;--secondary:#a2a0b4;--primary:#c4a7e7;--face:#101017;--error:#eb6f92;--ring:#c4a7e7;--soft:#23212e;--hair:#353341;--edge:#474554;color-scheme:dark}
+[data-theme="catppuccin-latte"]{--bg:#e6e9ef;--fg:#4c4f69;--secondary:#5e6170;--primary:#8839ef;--face:#ffffff;--error:#c50e36;--ring:#8839ef;--soft:#dee1e8;--hair:#d0d3dc;--edge:#c3c6d0;color-scheme:light}
+[data-theme="catppuccin-mocha"]{--bg:#181825;--fg:#cdd6f4;--secondary:#959bb4;--primary:#cba6f7;--face:#101017;--error:#f38ba8;--ring:#cba6f7;--soft:#21222f;--hair:#313342;--edge:#424455;color-scheme:dark}
+[data-theme="cutie"]{--bg:#ffeef4;--fg:#5c1d3e;--secondary:#885970;--primary:#b14f90;--face:#ffffff;--error:#cb1a56;--ring:#b14f90;--soft:#f7e4eb;--hair:#e8d1db;--edge:#dabeca;color-scheme:light}
+[data-theme="tokyo-night"]{--bg:#16161e;--fg:#c0caf5;--secondary:#8b92b2;--primary:#bb9af7;--face:#101017;--error:#f7768e;--ring:#bb9af7;--soft:#1f1f29;--hair:#2e2f3c;--edge:#3d3f4f;color-scheme:dark}
+[data-theme="one-dark-pro"]{--bg:#21252b;--fg:#abb2bf;--secondary:#8f959e;--primary:#c678dd;--face:#101017;--error:#e06d76;--ring:#c678dd;--soft:#282c32;--hair:#343940;--edge:#41454d;color-scheme:dark}
+[data-theme="dracula"]{--bg:#21222c;--fg:#f8f8f2;--secondary:#b5b6b5;--primary:#bd93f9;--face:#101017;--error:#ff5555;--ring:#bd93f9;--soft:#2c2d36;--hair:#3f4048;--edge:#52535a;color-scheme:dark}
+[data-theme="business"]{--bg:#161e28;--fg:#d8dee9;--secondary:#9ca2ad;--primary:#81a1c1;--face:#101017;--error:#c6727a;--ring:#81a1c1;--soft:#202832;--hair:#313943;--edge:#434a54;color-scheme:dark}
+
+*{box-sizing:border-box}
+body{margin:0;color:var(--fg);background:var(--bg);font:14px/1.5 system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;height:100vh;display:flex;flex-direction:column}
+button,select{font:inherit;color:inherit;border:0;background:transparent;cursor:pointer;padding:0}
+:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+svg{display:block;flex-shrink:0}
+[hidden]{display:none!important}
+.bar,.bar span,.brand,.action,.toolbar,.actions,h2,.choose,.meta,.row,.go,.remove,.warn,.art-header{display:flex;align-items:center}
+.bar{height:40px;padding-left:12px;flex:none;user-select:none}
+.bar strong{font-size:14px;letter-spacing:.35px;color:var(--primary);font-weight:600;margin-right:auto}
+.bar span{width:36px;justify-content:center}
+.bar span:first-of-type{opacity:.5;margin-right:6px}
+.bar span:nth-of-type(2){margin-right:4px}
+.bar span:nth-of-type(n+3){width:44px;color:var(--secondary)}
+.bar svg{width:16px;height:16px;stroke-width:2}
+.bar span:nth-of-type(n+3) svg{width:14px;height:14px}
+main{flex:1;min-height:0;overflow:auto;display:flex}
+.content{min-width:0}
+.brand{gap:16px}
+.brand .badge{width:54px;height:54px;box-shadow:0 1px 4px #2a203510,0 0 0 1px #3b2c2810;border-radius:24%}
+h1,h2,p,ul,figure{margin:0;padding:0}
+h1{font:650 44px/1.15 "Segoe UI",system-ui,sans-serif;letter-spacing:-1.35px}
+.lead{font-size:16px;line-height:1.55;margin-top:15px;letter-spacing:.02em;color:var(--secondary)}
+.actions{flex-wrap:wrap;margin-top:28px;gap:12px}
+.action{min-height:42px;padding:0 19px;gap:9px;justify-content:center;border-radius:8px;font-size:15px;font-weight:500;white-space:nowrap;border:1px solid var(--edge);box-shadow:0 1px 1px #10082006}
+.action:hover,.row:hover,.row:focus-within,.remove:hover{background:var(--soft)}
+.action.primary{background:var(--primary);color:var(--face);border-color:transparent;font-weight:600}
+.action.primary:hover{background:color-mix(in srgb,var(--primary) 88%,var(--fg))}
+h2{font-size:16px;font-weight:600;gap:16px;margin:40px 0 10px;letter-spacing:.025em}
+h2:after{content:"";height:1px;background:var(--hair);flex:1}
+ul{list-style:none;min-width:0;margin:0 -10px}
+.row{border-radius:8px;position:relative}
+.go{flex:1;min-width:0;gap:15px;padding:8px 10px;border-radius:8px;text-align:left}
+.go>svg{width:20px;height:20px;color:var(--secondary);fill:color-mix(in srgb,var(--fg) 6%,transparent);stroke-width:1.55}
+.meta{min-width:0;flex-direction:column;align-items:stretch;gap:2px;flex:1}
+.name,.path{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.name{font-size:15px;font-weight:600;line-height:21px}
+.path{font-size:13.5px;color:var(--secondary);line-height:19px}
+.remove{margin-right:5px;width:32px;height:32px;border-radius:6px;justify-content:center;opacity:0;color:var(--secondary)}
+.remove svg{width:16px;height:16px}
+.remove:hover{color:var(--fg);background:var(--hair)}
+.row:hover .remove,.row:focus-within .remove,.broken .remove{opacity:1}
+.broken .go{cursor:default;color:var(--secondary)}
+.warn{margin-left:auto;gap:5px;color:color-mix(in srgb,var(--error) 85%,var(--fg));font-size:12px;font-weight:500;flex:none}
+.warn svg{width:14px;height:14px}
+.broken .go>svg{fill:none}
+.first .lead{font-size:17px;color:var(--fg);margin-top:24px}
+.guide{font-size:15px;color:var(--secondary);margin-top:8px}
+.first .actions{margin-top:32px}
+.alert{display:flex;margin-top:18px;color:var(--error);align-items:start;gap:8px;font-size:14px}
+.alert svg{margin-top:2px}
+.alert button{text-decoration:underline;text-underline-offset:3px;flex:none}
+.tip{background:var(--fg);color:var(--bg);font-size:13px;position:fixed;z-index:5;border-radius:6px;padding:7px 12px;box-shadow:0 2px 12px #08061818;max-width:min(560px,90vw);overflow-wrap:anywhere;pointer-events:none}
+.wait{padding:16px 0;display:flex;gap:10px;align-items:center;color:var(--secondary)}
+.wait svg{animation:spin 1.2s linear infinite}
+@keyframes spin{100%{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.wait svg{animation:none}}
+@media(hover:none){.remove{opacity:1}}
+.toolbar{justify-content:center;border-top:1px solid var(--hair);background:var(--soft);flex-wrap:wrap;gap:8px;padding:9px 16px;font-size:13px}
+.toolbar>span{color:var(--secondary);margin-right:8px}
+.toolbar button,.toolbar select,.art-header button{border-radius:6px;border:1px solid var(--hair);background:var(--bg);padding:5px 10px;min-height:32px}
+.toolbar button:hover,.art-header button:hover{border-color:var(--edge);background:var(--soft)}
+.toolbar select{max-width:40vw}
+.toolbar svg{width:15px;height:15px}
+.toolbar button{display:flex;align-items:center;gap:6px}
+dialog{border:none;border-radius:14px;padding:24px;background:var(--bg);color:var(--fg);width:min(94vw,900px);box-shadow:0 10px 40px #0c081422}
+dialog::backdrop{background:#13111a70}
+.art-header{justify-content:space-between;margin-bottom:18px}
+.drawings{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:20px}
+.drawings a{display:flex;padding:18px;border-radius:10px;min-width:0}
+.drawings img{width:100%;align-self:center}
+.drawings a:first-child{background:#fafaf8}
+.drawings a:last-child{background:#12111b}
+summary{cursor:pointer}
+details p{margin-top:12px;white-space:pre-line;font-size:13px}
+[data-theme=garden]{--bg:#fcf8ef;--soft:#f3ece0;--fg:#342821;--primary:#a3363a;--face:#fffaf3;--secondary:#77685c;--ring:#a3363a;--hair:#dfd5c5;--edge:#d5c7b6;--error:#a12b2c;--leaf:#697456;color-scheme:light}
+[data-theme=garden-night]{--bg:#191d20;--soft:#252a2e;--fg:#f4e8d6;--primary:#f2b18c;--face:#251917;--secondary:#b6afa4;--ring:#f2b18c;--hair:#3f4140;--edge:#535454;--error:#f58f84;--leaf:#a7bdb4;color-scheme:dark}
+[data-theme=garden] .welcome{background:radial-gradient(ellipse at 29% 50%,#fffdf8,transparent 64%),radial-gradient(ellipse at 91% 24%,#f4e7cf,transparent 53%)}
+[data-theme=garden-night] .welcome{background:radial-gradient(ellipse at 62% 55%,#302b25,transparent 54%),radial-gradient(ellipse at 91% 24%,#18292e,transparent 60%)}
+.welcome{
+ --list:clamp(352px,14vw + 223px,418px);
+ --gap:clamp(54px,14vw - 77px,150px);
+ --size:min(45vw,78vh,728px);
+ display:grid;flex:1;min-height:0;container:preview / size;
+ grid-template:"bar bar bar bar bar" 40px ". main . art ." minmax(0,1fr) / 1fr calc(var(--list) + 40px) calc(var(--gap) - 20px) var(--size) 1fr
+}
+.bar{grid-area:bar}
+main{grid-area:main;min-width:0;scrollbar-width:thin;scrollbar-color:var(--edge) transparent}
+figure{
+ grid-area:art;position:relative;overflow:hidden;
+ width:min(100%,78cqh);aspect-ratio:1;place-self:center start;
+ margin-bottom:clamp(12px,4cqh,46px);border-radius:50%;
+ box-shadow:0 0 0 1px color-mix(in srgb,var(--fg) 32%,transparent),0 0 0 6px var(--bg),0 0 0 7px color-mix(in srgb,var(--fg) 26%,transparent)
+}
+figure img{display:block;width:100%;height:100%;position:absolute;object-fit:cover}
+.spread{width:var(--list);margin:auto;flex:none;padding-block:36px clamp(42px,9vh,110px);container-type:inline-size}
+.brand{gap:15px}.brand .badge{background:#fff}
+.brand .badge{height:52px;width:52px;border-radius:23%;box-shadow:0 1px 3px #4e2b150e,0 0 0 1px #7f6e5c15}
+h1{font:normal 58px/1 Baskerville,"Baskerville Old Face",Georgia,serif;letter-spacing:-1.6px}
+.lead{font-size:16px;margin-top:14px;letter-spacing:.055em}
+.actions{gap:14px;margin-top:28px}
+.action{border-radius:7px;gap:10px;padding:0 14px;flex:1 0 auto;min-height:44px}
+.action:not(.primary){background:color-mix(in srgb,var(--bg) 88%,var(--face))}
+.action:not(.primary):hover{background:var(--soft)}
+.action.primary{box-shadow:0 2px 6px #601e1210}
+h2{gap:14px;letter-spacing:.06em;margin:42px 0 14px}
+h2:after{background:linear-gradient(to right,var(--hair),var(--edge))}
+.row{border-radius:6px}
+.go{padding:9px 10px}
+.go>svg{width:21px;height:21px;stroke-width:1.5;color:var(--leaf,var(--secondary));fill:color-mix(in srgb,currentColor 9%,transparent)}
+.name{font-size:15.5px;line-height:22px;font-weight:550}
+.first .lead{margin-top:22px;font-size:16px}
+:lang(en) .action{font-size:14px;padding-inline:9px;gap:7px}
+:lang(en) :is(.lead,h2){letter-spacing:0}
+:lang(en) .lead{font-size:15px}
+@container(max-width:392px){
+ :lang(en) .action{padding-inline:6px;gap:5px;font-size:13.5px}
+ :lang(en) .actions{gap:9px}
+}
+@container(min-width:340px) and (max-width:370px){
+ :lang(en) .action svg{display:none}
+}
+.many{padding-block:clamp(10px,50cqh - 424px,42px)}
+.many .go{padding-block:6px}
+@container preview (max-height:856px){
+.spread{padding:24px 0 44px}
+h2{margin:30px 0 8px}
+.actions{margin-top:22px}
+.brand .badge{width:48px;height:48px}
+h1{font-size:53px}
+.many{padding:11px 0}
+.many .lead{margin-top:10px}
+.many .actions{margin-top:16px}
+.many .action{min-height:40px}
+.many h2{margin:20px 0 6px}
+.many .go{padding-block:4px}
+.many .meta{gap:0}
+.many .name{line-height:20px;font-size:14px}
+.many .path{line-height:18px}
+}
+@media(max-width:899px){
+.welcome{grid-template:"bar" 40px "main" minmax(0,1fr) / 100%}
+figure{display:none}
+.spread{width:min(430px,86vw)}
+}
+@media(max-width:540px){
+.spread{width:calc(100% - 56px)}
+.action{padding:0 13px;font-size:14px;min-height:40px}
+.actions{gap:8px}
+.broken .warn svg{display:none}
+.go{gap:10px}
+.go>svg{width:18px}
+.drawings{grid-template-columns:1fr}
+}
+@media(max-width:440px){
+.actions .action{width:100%}
+.warn{font-size:11px}
+.broken .go{flex-wrap:wrap;row-gap:2px}
+.broken .warn{width:100%;padding-left:28px}
+}
+@container preview (max-height:610px){.spread{padding:18px 0 24px}}
+.toolbar{flex:none;max-height:42vh;overflow-y:auto}
+.toolbar #light{color:var(--primary);border-color:var(--edge)}
+.art-header{gap:8px}
+.drawings a{padding:0;overflow:hidden}
+details{overflow-wrap:anywhere}
+@media(max-width:720px){.toolbar>span{display:none}.toolbar{gap:5px;padding:6px}.toolbar button,.toolbar select{padding:2px 7px}.toolbar select{max-width:116px}}
+
+@container preview (max-height:410px){figure{width:min(100%,max(0px,100cqh - 86px))}}
+
+
+</style>
+</head>
+<body>
+<div class="welcome">
+<figure aria-hidden="true"><img alt="" id="art"></figure>
+<div class="bar" aria-hidden="true"><strong>Iris</strong><span><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-file-pen-line" aria-hidden="true"><path d="M14.364 13.634a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506l4.013-4.009a1 1 0 0 0-3.004-3.004z"></path><path d="M14.487 7.858A1 1 0 0 1 14 7V2"></path><path d="M20 19.645V20a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l2.516 2.516"></path><path d="M8 18h1"></path></svg></span><span><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-cog" aria-hidden="true"><path d="M11 10.27 7 3.34"></path><path d="m11 13.73-4 6.93"></path><path d="M12 22v-2"></path><path d="M12 2v2"></path><path d="M14 12h8"></path><path d="m17 20.66-1-1.73"></path><path d="m17 3.34-1 1.73"></path><path d="M2 12h2"></path><path d="m20.66 17-1.73-1"></path><path d="m20.66 7-1.73 1"></path><path d="m3.34 17 1.73-1"></path><path d="m3.34 7 1.73 1"></path><circle cx="12" cy="12" r="2"></circle><circle cx="12" cy="12" r="8"></circle></svg></span><span><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-minus" aria-hidden="true"><path d="M5 12h14"></path></svg></span><span><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-square" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"></rect></svg></span><span><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-x" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg></span></div>
+<main>
+<div class="spread" id="spread">
+<div class="content">
+<header>
+<div class="brand"><svg class="badge" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" aria-label="Iris">
+<defs>
+<linearGradient id="iris-west" x2="0" y2="1"><stop stop-color="#ff828e"/><stop offset=".35" stop-color="#ffdb84"/><stop offset=".68" stop-color="#96e6e2"/><stop offset="1" stop-color="#899ef5"/></linearGradient>
+<linearGradient id="iris-east" x2=".54" y2="1"><stop stop-color="#ff828e"/><stop offset=".51" stop-color="#ffda84"/><stop offset="1" stop-color="#70dece"/></linearGradient>
+<linearGradient id="iris-base"><stop stop-color="#899ef5"/><stop offset="1" stop-color="#e597ec"/></linearGradient>
+</defs>
+<rect width="100" height="100" rx="23" fill="#fff"/>
+<g stroke-width="10" fill="none" stroke-linecap="round">
+<path stroke="url(#iris-west)" d="M50 17A33 33 0 0 0 37 80.33"/>
+<path stroke="url(#iris-east)" d="M50 17A33 33 0 0 1 80.33 63"/>
+<path stroke="url(#iris-base)" d="M37 80.33Q51 86.5 66 79"/>
+</g>
+<circle cx="74" cy="73" r="5.3" fill="#b492fb"/>
+<path fill="#ffd160" d="M50 35Q51.5 48 65 50Q51.5 52 50 65Q48.5 52 35 50Q48.5 48 50 35Z"/>
+</svg><h1>Iris</h1></div>
+<p class="lead" id="lead">以意图为中心的开发环境</p>
+<p class="guide" id="guide" hidden></p>
+</header>
+<div class="actions">
+<button class="action primary" id="here"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-folder-open" aria-hidden="true"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"></path></svg><span>打开项目文件夹</span></button>
+<button class="action" id="other"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-app-window" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"></rect><path d="M10 4v4"></path><path d="M2 8h20"></path><path d="M6 4v4"></path></svg><span>在新窗口打开</span></button>
+</div>
+<div class="alert" role="alert" hidden id="error"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-triangle-alert" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg><span></span><button id="retry"></button></div>
+<section aria-labelledby="recent" id="records">
+<h2 id="recent">最近项目</h2>
+<div class="wait" id="wait" role="status" hidden><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-loader-circle" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"></path></svg><span></span></div>
+<ul id="items"></ul>
+</section>
+</div>
+
+</div>
+</main>
+</div>
+<noscript>请在浏览器中启用脚本以切换示例。静态画面见议题正文。</noscript>
+<div class="toolbar" id="tools" role="region" aria-label="预览控制">
+<span>蕉窗书房 · SVG 预览</span>
+<button id="light" type="button"></button>
+<select id="theme" aria-label="界面主题"><option value="garden">雨后蕉窗</option><option value="garden-night">蕉窗灯下</option><option value="paper">Paper</option><option value="rose-pine">Rosé Pine</option><option value="saas-light">SaaS Light</option><option value="saas-dark">SaaS Dark</option><option value="drenched-blossoms">Drenched Blossoms</option><option value="rose-pine-dawn">Rosé Pine Dawn</option><option value="rose-pine-moon">Rosé Pine Moon</option><option value="catppuccin-latte">Catppuccin Latte</option><option value="catppuccin-mocha">Catppuccin Mocha</option><option value="cutie">Cutie</option><option value="tokyo-night">Tokyo Night</option><option value="one-dark-pro">One Dark Pro</option><option value="dracula">Dracula</option><option value="business">Business</option></select>
+<select id="scene" aria-label="使用场景">
+<option value="normal">最近项目</option><option value="empty">首次使用</option><option value="full">十个项目</option><option value="failed">打开失败</option><option value="reading">读取中</option><option value="unreadable">读取失败</option>
+</select>
+<select id="language" aria-label="界面语言"><option value="zh-CN">简体中文</option><option value="en">English</option></select>
+<button id="showArt"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-images" aria-hidden="true"><path d="m22 11-1.296-1.296a2.4 2.4 0 0 0-3.408 0L11 16"></path><path d="M4 8a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2"></path><circle cx="13" cy="7" r="1" fill="currentColor"></circle><rect x="8" y="2" width="14" height="14" rx="2"></rect></svg>查看 SVG</button><button id="restore" title="恢复当前场景的示例记录"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-rotate-ccw" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path></svg>重置</button>
+</div>
+<div class="tip" id="tip" role="tooltip" hidden></div>
+<div class="tip" id="notice" role="status" hidden></div>
+<dialog id="studio" aria-label="日景和夜景插画">
+<div class="art-header"><strong>蕉窗书房 · 点击插画打开 SVG 源文件</strong><button id="closeArt" aria-label="关闭"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-x" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg></button></div>
+<div class="drawings">
+<a href="./studio-day.svg" target="_blank" rel="noopener"><img loading="lazy" src="./studio-day.svg" alt="日景，海棠和芭蕉从右侧窗外探进来"></a>
+<a href="./studio-night.svg" target="_blank" rel="noopener"><img loading="lazy" src="./studio-night.svg" alt="夜景，纱灯照着电脑旁的书和茶"></a>
+</div>
+<details><summary>关于手绘 SVG</summary><p>两幅图用相同的贝塞尔曲线和图形绘制，分别设定日夜配色。每幅图都能单独打开，放大后可查看花蕊、绦结与木作细节。可在矢量编辑器中按组调整窗棂、电脑、绢灯、茶盏、圈椅等。</p><p>应用标识按 Iris 彩虹光环绘制，操作图标使用 Lucide。项目列表和打开操作均为演示。</p></details>
+</dialog>
+<template id="row">
+<li class="row"><button class="go"><span class="meta"><span class="name"></span><span class="path"></span></span><span class="warn"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-triangle-alert" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg><span></span></span></button><button class="remove"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-x" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg></button></li>
+</template>
+<script>
+const sample=[{"name":"iris","path":"E:\\projects\\iris","exists":true},{"name":"园林图记","path":"D:\\Studio\\园林图记","exists":true},{"name":"signal-lab","path":"E:\\research\\data-platform\\signal-lab","exists":true},{"name":"docs","path":"D:\\Work\\网站改版\\docs","exists":true},{"name":"atlas","path":"E:\\archive\\interface-experiments\\atlas","exists":true},{"name":"docs","path":"D:\\clients\\seaside\\planning\\2026\\residences\\documents\\summer-designs\\docs","exists":true},{"name":"mobile-shell","path":"D:\\work\\mobile-shell","exists":true},{"name":"sonar","path":"E:\\workspace\\dev\\near-shore\\sonar","exists":true},{"name":"design","path":"D:\\notes\\design","exists":true},{"name":"iris-sandbox","path":"E:\\projects\\iris-sandbox","exists":true}];
+const $=id=>document.getElementById(id);
+const main=document.querySelector('main'), tools=$('tools'), scene=$('scene'), lang=$('language'), theme=$('theme');
+let projects=[], pop, timer;
+const tr=(cn,en)=>lang.value==='en'?en:cn;
+const setText=(selector,cn,en)=>document.querySelector(selector).textContent=tr(cn,en);
+const wide=matchMedia('(min-width: 900px)');
+function changeTheme(){
+ document.documentElement.dataset.theme=theme.value;
+ const dark=getComputedStyle(document.body).colorScheme==='dark';
+ const file=dark?'./studio-night.svg':'./studio-day.svg';
+ if(wide.matches && $('art').getAttribute('src')!==file)$('art').src=file;
+ $('light').textContent=dark?'切至日景':'切至夜景';
+ $('light').onclick=()=>{ theme.value=dark?'garden':'garden-night';changeTheme() };
+}
+wide.addEventListener('change',changeTheme);
+function hint(anchor,message){
+ const box=$('tip');
+ box.textContent=message;
+ box.hidden=false;
+ const r=anchor.getBoundingClientRect();
+ box.style.left=Math.max(8,Math.min(innerWidth-box.offsetWidth-8,r.left))+'px';
+ box.style.top=(r.top>box.offsetHeight+8?r.top-box.offsetHeight-4:r.bottom+4)+'px';
+}
+function hide(){ $('tip').hidden=true; clearTimeout(timer); }
+function withTip(button,message){
+ const show=()=>{hide();timer=setTimeout(()=>hint(button,message),350)};
+ button.onmouseenter=show;
+ button.onfocus=()=>{if(button.matches(':focus-visible')) show()};
+ button.onmouseleave=button.onblur=hide;
+}
+function toast(message){
+ hide();clearTimeout(pop);
+ const notice=$('notice');notice.textContent=message;
+ notice.hidden=false;
+ notice.style.bottom=tools.offsetHeight+12+'px';
+ notice.style.left=Math.max(8,(innerWidth-notice.offsetWidth)/2)+'px';
+ pop=setTimeout(()=>notice.hidden=true,2400);
+}
+function openDemo(label){
+ toast(tr('模拟操作 · ','Preview only · ')+label);
+}
+$('here').onclick=()=>openDemo(tr('选择文件夹，在当前窗口打开','Pick folder for this window'));
+$('other').onclick=()=>openDemo(tr('选择文件夹，在新窗口打开','Pick folder for a new window'));
+const canvas=document.createElement('canvas').getContext('2d');
+function fit(){
+ hide();
+ for(const e of document.querySelectorAll('.path')){
+  const full=e.dataset.path;
+  const s=getComputedStyle(e);
+  canvas.font=s.fontWeight+' '+s.fontSize+' '+s.fontFamily;
+  const fits=x=>canvas.measureText(x).width<=e.clientWidth-2;
+  let path=full;
+  if(!fits(full)){
+   const parts=full.split('\\');
+   const root=parts.shift()+'\\…\\';
+   let end=parts.pop();
+   while(parts.length&&fits(root+parts.at(-1)+'\\'+end))end=parts.pop()+'\\'+end;
+   path=root+end;
+   if(!fits(path)){
+    let rest=[...end];
+    while(rest.length&&!fits(root+rest.join('')))rest.shift();
+    path=root+rest.join('');
+   }
+  }
+  if(e.textContent!==path)e.textContent=path;
+ }
+}
+
+function render(){
+ hide();$('notice').hidden=true;
+ document.documentElement.lang=lang.value;
+ const loading=scene.value==='reading', unavailable=scene.value==='unreadable',failed=scene.value==='failed';
+ const first=projects.length===0&&!loading&&!unavailable;
+ $('spread').className='spread'+(first?' first':'')+(projects.length>=7?' many':'');
+ $('guide').hidden=!first;
+ setText('#guide','选择一个本地文件夹就能开始。','Choose a local folder to get started.');
+ setText('#lead','以意图为中心的开发环境','An intent-centered development environment');
+ setText('#here span','打开项目文件夹','Open Project Folder');
+ setText('#other span','在新窗口打开','Open in New Window');
+ $('error').hidden=!failed&&!unavailable;
+ if(failed)setText('#error span','无法打开项目，请检查文件夹访问权限。','Could not open the project. Check folder permissions.');
+ if(unavailable)setText('#error span','无法读取最近项目。','Could not load recent projects.');
+ $('retry').hidden=!unavailable;
+ setText('#retry','重试','Retry');
+ $('records').hidden=first||unavailable;
+ setText('#recent','最近项目','Recent projects');
+ $('wait').hidden=!loading;
+ setText('#wait span','正在读取最近项目…','Loading recent projects…');
+ const list=$('items');
+ list.replaceChildren();
+ for(const p of projects){
+  const row=$('row').content.firstElementChild.cloneNode(true);
+  row.classList.toggle('broken',!p.exists);
+  const go=row.querySelector('.go'),rm=row.querySelector('.remove'),warn=row.querySelector('.warn');
+  go.insertAdjacentHTML('afterbegin',p.exists?'<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-folder" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path></svg>':'<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-folder-x" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path><path d="m9.5 10.5 5 5"></path><path d="m14.5 10.5-5 5"></path></svg>');
+  row.querySelector('.name').textContent=p.name;
+  row.querySelector('.path').dataset.path=p.path;
+  warn.hidden=p.exists;
+  const msg=tr('路径不可用','Path unavailable');
+  warn.querySelector('span').textContent=msg;
+  go.setAttribute('aria-label',p.name+' · '+p.path+(p.exists?'':' · '+msg));
+  if(!p.exists)go.setAttribute('aria-disabled','true');
+  go.onclick=()=>{if(p.exists)openDemo(tr('在当前窗口打开 ','Open here · ')+p.path);else hint(go,p.path)};
+  withTip(go,p.path);
+  rm.setAttribute('aria-label',tr('从最近项目中移除 ','Remove from recents · ')+p.path);
+  withTip(rm,tr('从最近项目中移除','Remove from recents'));
+  rm.onclick=()=>{
+    const i=projects.indexOf(p);
+    projects.splice(i,1);render();
+    const next=list.children[Math.min(i,projects.length-1)];
+    (next?.querySelector('.go')??$('here')).focus({preventScroll:true});
+    toast(tr('仅移除示例记录，未删除文件夹','Removed from this preview only'));
+  };
+  list.append(row);
+ }
+ fit();
+}
+function reset(){
+ projects=sample.slice(0,({full:10,normal:5,failed:5})[scene.value]||0);
+ if(scene.value==='full'||scene.value==='failed')projects[4]={...projects[4],exists:false};
+ main.scrollTop=0;render();
+}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){hide();$('notice').hidden=true}});
+scene.onchange=reset;lang.onchange=render;theme.onchange=changeTheme;
+$('restore').onclick=reset;
+$('retry').onclick=()=>{scene.value='normal';reset();$('here').focus()};
+$('showArt').onclick=()=>$('studio').showModal();
+$('closeArt').onclick=()=>$('studio').close();
+window.addEventListener('resize',fit);
+main.addEventListener('scroll',hide);
+new ResizeObserver(fit).observe($('items'));
+document.fonts.ready.then(fit);
+const query=new URLSearchParams(location.search);
+for (const el of [theme,scene,lang]){
+ const value=query.get(el.id);
+ if([...el.options].some(o=>o.value===value))el.value=value;
+}
+if(query.has('clean'))tools.hidden=true;
+changeTheme();reset();
+</script>
+<!-- Lucide
+ISC License
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+—-
+
+The following Lucide icons are derived from the Feather project:
+
+airplay, alert-circle, alert-octagon, alert-triangle, aperture, arrow-down-circle, arrow-down-left, arrow-down-right, arrow-down, arrow-left-circle, arrow-left, arrow-right-circle, arrow-right, arrow-up-circle, arrow-up-left, arrow-up-right, arrow-up, at-sign, calendar, cast, check, chevron-down, chevron-left, chevron-right, chevron-up, chevrons-down, chevrons-left, chevrons-right, chevrons-up, circle, clipboard, clock, code, columns, command, compass, corner-down-left, corner-down-right, corner-left-down, corner-left-up, corner-right-down, corner-right-up, corner-up-left, corner-up-right, crosshair, database, divide-circle, divide-square, dollar-sign, download, external-link, feather, frown, hash, headphones, help-circle, info, italic, key, layout, life-buoy, link-2, link, loader, lock, log-in, log-out, maximize, meh, minimize, minimize-2, minus-circle, minus-square, minus, monitor, moon, more-horizontal, more-vertical, move, music, navigation-2, navigation, octagon, pause-circle, percent, plus-circle, plus-square, plus, power, radio, rss, search, server, share, shopping-bag, sidebar, smartphone, smile, square, table-2, tablet, target, terminal, trash-2, trash, triangle, tv, type, upload, x-circle, x-octagon, x-square, x, zoom-in, zoom-out
+
+The MIT License (MIT) (for the icons listed above)
+
+Copyright (c) 2013-present Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+-->
+</body>
+</html>

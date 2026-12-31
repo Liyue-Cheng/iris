@@ -119,6 +119,13 @@ export function SourceEditor({
         if (target) {
           awaitingFragment = false;
           documentNavigationStore.consume(target);
+          if (target.sourceOffset !== undefined && target.sourceOffset <= view.state.doc.length) {
+            view.dispatch({
+              selection: { anchor: target.sourceOffset },
+              effects: EditorView.scrollIntoView(target.sourceOffset, { y: 'center' }),
+            });
+            view.focus();
+          }
           scrollMemory?.present();
           scrollMemory?.capture();
         }

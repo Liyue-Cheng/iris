@@ -1,4 +1,7 @@
-import type { AssetFolderListing, AssetFolderRequest, AssetImportResult, AssetInventory, ArtifactEntry } from '@shared/types';
+import type {
+  ArtifactEdit, ArtifactEditResult, AssetFolderListing, AssetFolderRequest,
+  AssetImage, AssetImportResult, AssetInventory, ArtifactEntry,
+} from '@shared/types';
 import { CHANNELS } from '@shared/protocol';
 import { AppError } from '@shared/app-error';
 import { docFormatOf, htmlForAsset } from '@shared/html-doc';
@@ -7,6 +10,13 @@ import { projectScopeState, sameProjectScope } from '@renderer/stores/project-sc
 
 /** Allow background recovery to replace an IPC read that stopped responding. */
 export const ASSET_REFRESH_RETRY_MS = 15_000;
+
+/** Show the localized reason without the transport and manager prefixes. */
+export function assetErrorMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.replace(/^Error invoking remote method '[^']+':\s*(?:Error: )?/, '')
+    .replace(/^.*?\[AssetManager\] \w+:\s*/, '');
+}
 
 export async function listAssets(docPath: string): Promise<AssetInventory> {
   const scope = projectScopeState.get();
@@ -21,7 +31,10 @@ export async function listAssets(docPath: string): Promise<AssetInventory> {
   return result;
 }
 
-async function assetQuery<T>(channel: typeof CHANNELS.ASSET_COUNT | typeof CHANNELS.ASSET_FOLDER, request: { docPath: string }): Promise<T> {
+async function assetQuery<T>(
+  channel: typeof CHANNELS.ASSET_COUNT | typeof CHANNELS.ASSET_FOLDER | typeof CHANNELS.ASSET_IMAGE,
+  request: { docPath: string },
+): Promise<T> {
   const scope = projectScopeState.get();
   if (!scope) throw new Error('Project closed');
   const result = await window.api.invoke<typeof request & { expectedScope: typeof scope }, T>(channel, { ...request, expectedScope: scope });
@@ -33,15 +46,25 @@ export function listAssetFolder(request: AssetFolderRequest): Promise<AssetFolde
   return assetQuery(CHANNELS.ASSET_FOLDER, request);
 }
 
+export function readAssetImage(request: AssetFolderRequest): Promise<AssetImage> {
+  return assetQuery(CHANNELS.ASSET_IMAGE, request);
+}
+
+export function editArtifacts(edit: ArtifactEdit): Promise<ArtifactEditResult> {
+  return pipeline.dispatch('artifact.edit', edit) as Promise<ArtifactEditResult>;
+}
+
 export function countManagedAssets(docPath: string): Promise<number> {
   return assetQuery(CHANNELS.ASSET_COUNT, { docPath });
 }
 
-export async function createAssetFolder(docPath: string, name: string, importFolder: boolean): Promise<void> {
-  await pipeline.dispatch('asset.create-folder', { docPath, name, importFolder });
+export async function createAssetFolder(docPath: string, name: string, importFolder: boolean, folder = ''): Promise<boolean> {
+  return pipeline.dispatch('asset.create-folder', { docPath, name, importFolder, folder }) as Promise<boolean>;
 }
 
-export async function importAsset(docPath: string, file: File, isCurrent: () => boolean = () => true): Promise<AssetImportResult> {
+export async function importAsset(
+  docPath: string, file: File, isCurrent: () => boolean = () => true, folder = '',
+): Promise<AssetImportResult> {
   const scope = projectScopeState.get();
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (!isCurrent() || !sameProjectScope(scope, projectScopeState.get())) {
@@ -49,6 +72,7 @@ export async function importAsset(docPath: string, file: File, isCurrent: () => 
   }
   return pipeline.dispatch('asset.import', {
     docPath,
+    ...(folder && { folder }),
     name: file.name,
     mimeType: file.type,
     bytes,
@@ -71,8 +95,9 @@ export async function revealArtifactPath(docPath: string, targetPath: string, ch
   await pipeline.dispatch('shell.reveal-artifact-path', { docPath, targetPath, childPath });
 }
 
-export async function pickArtifactPath(kind: 'file' | 'directory'): Promise<string | null> {
-  return window.api.invoke<{ kind: typeof kind }, string | null>(CHANNELS.DIALOG_PICK_ARTIFACT_PATH, { kind });
+export async function pickArtifactPath(kind: 'file' | 'directory', repair = false): Promise<string | null> {
+  return window.api.invoke<{ kind: typeof kind; repair: boolean }, string | null>(
+    CHANNELS.DIALOG_PICK_ARTIFACT_PATH, { kind, repair });
 }
 
 /** Reference snippet for an asset, in the host document's own syntax. */
