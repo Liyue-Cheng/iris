@@ -24,7 +24,10 @@ export function source(tag) {
 export function download(route, path) {
   const fd = openSync(path, 'wx');
   try {
-    execFileSync('gh', ['api', '--hostname', 'github.com', `repos/${repo}/${route}`, '-H', 'Accept: application/octet-stream'],
+    // Actions ZIPs redirect with the default API media type. Only Release
+    // assets require an explicit binary response instead of their metadata.
+    const headers = route.startsWith('releases/assets/') ? ['-H', 'Accept: application/octet-stream'] : [];
+    execFileSync('gh', ['api', '--hostname', 'github.com', `repos/${repo}/${route}`, ...headers],
       { stdio: ['ignore', fd, 'inherit'] });
   } finally { closeSync(fd); }
 }

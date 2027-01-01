@@ -62,8 +62,14 @@ test('approve only the reviewed draft and read back all seven assets', { skip: p
     if (cmd === 'unzip') return exec(cmd, args, opts);
     assert.equal(cmd, 'gh');
     const route = args[3].slice(`repos/${repo}/`.length);
-    if (route.startsWith('actions/artifacts/')) return writeFileSync(opts.stdio[1], readFileSync(route.split('/')[2] + '.zip'));
-    if (route.startsWith('releases/assets/')) return writeFileSync(opts.stdio[1], bytes.get(Number(route.split('/')[2])));
+    if (route.startsWith('actions/artifacts/')) {
+      assert.deepEqual(args.slice(4), [], 'Actions ZIP endpoint rejects octet-stream');
+      return writeFileSync(opts.stdio[1], readFileSync(route.split('/')[2] + '.zip'));
+    }
+    if (route.startsWith('releases/assets/')) {
+      assert.deepEqual(args.slice(4), ['-H', 'Accept: application/octet-stream']);
+      return writeFileSync(opts.stdio[1], bytes.get(Number(route.split('/')[2])));
+    }
     if (args.includes('PATCH')) {
       assert.equal(draft.assets.length, 7);
       draft.draft = false;
