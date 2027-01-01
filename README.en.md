@@ -20,7 +20,7 @@ Iris gives each thing you want to accomplish a place of its own. A document reco
 
 Bring the agent CLIs you already use, such as Claude Code or Codex. They run inside Iris. The background, decisions, and progress stay with the project, and you can continue reading and editing code in your usual editor.
 
-> Current source version: `0.1.22`. Release packages target Windows x64 only. macOS packages are on hold pending testing on real hardware. See [GitHub Releases](https://github.com/Liyue-Cheng/iris/releases) for available downloads.
+> Current source version: `0.1.23`. Release packages target Windows x64 only. macOS packages are on hold pending testing on real hardware. See [GitHub Releases](https://github.com/Liyue-Cheng/iris/releases) for available downloads.
 
 ![Full Iris window with the introductory issue selected and Codex explaining the project in the terminal](docs/images/readme-overview-en.png)
 
